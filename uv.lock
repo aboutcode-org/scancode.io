@@ -3135,7 +3135,7 @@ requires-dist = [
     { name = "urllib3", specifier = "==2.8.1" },
     { name = "uv", specifier = "==0.13.15" },
     { name = "xlsxwriter", specifier = "==3.3.7" },
-    { name = "yara-python", marker = "python_full_version < '3.14'", specifier = ">=4.5.1" },
+    { name = "yara-python", marker = "python_full_version < '3.14'", specifier = "==4.5.4" },
 ]
 provides-extras = ["docs", "android-analysis", "mining"]
 
