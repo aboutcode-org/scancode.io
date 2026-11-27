@@ -21,6 +21,7 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from scanpipe.pipelines.scan_codebase import ScanCodebase
+from scanpipe.pipes import flag
 from scanpipe.pipes import yara
 
 
@@ -33,13 +34,14 @@ class ScanAndMatchWithYara(ScanCodebase):
     packages.
 
     Currently supported packages:
+
     - jq
     - libass
     - libcurl
     - OpenSSL
     """
 
-    results_url = "/project/{slug}/packages/"
+    results_url = "/project/{slug}/resources/?status=" + flag.MATCHED_BY_YARA_RULE
 
     @classmethod
     def get_availability(cls):
