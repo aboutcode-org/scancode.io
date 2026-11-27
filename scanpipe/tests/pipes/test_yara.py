@@ -40,8 +40,6 @@ from scanpipe.tests import make_resource_file
 
 @skipIf(not yara.is_available(), "yara-python is required to run YARA tests.")
 class ScanPipeYaraPipesTest(TestCase):
-    data = Path(__file__).parent.parent / "data"
-
     def setUp(self):
         self.project1 = Project.objects.create(name="yara_test_project")
         self.rules_dir = yara.DEFAULT_RULES_DIR
@@ -151,15 +149,21 @@ class ScanPipeYaraPipesTest(TestCase):
 
         # Verify resource flags & extra_data
         self.assertEqual(flag.MATCHED_BY_YARA_RULE, matching_resource.status)
-        self.assertEqual("yara", matching_resource.extra_data["matched_by"])
         self.assertEqual(["jq_detection"], matching_resource.extra_data["yara_rules"])
-        self.assertIn(
-            "$sym1",
-            matching_resource.extra_data["matched_strings"]["jq_detection"],
+        expected_matched_strings = {
+            "jq_detection": {
+                "$version": "jq-1.7.1",
+                "$str1": "jq - commandline JSON processor",
+                "$sym1": "jq_init",
+                "$sym2": "jq_compile",
+            }
+        }
+        self.assertEqual(
+            expected_matched_strings, matching_resource.extra_data["matched_strings"]
         )
 
         self.assertEqual("", other_resource.status)
-        self.assertNotIn("matched_by", other_resource.extra_data)
+        self.assertEqual({}, other_resource.extra_data)
 
         # Verify discovered package creation and resource relationship
         packages = self.project1.discoveredpackages.all()
@@ -169,7 +173,7 @@ class ScanPipeYaraPipesTest(TestCase):
         self.assertEqual("jq", package.name)
         self.assertEqual("1.7.1", package.version)
         self.assertEqual("pkg:generic/jq@1.7.1", package.package_url)
-        self.assertNotIn("matched_by", package.extra_data)
+        self.assertEqual({}, package.extra_data)
         self.assertIn(matching_resource, package.codebase_resources.all())
         self.assertNotIn(other_resource, package.codebase_resources.all())
 
@@ -181,13 +185,11 @@ class ScanPipeYaraPipesTest(TestCase):
             MatchResult(
                 rule="libcurl_detection",
                 purl=PackageURL.from_string("pkg:generic/libcurl@1.0.0"),
-                version="1.0.0",
                 matched_strings=[MatchedString("$s1", "str1")],
             ),
             MatchResult(
                 rule="openssl_detection",
                 purl=PackageURL.from_string("pkg:generic/openssl@2.0.0"),
-                version="2.0.0",
                 matched_strings=[MatchedString("$s2", "str2")],
             ),
         ]
@@ -201,11 +203,12 @@ class ScanPipeYaraPipesTest(TestCase):
             ["libcurl_detection", "openssl_detection"],
             resource.extra_data["yara_rules"],
         )
-        self.assertIn(
-            "$s1", resource.extra_data["matched_strings"]["libcurl_detection"]
-        )
-        self.assertIn(
-            "$s2", resource.extra_data["matched_strings"]["openssl_detection"]
+        expected_matched_strings = {
+            "libcurl_detection": {"$s1": "str1"},
+            "openssl_detection": {"$s2": "str2"},
+        }
+        self.assertEqual(
+            expected_matched_strings, resource.extra_data["matched_strings"]
         )
 
         packages = self.project1.discoveredpackages.all()
@@ -230,7 +233,6 @@ class ScanPipeYaraPipesTest(TestCase):
                     MatchResult(
                         rule="openssl_detection",
                         purl=PackageURL.from_string("pkg:generic/openssl@1.0.0"),
-                        version="1.0.0",
                         matched_strings=[],
                     )
                 ]
@@ -238,7 +240,6 @@ class ScanPipeYaraPipesTest(TestCase):
                 MatchResult(
                     rule="openssl_detection",
                     purl=PackageURL.from_string("pkg:generic/openssl@2.0.0"),
-                    version="2.0.0",
                     matched_strings=[],
                 )
             ]
@@ -268,7 +269,6 @@ class ScanPipeYaraPipesTest(TestCase):
             MatchResult(
                 rule="jq_detection",
                 purl=PackageURL.from_string("pkg:generic/jq@1.0.0"),
-                version="1.0.0",
                 matched_strings=[],
             )
         ]
@@ -289,7 +289,6 @@ class ScanPipeYaraPipesTest(TestCase):
             MatchResult(
                 rule="libcurl_detection",
                 purl=PackageURL.from_string("pkg:generic/libcurl"),
-                version=None,
                 matched_strings=[],
             )
         ]
