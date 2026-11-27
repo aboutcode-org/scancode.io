@@ -2,7 +2,7 @@ rule libcurl_detection {
     meta:
         description = "Detects libcurl multiprotocol file transfer library"
         base_purl = "pkg:generic/libcurl"
-        download_url = "https://github.com/ossf/cve-bin-tool/blob/main/cve_bin_tool/checkers/curl.py"
+        download_url = "https://github.com/ossf/cve-bin-tool/blob/09539e71596c6777e4b73209e9271d2cce2f764a/cve_bin_tool/checkers/libcurl.py"
         copyright = "Copyright (C) 2023 Orange"
         license_expression = "GPL-3.0-or-later"
         notes = "Modified from the original Python code to convert to YARA format"
