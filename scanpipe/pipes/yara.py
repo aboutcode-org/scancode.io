@@ -21,6 +21,7 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,7 +61,6 @@ class MatchedString:
 class MatchResult:
     rule: str
     purl: PackageURL
-    version: str | None
     matched_strings: list[MatchedString]
 
     def matched_strings_dict(self):
@@ -103,7 +103,7 @@ def compile_rules(rules_directory=DEFAULT_RULES_DIR):
         except ValueError as error:
             raise InvalidYaraRules(
                 f"Rule {rule.identifier} has an invalid base_purl: {error}"
-            )
+            ) from error
 
     return rules
 
@@ -126,22 +126,14 @@ def build_match_results(yara_matches):
         ]
 
         version = extract_version(version_strings)
-        purl = (
-            PackageURL(
-                type=base_purl.type,
-                namespace=base_purl.namespace,
-                name=base_purl.name,
-                version=version,
-            )
-            if version
-            else base_purl
-        )
+        purl_data = base_purl.to_dict()
+        purl_data["version"] = version
+        purl = PackageURL(**purl_data)
 
         package_results.append(
             MatchResult(
                 rule=match.rule,
                 purl=purl,
-                version=version,
                 matched_strings=matched_strings,
             )
         )
@@ -172,7 +164,7 @@ def extract_matched_strings(yara_match):
 def extract_version(version_strings):
     """Extract clean version number from matched version strings."""
     for text in version_strings:
-        if match := re.search(r"\d+(?:\.\d+)+(?:[a-zA-Z0-9.\-_]*)?", text):
+        if match := re.search(r"\d+(?:\.\d+)+[a-zA-Z0-9._-]*", text):
             return match.group(0).rstrip(".-")
 
 
@@ -193,6 +185,7 @@ def match_resources_by_yara(project, logger=None):
 
     progress = LoopProgress(total_iterations=resource_count, logger=logger)
     matched_count = 0
+    resources_by_purl = defaultdict(list)
 
     for codebase_resource in progress.iter(unmatched_files.iterator(chunk_size=2000)):
         try:
@@ -211,20 +204,10 @@ def match_resources_by_yara(project, logger=None):
         yara_rules = [match.rule for match in matches]
         matched_strings = {}
         for match in matches:
-            # Get or create the package for this PURL and link the resource.
-            lookup = DiscoveredPackage.extract_purl_data(match.purl.to_dict())
-            package = project.discoveredpackages.filter(**lookup).first()
-            if not package:
-                package = DiscoveredPackage.create_from_data(
-                    project=project,
-                    package_data=match.purl.to_dict(),
-                )
-
-            package.add_resources([codebase_resource])
+            resources_by_purl[match.purl].append(codebase_resource)
             matched_strings[match.rule] = match.matched_strings_dict()
 
         resource_extra_data = {
-            "matched_by": "yara",
             "yara_rules": yara_rules,
             "matched_strings": matched_strings,
         }
@@ -232,6 +215,17 @@ def match_resources_by_yara(project, logger=None):
         codebase_resource.update_extra_data(resource_extra_data)
         codebase_resource.update(status=flag.MATCHED_BY_YARA_RULE)
         matched_count += 1
+
+    for purl, resources in resources_by_purl.items():
+        purl_data = purl.to_dict()
+        lookup = DiscoveredPackage.extract_purl_data(purl_data)
+        package = project.discoveredpackages.filter(**lookup).first()
+        if not package:
+            package = DiscoveredPackage.create_from_data(
+                project=project,
+                package_data=purl_data,
+            )
+        package.add_resources(resources)
 
     if logger:
         logger(f"{matched_count:,d} resources matched via YARA rules.")
