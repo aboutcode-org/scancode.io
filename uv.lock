@@ -2565,7 +2565,7 @@ wheels = [
 
 [[package]]
 name = "python-inspector"
-version = "0.15.2"
+version = "0.15.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -2589,9 +2589,9 @@ dependencies = [
     { name = "saneyaml" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/e4/c3c542814011f1ce7e59f2879faa4bab45041fdf38c0aef0bb2abc1088a5/python_inspector-0.15.2.tar.gz", hash = "sha256:16f0fb0f85fb2677b1353ecbf47073792880b4e13269355e79029faa925e6e6c", size = 160283, upload-time = "2026-05-18T08:37:10.9Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/ac/954274d4bfa647525f51849c7668c77741b9b431ffcfd274614e4a95e6ee/python_inspector-0.15.3.tar.gz", hash = "sha256:8711518c737a31558f137f41aaae6c33f8361653af18cb2f046b1a5498695f8b", size = 167748, upload-time = "2026-11-26T09:48:50.265Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/0a/68eaf72522428015f7c5dc2483e3a7d391627ca54523ed147f98a8c72eef/python_inspector-0.15.2-py3-none-any.whl", hash = "sha256:8aa5b0f93fc9150377459fd08d0cf2c7a0348e93ae24c6c5f22f3052114daa7b", size = 103772, upload-time = "2026-05-18T08:37:09.169Z" },
+    { url = "https://files.pythonhosted.org/packages/03/76/518f585265a11796b9c57b1c3e33b61100f3cf07ac1b5b1d1cc354f950c7/python_inspector-0.15.3-py3-none-any.whl", hash = "sha256:1f07ee13803c359b09765c9c3a5a4fe1e56a9d7bed40149c7e435706b5547cc3", size = 108563, upload-time = "2026-11-26T09:48:48.708Z" },
 ]
 
 [[package]]
@@ -3142,7 +3142,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = "==2.16.3" },
     { name = "pygments", specifier = "==2.21.0" },
     { name = "pyinstrument", specifier = "==5.1.3" },
-    { name = "python-inspector", specifier = "==0.15.2" },
+    { name = "python-inspector", specifier = "==0.15.3" },
     { name = "redis", specifier = "==8.1.0" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "rq", specifier = "==3.0.0" },
