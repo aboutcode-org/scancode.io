@@ -2999,7 +2999,7 @@ packages = [
 
 [[package]]
 name = "scancodeio"
-version = "38.3.2"
+version = "38.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "aboutcode-api-auth" },
