@@ -1824,6 +1824,38 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual(expected, error.description)
         self.assertEqual({"path": "dir/../../etc/passwd"}, error.details)
 
+    def test_scanpipe_codebase_resource_model_create_from_data_long_extension(self):
+        long_extension = "." + "A" * 100
+        resource_data = {"path": f"META-INF/io.micronaut{long_extension}"}
+        resource_data["extension"] = long_extension
+        resource = CodebaseResource.create_from_data(self.project1, resource_data)
+        self.assertEqual("", resource.extension)
+
+        warning = self.project1.projectmessages.get()
+        self.assertEqual("warning", warning.severity)
+        expected = "Extension longer than 100 characters: not stored."
+        self.assertEqual(expected, warning.description)
+        self.assertEqual("CodebaseResource", warning.model)
+        expected_details = {
+            "resource_path": resource_data["path"],
+            "extension": long_extension,
+        }
+        self.assertEqual(expected_details, warning.details)
+
+    def test_scanpipe_codebase_resource_model_get_valid_extension(self):
+        max_length_extension = "." + "A" * 99
+        valid_extension = CodebaseResource.get_valid_extension(
+            self.project1, "file", max_length_extension
+        )
+        self.assertEqual(max_length_extension, valid_extension)
+        self.assertEqual(0, self.project1.projectmessages.count())
+
+        valid_extension = CodebaseResource.get_valid_extension(
+            self.project1, "file", max_length_extension + "A"
+        )
+        self.assertEqual("", valid_extension)
+        self.assertEqual(1, self.project1.projectmessages.count())
+
     def test_scanpipe_codebase_resource_model_is_in_codebase(self):
         codebase_path = self.project1.codebase_path
         (codebase_path / "file.txt").write_text("content")

@@ -3276,6 +3276,24 @@ class CodebaseResource(
             yield line_number, "".join(line for _, line in lines_group)
 
     @classmethod
+    def get_valid_extension(cls, project, resource_path, extension):
+        """
+        Return the ``extension``, or an empty string with a project warning when it is
+        longer than the field ``max_length``, such as for a file named after a fully
+        qualified Java class.
+        """
+        max_length = cls._meta.get_field("extension").max_length
+        if len(extension) <= max_length:
+            return extension
+
+        project.add_warning(
+            description=f"Extension longer than {max_length} characters: not stored.",
+            model=cls,
+            details={"resource_path": resource_path, "extension": extension},
+        )
+        return ""
+
+    @classmethod
     def create_from_data(cls, project, resource_data):
         """
         Create and returns a DiscoveredPackage for a `project` from the `package_data`.
@@ -3299,6 +3317,11 @@ class CodebaseResource(
             and value not in EMPTY_VALUES
             and field_name != "project"
         }
+
+        if extension := cleaned_data.get("extension"):
+            cleaned_data["extension"] = cls.get_valid_extension(
+                project, resource_path, extension
+            )
 
         return cls.objects.create(project=project, **cleaned_data)
 
