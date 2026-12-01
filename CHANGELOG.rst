@@ -5,6 +5,30 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.4.0 (2026-12-01)
+--------------------
+
+* feat: clone GitHub and GitLab repository URLs given as inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2391
+* fix: allow non-owner UIDs access in the Docker image by @Samk1710 in https://github.com/aboutcode-org/scancode.io/pull/2394
+* fix: accept Package URLs as run command inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2390
+* fix: warn when a folder is dropped in the inputs upload by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2389
+* fix: ignore NuGet metadata files in extracted .nupkg archives by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2388
+* fix: harden attribution links, service links, and resource diffs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2387
+* fix: correct pipeline run outcomes and analysis results by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2384
+* fix: add a web healthcheck so compose up --wait waits for migrations by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2382
+* fix: hide version numbers from anonymous users when authentication is required by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2381
+* fix: bound the work done on untrusted inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2380
+* fix: preserve PURLs on CycloneDX dependencies by @codewithfourtix in https://github.com/aboutcode-org/scancode.io/pull/2366
+* fix: do not load SPDX tag-value .spdx files as JSON #2363 by @Jean-Regis-M in https://github.com/aboutcode-org/scancode.io/pull/2365
+* fix: store headers of SPDX YAML SBOMs in sboms_headers #2362 by @Jean-Regis-M in https://github.com/aboutcode-org/scancode.io/pull/2364
+* fix: dropdown IDs, add tag badges, and fallback delete label in project inputs by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2355
+* fix: derive dependency package type from the purl in ignored_dependency_scopes filtering by @MGpromax in https://github.com/aboutcode-org/scancode.io/pull/2218
+* docs: document the attribution template setting and the .scancode location by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2386
+* docs: start the web service before running the CLI tutorials by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2383
+* chore: upgrade python-inspector to v0.15.4 by @TG1999 in https://github.com/aboutcode-org/scancode.io/pull/2395 and https://github.com/aboutcode-org/scancode.io/pull/2398
+* chore: bump HealthyCode docker image to v0.2.1 by @keshav-space in https://github.com/aboutcode-org/scancode.io/pull/2397
+* chore: sort pipeline entry points and exclude .DS_Store from Docker builds by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2399
+
 v38.3.2 (2026-11-25)
 --------------------
 
