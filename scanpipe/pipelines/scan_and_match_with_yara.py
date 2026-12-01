@@ -20,18 +20,17 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
-from scanpipe.pipelines.scan_codebase import ScanCodebase
+from scanpipe.pipelines import Pipeline
 from scanpipe.pipes import flag
 from scanpipe.pipes import yara
 
 
-class ScanAndMatchWithYara(ScanCodebase):
+class ScanAndMatchWithYara(Pipeline):
     """
-    Scan a codebase and identify packages using YARA rules.
+    Identify packages in existing codebase resources using YARA rules.
 
-    This pipeline accepts archive files or source directories as input.
-    It scans the codebase files using YARA pattern rules to detect
-    packages.
+    This add-on pipeline scans unmatched codebase files using YARA pattern
+    rules to detect packages and link them to resources.
 
     Currently supported packages:
 
@@ -41,6 +40,8 @@ class ScanAndMatchWithYara(ScanCodebase):
     - OpenSSL
     """
 
+    download_inputs = False
+    is_addon = True
     results_url = "/project/{slug}/resources/?status=" + flag.MATCHED_BY_YARA_RULE
 
     @classmethod
@@ -50,14 +51,7 @@ class ScanAndMatchWithYara(ScanCodebase):
 
     @classmethod
     def steps(cls):
-        return (
-            cls.copy_inputs_to_codebase_directory,
-            cls.extract_archives,
-            cls.collect_and_create_codebase_resources,
-            cls.flag_empty_files,
-            cls.flag_ignored_resources,
-            cls.match_resources_by_yara_rules,
-        )
+        return (cls.match_resources_by_yara_rules,)
 
     def match_resources_by_yara_rules(self):
         """Match codebase files to packages using YARA pattern rules."""

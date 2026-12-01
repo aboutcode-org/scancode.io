@@ -327,3 +327,11 @@ Fetch Scores (addon)
 .. autoclass:: scanpipe.pipelines.fetch_scores.FetchScores()
     :members:
     :member-order: bysource
+
+.. _pipeline_scan_and_match_with_yara:
+
+Scan and Match with YARA (addon)
+--------------------------------
+.. autoclass:: scanpipe.pipelines.scan_and_match_with_yara.ScanAndMatchWithYara()
+    :members:
+    :member-order: bysource

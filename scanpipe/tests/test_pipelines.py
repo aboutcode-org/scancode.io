@@ -3004,13 +3004,13 @@ class PipelinesIntegrationTest(TestCase):
     def test_scanpipe_scan_and_match_with_yara_pipeline_integration(self):
         project1 = make_project()
 
-        input_file = project1.input_path / "jq_main.c"
-        input_file.write_text(
+        (project1.codebase_path / "jq_main.c").write_text(
             "/* jq - commandline JSON processor */\n"
             "/* jq-1.7.1 */\n"
             "void jq_init() {}\n"
             "void jq_compile() {}\n"
         )
+        make_resource_file(project1, "jq_main.c")
 
         run = project1.add_pipeline(pipeline_name="scan_and_match_with_yara")
         pipeline = run.make_pipeline_instance()
