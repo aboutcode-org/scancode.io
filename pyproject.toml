@@ -158,8 +158,8 @@ run = "scancodeio:combined_run"
 [project.entry-points."scancodeio_pipelines"]
 analyze_docker_image = "scanpipe.pipelines.analyze_docker:Docker"
 analyze_root_filesystem_or_vm_image = "scanpipe.pipelines.analyze_root_filesystem:RootFS"
-analyze_windows_docker_image = "scanpipe.pipelines.analyze_docker_windows:DockerWindows"
 analyze_symbols_reachability = "scanpipe.pipelines.analyze_symbols_reachability:SymbolReachability"
+analyze_windows_docker_image = "scanpipe.pipelines.analyze_docker_windows:DockerWindows"
 benchmark_purls = "scanpipe.pipelines.benchmark_purls:BenchmarkPurls"
 collect_strings_gettext = "scanpipe.pipelines.collect_strings_gettext:CollectStringsGettext"
 collect_symbols_ctags = "scanpipe.pipelines.collect_symbols_ctags:CollectSymbolsCtags"
@@ -182,8 +182,8 @@ scan_codebase = "scanpipe.pipelines.scan_codebase:ScanCodebase"
 scan_for_virus = "scanpipe.pipelines.scan_for_virus:ScanForVirus"
 scan_maven_package = "scanpipe.pipelines.scan_maven_package:ScanMavenPackage"
 scan_nix_package = "scanpipe.pipelines.scan_nix_package:ScanNixPackage"
-scan_single_package = "scanpipe.pipelines.scan_single_package:ScanSinglePackage"
 scan_repo_health = "scanpipe.pipelines.scan_repo_health:ScanRepoHealth"
+scan_single_package = "scanpipe.pipelines.scan_single_package:ScanSinglePackage"
 
 [tool.setuptools.packages.find]
 where = ["."]
