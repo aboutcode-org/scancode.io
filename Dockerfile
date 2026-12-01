@@ -132,7 +132,7 @@ RUN apt-get update \
 
 # Create the APP_USER group, user, and directory with specific UID and GID
 RUN groupadd --gid $APP_GID --system $APP_USER \
- && useradd --uid $APP_UID --gid $APP_GID --home-dir $APP_DIR --system --create-home $APP_USER \
+ && useradd --uid $APP_UID --gid $APP_GID --home-dir $APP_DIR --system --create-home --key HOME_MODE=0755 $APP_USER \
  && chown $APP_USER:$APP_USER $APP_DIR \
  && mkdir -p /var/$APP_NAME \
  && chown $APP_USER:$APP_USER /var/$APP_NAME

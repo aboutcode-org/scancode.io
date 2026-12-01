@@ -26,6 +26,9 @@ jobs:
       - name: Build and run the Docker Compose stack
         run: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
+      - name: Run the image with a non-owner UID
+        run: docker run --rm --user 1001:1001 --env HOME=/tmp scancodeio:full scanpipe --version
+
       - name: Run tests
         run: |
           docker compose -f docker-compose.yml -f docker-compose.build.yml \
