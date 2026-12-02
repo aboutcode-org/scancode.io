@@ -5,6 +5,11 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.4.1 (2026-12-02)
+--------------------
+
+* fix(docker): serve static files in the dev stack when DEBUG is off by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2409
+
 v38.4.0 (2026-12-01)
 --------------------
 
