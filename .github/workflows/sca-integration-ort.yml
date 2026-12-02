@@ -56,11 +56,15 @@ jobs:
             advisor,
             reporter
 
+      # The action only reads inputs from the workspace, ORT writes its results in $HOME
+      - name: Copy the SBOM to the workspace
+        run: cp "$ORT_RESULTS_PATH/bom.cyclonedx.json" bom.cyclonedx.json
+
       - name: Import SBOM into ScanCode.io
         uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
-          inputs-path: "${{ env.ORT_RESULTS_PATH }}/bom.cyclonedx.json"
+          inputs-path: "bom.cyclonedx.json"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash
@@ -94,11 +98,15 @@ jobs:
             advisor,
             reporter
 
+      # The action only reads inputs from the workspace, ORT writes its results in $HOME
+      - name: Copy the SBOM to the workspace
+        run: cp "$ORT_RESULTS_PATH/bom.cyclonedx.json" bom.cyclonedx.json
+
       - name: Import SBOM into ScanCode.io
         uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
-          inputs-path: "${{ env.ORT_RESULTS_PATH }}/bom.cyclonedx.json"
+          inputs-path: "bom.cyclonedx.json"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash
