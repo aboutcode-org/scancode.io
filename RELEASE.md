@@ -25,7 +25,7 @@
 - Once the `publish-docker-image.yml` workflow is completed, update
   [scancode-action](https://github.com/aboutcode-org/scancode-action) to the new image,
   following its
-  [release instructions](https://github.com/aboutcode-org/scancode-action/blob/main/RELEASE.md).
+  [release instructions](https://github.com/aboutcode-org/scancode-action/blob/main/RELEASE.md)
 
 ## Manual build
 
