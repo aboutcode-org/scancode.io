@@ -88,7 +88,7 @@ class Command(BaseCommand):
 
     def warn_skipped_project(self, project):
         self.stdout.write(
-            f"Skipping {project}: pipeline run in progress", self.style.WARNING
+            f"Skipping {project}: queued or running pipeline", self.style.WARNING
         )
 
     def handle(self, *inputs, **options):
@@ -111,7 +111,7 @@ class Command(BaseCommand):
 
         active_runs = Run.objects.queued_or_running()
         if verbosity > 0:
-            for project in projects.filter(runs__in=active_runs):
+            for project in projects.filter(runs__in=active_runs).distinct():
                 self.warn_skipped_project(project)
 
         # Use the same project list for confirmation and deletion.

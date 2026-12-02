@@ -991,13 +991,14 @@ class ScanPipeManagementCommandTest(TestCase):
         running = make_project("running")
         run = running.add_pipeline("analyze_docker_image")
         run.set_task_started(task_id=run.pk)
+        running.add_pipeline("analyze_docker_image").set_task_queued()
         queued = make_project("queued")
         queued.add_pipeline("analyze_docker_image").set_task_queued()
         eligible = make_project("eligible")
 
         warnings = (
-            "Skipping queued: pipeline run in progress\n"
-            "Skipping running: pipeline run in progress\n"
+            "Skipping queued: queued or running pipeline\n"
+            "Skipping running: queued or running pipeline\n"
         )
         out = StringIO()
         call_command("flush-projects", "--no-color", "--dry-run", stdout=out)
@@ -1015,6 +1016,25 @@ class ScanPipeManagementCommandTest(TestCase):
         expected = warnings + "1 project and its related data have been removed."
         self.assertEqual(expected, out.getvalue().strip())
         self.assertCountEqual(Project.objects.all(), [running, queued])
+
+    def test_scanpipe_management_command_flush_projects_skips_newly_queued_run(self):
+        eligible = make_project("eligible")
+        make_project("to_delete")
+
+        def queue_during_confirm(_prompt):
+            eligible.add_pipeline("analyze_docker_image").set_task_queued()
+            return "yes"
+
+        out = StringIO()
+        with mock.patch("builtins.input", side_effect=queue_during_confirm) as confirm:
+            call_command("flush-projects", "--no-color", stdout=out)
+        confirm.assert_called_once()
+        expected = (
+            "Skipping eligible: queued or running pipeline\n"
+            "1 project and its related data have been removed."
+        )
+        self.assertEqual(expected, out.getvalue().strip())
+        self.assertEqual([eligible], list(Project.objects.all()))
 
     def test_scanpipe_management_command_create_user(self):
         out = StringIO()
