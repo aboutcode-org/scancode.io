@@ -36,10 +36,8 @@ from aboutcode.pipeline import LoopProgress
 from scanpipe.models import DiscoveredPackage
 from scanpipe.pipes import flag
 
-# Point to upstream YARA rule repository once available
-DEFAULT_RULES_DIR = (
-    Path(__file__).resolve().parent.parent / "tests" / "data" / "yara_rules"
-)
+# See https://github.com/aboutcode-org/scancode.io/issues/2403
+DEFAULT_RULES_DIR = Path(__file__).parent / "yara_rules"
 
 
 class InvalidYaraRules(Exception):

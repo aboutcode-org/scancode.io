@@ -3005,10 +3005,7 @@ class PipelinesIntegrationTest(TestCase):
         project1 = make_project()
 
         (project1.codebase_path / "jq_main.c").write_text(
-            "/* jq - commandline JSON processor */\n"
-            "/* jq-1.7.1 */\n"
-            "void jq_init() {}\n"
-            "void jq_compile() {}\n"
+            '#define JQ_VERSION "1.7.1"\n'
         )
         make_resource_file(project1, "jq_main.c")
 
