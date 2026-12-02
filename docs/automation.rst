@@ -63,7 +63,7 @@ Integrate ScanCode.io into your Jenkins pipelines with a simple Jenkinsfile.
                     sh '''
                         docker run --rm \
                           -v "${WORKSPACE}":/codedrop \
-                          ghcr.io/aboutcode-org/scancode.io:latest \
+                          ghcr.io/aboutcode-org/scancode.io:latest-full \
                           run scan_codebase /codedrop \
                           > scancode_results.json
                     '''
