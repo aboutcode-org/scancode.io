@@ -127,12 +127,7 @@ class ScanPipeYaraPipesTest(TestCase):
         mock_compile_rules.assert_not_called()
 
     def test_scanpipe_pipes_yara_match_resources_by_yara(self):
-        jq_code = (
-            "/* jq - commandline JSON processor */\n"
-            "/* jq-1.7.1 */\n"
-            "void jq_init() {}\n"
-            "void jq_compile() {}\n"
-        )
+        jq_code = '#define JQ_VERSION "1.7.1"\n'
         (self.project1.codebase_path / "jq_main.c").write_text(jq_code)
         (self.project1.codebase_path / "other.c").write_text(
             "int add(int a, int b) { return a + b; }\n"
@@ -152,10 +147,7 @@ class ScanPipeYaraPipesTest(TestCase):
         self.assertEqual(["jq_detection"], matching_resource.extra_data["yara_rules"])
         expected_matched_strings = {
             "jq_detection": {
-                "$version": "jq-1.7.1",
-                "$str1": "jq - commandline JSON processor",
-                "$sym1": "jq_init",
-                "$sym2": "jq_compile",
+                "$version_macro": '#define JQ_VERSION "1.7.1"',
             }
         }
         self.assertEqual(
