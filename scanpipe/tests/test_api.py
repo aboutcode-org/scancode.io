@@ -306,6 +306,7 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertEqual(status.HTTP_201_CREATED, response.status_code)
         self.assertEqual(1, len(response.data["runs"]))
         self.assertEqual(data["pipeline"], response.data["runs"][0]["pipeline_name"])
+        self.assertNotIn("can_start", response.data["runs"][0])
         mock_execute_pipeline_task.assert_not_called()
 
         data = {
