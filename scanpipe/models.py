@@ -4852,7 +4852,7 @@ class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
         )
         run_serializer = RunSerializer(
             instance=pipeline_run,
-            exclude_fields=("url", "project"),
+            exclude_fields=("url", "project", "can_start", "current_step"),
         )
         payload = {
             "project": project_serializer.data,

@@ -138,7 +138,9 @@ class RunSerializer(SerializerExcludeFieldsMixin, serializers.ModelSerializer):
             "task_exitcode",
             "task_output",
             "log",
+            "current_step",
             "execution_time",
+            "can_start",
         ]
 
 
@@ -197,7 +199,7 @@ class ProjectSerializer(
     webhook_url = serializers.CharField(write_only=True, required=False)
     webhooks = WebhookSubscriptionSerializer(many=True, write_only=True, required=False)
     next_run = serializers.CharField(source="get_next_run", read_only=True)
-    runs = RunSerializer(many=True, read_only=True)
+    runs = RunSerializer(many=True, read_only=True, exclude_fields=["can_start"])
     input_sources = InputSourceSerializer(
         source="inputsources",
         many=True,
