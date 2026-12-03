@@ -688,6 +688,9 @@ Optional arguments:
 Delete all project data and their related work directories created more than a
 specified number of days ago.
 
+Projects with queued or running pipeline runs are skipped with a warning. The
+confirmation count and ``--dry-run`` output include only eligible projects.
+
 Optional arguments:
 
 - ``---retain-days RETAIN_DAYS`` Specify the number of days to retain data.
