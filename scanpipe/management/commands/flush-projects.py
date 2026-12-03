@@ -111,7 +111,7 @@ class Command(BaseCommand):
 
         active_runs = Run.objects.queued_or_running()
         if verbosity > 0:
-            for project in projects.filter(runs__in=active_runs).distinct():
+            for project in projects.filter(runs__in=active_runs):
                 self.warn_skipped_project(project)
 
         # Use the same project list for confirmation and deletion.

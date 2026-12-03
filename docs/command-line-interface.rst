@@ -693,8 +693,8 @@ confirmation count and ``--dry-run`` output include only eligible projects.
 Optional arguments:
 
 - ``---retain-days RETAIN_DAYS`` Specify the number of days to retain data.
-  Eligible projects older than this number of days will be deleted.
-  **Defaults to 0 (delete all eligible projects)**.
+  All data older than this number of days will be deleted.
+  **Defaults to 0 (delete all data)**.
 
   For example, to delete all projects created more than one week ago::
 
