@@ -528,21 +528,6 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         self.assertEqual(1, p1.codebaseresources.count())
         self.assertEqual(0, p1.projectmessages.count())
 
-    def test_scanpipe_pipes_make_codebase_resource_long_extension(self):
-        project = make_project()
-        file_name = "io.micronaut.$" + "A" * 100
-        (project.codebase_path / file_name).write_text("")
-
-        resources = list(pipes.yield_resources_from_codebase(project))
-        self.assertEqual("", resources[0].extension)
-
-        warning = project.projectmessages.get()
-        self.assertEqual("warning", warning.severity)
-        expected = "Extension longer than 100 characters: not stored."
-        self.assertEqual(expected, warning.description)
-        expected_details = {"resource_path": file_name, "extension": ".$" + "A" * 100}
-        self.assertEqual(expected_details, warning.details)
-
     @mock.patch("scanpipe.pipes.scancode.get_resource_info")
     def test_scanpipe_pipes_make_codebase_resource_permission_denied(
         self, mock_get_info
@@ -706,3 +691,17 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         with self.assertRaisesMessage(pipes.CodebaseResourcesExistError, expected):
             pipes.collect_and_create_codebase_resources(p1)
         self.assertEqual(1, p1.codebaseresources.count())
+
+    def test_scanpipe_pipes_collect_and_create_codebase_resources_long_extension(self):
+        p1 = Project.objects.create(name="Analysis")
+        # Micronaut generates files named after nested Java classes
+        extension = (
+            ".$ServiceHttpClientConfiguration"
+            "$ServiceHttpClientConfigurationConnectionPoolConfiguration"
+            "$ConnectionPoolConfigurationDefinition$Reference"
+        )
+        (p1.codebase_path / f"io.micronaut.http.client{extension}").touch()
+        pipes.collect_and_create_codebase_resources(p1)
+
+        resource = p1.codebaseresources.get()
+        self.assertEqual(extension, resource.extension)

@@ -99,11 +99,6 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
             exception=error,
         )
 
-    if extension := resource_data.get("extension"):
-        resource_data["extension"] = CodebaseResource.get_valid_extension(
-            project, str(relative_path), extension
-        )
-
     if extra_fields:
         resource_data.update(**extra_fields)
 
