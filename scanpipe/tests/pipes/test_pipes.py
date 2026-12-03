@@ -691,3 +691,17 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         with self.assertRaisesMessage(pipes.CodebaseResourcesExistError, expected):
             pipes.collect_and_create_codebase_resources(p1)
         self.assertEqual(1, p1.codebaseresources.count())
+
+    def test_scanpipe_pipes_collect_and_create_codebase_resources_long_extension(self):
+        p1 = Project.objects.create(name="Analysis")
+        # Micronaut generates files named after nested Java classes
+        extension = (
+            ".$ServiceHttpClientConfiguration"
+            "$ServiceHttpClientConfigurationConnectionPoolConfiguration"
+            "$ConnectionPoolConfigurationDefinition$Reference"
+        )
+        (p1.codebase_path / f"io.micronaut.http.client{extension}").touch()
+        pipes.collect_and_create_codebase_resources(p1)
+
+        resource = p1.codebaseresources.get()
+        self.assertEqual(extension, resource.extension)

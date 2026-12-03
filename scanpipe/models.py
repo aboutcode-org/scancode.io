@@ -2960,7 +2960,7 @@ class CodebaseResource(
         help_text=_("File or directory name of this resource with its extension."),
     )
     extension = models.CharField(
-        max_length=100,
+        max_length=255,
         blank=True,
         help_text=_(
             "File extension for this resource (directories do not have an extension)."
