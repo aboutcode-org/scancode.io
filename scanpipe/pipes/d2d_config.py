@@ -184,6 +184,18 @@ ECOSYSTEM_CONFIGS = {
         ecosystem_option="Python",
         source_symbol_extensions=[".pyx", ".pxd", ".py", ".pyi"],
         matchable_resource_extensions=[".py", ".pyi"],
+        # `*.pth` is left out: those files run code at interpreter startup
+        deployed_resource_path_exclusions=[
+            "*.cmake",
+            "*.mo",
+            "*.toml",
+            "*.txt",
+            "*.db",
+            "*.conf",
+            "*.dist-info/*",
+            "*.pc",
+            "*.la",
+        ],
     ),
     "Haskell": EcosystemConfig(
         ecosystem_option="Haskell",
