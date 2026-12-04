@@ -556,8 +556,9 @@ Optional arguments:
 Refer to :ref:`Mount projects workspace <mount_projects_workspace_volume>` to access
 your outputs on the host machine when running with Docker.
 
-.. tip:: To specify a CycloneDX spec version (default to latest), use the syntax
-  ``cyclonedx:VERSION`` as format value. For example: ``--format cyclonedx:1.5``.
+.. tip:: To specify a CycloneDX or SPDX spec version (default to latest), use the syntax
+  ``cyclonedx:VERSION`` or ``spdx:VERSION`` as format value.
+  For example: ``--format cyclonedx:1.5``.
 
 
 .. _cli_report:
@@ -777,8 +778,10 @@ Optional arguments:
 
 - ``--project PROJECT_NAME``: Provide a project name; otherwise, a random value is
   generated.
-- ``--format {json,spdx,cyclonedx,attribution}``: Specify the output format.
-  **The default format is JSON**.
+- ``--format {json,attribution,spdx,cyclonedx,ort-package-list}``: Specify the output
+  format. **The default format is JSON**.
+  To specify a CycloneDX or SPDX spec version, use the ``cyclonedx:VERSION`` or
+  ``spdx:VERSION`` syntax, such as ``--format cyclonedx:1.5``.
 
 For example, running the ``inspect_packages`` pipeline on a manifest file:
 

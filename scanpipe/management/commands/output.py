@@ -35,6 +35,15 @@ SUPPORTED_FORMATS = [
     "ort-package-list",
 ]
 
+# Binary or multiple files output, cannot be printed to stdout.
+NON_PRINTABLE_FORMATS = ["csv", "xlsx"]
+
+PRINTABLE_FORMATS = [
+    output_format
+    for output_format in SUPPORTED_FORMATS
+    if output_format not in NON_PRINTABLE_FORMATS
+]
+
 JSON_SECTIONS = ["packages", "dependencies", "files", "relations"]
 
 
@@ -51,8 +60,8 @@ class Command(ProjectCommand):
             metavar=f"{{{','.join(SUPPORTED_FORMATS)}}}",
             help=(
                 "Specifies the output format for the results. "
-                "To specify a CycloneDX spec version (default to latest), use the "
-                'syntax "cyclonedx:VERSION", e.g. "cyclonedx:1.5".'
+                "To specify a CycloneDX or SPDX spec version (default to latest), "
+                'use the syntax "cyclonedx:VERSION", e.g. "cyclonedx:1.5".'
             ),
         )
         parser.add_argument(
@@ -80,7 +89,10 @@ class Command(ProjectCommand):
                 "--print cannot be used when multiple formats are provided."
             )
 
-        if self.print_to_stdout and ("xlsx" in formats or "csv" in formats):
+        has_non_printable_format = any(
+            output_format in NON_PRINTABLE_FORMATS for output_format in formats
+        )
+        if self.print_to_stdout and has_non_printable_format:
             raise CommandError("--print is not compatible with xlsx and csv formats.")
 
         if sections and formats != ["json"]:
@@ -95,7 +107,8 @@ class Command(ProjectCommand):
             output_format, version = output_format.split(":", maxsplit=1)
             if output_format not in ["cyclonedx", "spdx"]:
                 raise CommandError(
-                    'The ":" version syntax is only supported for the cyclonedx format.'
+                    'The ":" version syntax is only supported for the cyclonedx and '
+                    "spdx formats."
                 )
             output_kwargs["version"] = version
 
