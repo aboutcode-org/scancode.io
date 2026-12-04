@@ -1208,6 +1208,28 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual("do_nothing", runs[1]["pipeline_name"])
         self.assertEqual(["Group1", "Group2"], runs[1]["selected_groups"])
 
+    def test_scanpipe_management_command_run_format(self):
+        input_location = self.data / "codebase"
+
+        for output_format in ["xlsx", "csv", "WRONG", "xlsx:1.0"]:
+            options = ["inspect_packages", input_location, "--format", output_format]
+            expected = (
+                f"argument --format: invalid choice: '{output_format}' "
+                "(choose from json, attribution, spdx, cyclonedx, ort-package-list)"
+            )
+            with self.assertRaisesMessage(CommandError, expected):
+                call_command("run", *options)
+        self.assertFalse(Project.objects.exists())
+
+        out = StringIO()
+        options = ["inspect_packages", input_location, "--format", "cyclonedx:1.5"]
+        with redirect_stdout(out):
+            call_command("run", *options)
+
+        bom_data = json.loads(out.getvalue())
+        self.assertEqual("CycloneDX", bom_data["bomFormat"])
+        self.assertEqual("1.5", bom_data["specVersion"])
+
     @mock.patch("scanpipe.pipelines.Pipeline.execute")
     def test_scanpipe_management_command_run_later_pipeline_failure(self, mock_execute):
         mock_execute.side_effect = [(0, ""), (1, "Error log")]
