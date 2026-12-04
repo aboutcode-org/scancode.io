@@ -60,8 +60,8 @@ class Command(ProjectCommand):
             metavar=f"{{{','.join(SUPPORTED_FORMATS)}}}",
             help=(
                 "Specifies the output format for the results. "
-                "To specify a CycloneDX spec version (default to latest), use the "
-                'syntax "cyclonedx:VERSION", e.g. "cyclonedx:1.5".'
+                "To specify a CycloneDX or SPDX spec version (default to latest), "
+                'use the syntax "cyclonedx:VERSION", e.g. "cyclonedx:1.5".'
             ),
         )
         parser.add_argument(

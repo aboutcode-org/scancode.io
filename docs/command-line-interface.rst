@@ -556,8 +556,9 @@ Optional arguments:
 Refer to :ref:`Mount projects workspace <mount_projects_workspace_volume>` to access
 your outputs on the host machine when running with Docker.
 
-.. tip:: To specify a CycloneDX spec version (default to latest), use the syntax
-  ``cyclonedx:VERSION`` as format value. For example: ``--format cyclonedx:1.5``.
+.. tip:: To specify a CycloneDX or SPDX spec version (default to latest), use the syntax
+  ``cyclonedx:VERSION`` or ``spdx:VERSION`` as format value.
+  For example: ``--format cyclonedx:1.5``.
 
 
 .. _cli_report:
