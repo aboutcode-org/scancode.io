@@ -842,6 +842,16 @@ class ScanPipeManagementCommandTest(TestCase):
 
         out = StringIO()
         options = ["--project", project.name, "--no-color"]
+        options.extend(["--format", "json:1.0"])
+        message = (
+            'The ":" version syntax is only supported for the cyclonedx and '
+            "spdx formats."
+        )
+        with self.assertRaisesMessage(CommandError, message):
+            call_command("output", *options, stdout=out)
+
+        out = StringIO()
+        options = ["--project", project.name, "--no-color"]
         options.extend(["--format", "json", "--print"])
         call_command("output", *options, stdout=out)
         out_value = out.getvalue().strip()

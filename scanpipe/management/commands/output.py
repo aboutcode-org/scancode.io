@@ -107,7 +107,8 @@ class Command(ProjectCommand):
             output_format, version = output_format.split(":", maxsplit=1)
             if output_format not in ["cyclonedx", "spdx"]:
                 raise CommandError(
-                    'The ":" version syntax is only supported for the cyclonedx format.'
+                    'The ":" version syntax is only supported for the cyclonedx and '
+                    "spdx formats."
                 )
             output_kwargs["version"] = version
 
