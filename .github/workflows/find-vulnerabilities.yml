@@ -5,14 +5,10 @@ on:
   schedule:
     # Run weekly
     - cron: '0 0 * * 0'
-  push:
-    tags:
-      - "v*.*.*"
   pull_request:
     paths:
       - 'pyproject.toml'
       - 'uv.lock'
-      - 'pipeline-pyproject.toml'
       - '.github/workflows/find-vulnerabilities.yml'
 
 jobs:
@@ -29,7 +25,6 @@ jobs:
           sparse-checkout: |
             pyproject.toml
             uv.lock
-            pipeline-pyproject.toml
           sparse-checkout-cone-mode: false
           persist-credentials: false  # do not keep the token around
 
@@ -39,7 +34,6 @@ jobs:
           pipelines: "inspect_packages:StaticResolver,find_vulnerabilities"
           check-compliance: true
           compliance-fail-on-vulnerabilities: true
-          outputs-archive-name: "scancodeio-scan"
         env:
           VULNERABLECODE_URL: https://public.vulnerablecode.io/
           VULNERABLECODE_API_KEY: ${{ secrets.VULNERABLECODE_API_KEY }}
