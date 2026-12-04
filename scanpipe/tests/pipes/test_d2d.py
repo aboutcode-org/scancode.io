@@ -2872,6 +2872,35 @@ class ScanPipeD2DPipesTest(TestCase):
         expected = [".zip", ".tar.gz", ".tar.xz"]
         self.assertEqual(expected, default_config.matchable_package_extensions)
 
+    def test_scanpipe_pipes_d2d_ignore_unmapped_resources_from_python_config(self):
+        ignored_paths = [
+            "to/foo-1.0.dist-info/METADATA",
+            "to/foo/build.cmake",
+            "to/foo/config.conf",
+            "to/foo/data.db",
+            "to/foo/lib/libfoo.la",
+            "to/foo/lib/pkgconfig/foo.pc",
+            "to/foo/locale/fr/LC_MESSAGES/foo.mo",
+            "to/foo/notes.txt",
+            "to/foo/pyproject.toml",
+        ]
+        kept_paths = ["to/foo/__init__.py", "to/foo/hook.pth"]
+        for path in ignored_paths + kept_paths:
+            make_resource_file(self.project1, path)
+
+        python_config = d2d_config.get_ecosystem_config(ecosystem="Python")
+        d2d.ignore_unmapped_resources_from_config(
+            project=self.project1,
+            patterns_to_ignore=python_config.deployed_resource_path_exclusions,
+        )
+
+        ignored = self.project1.codebaseresources.filter(
+            status=flag.IGNORED_FROM_CONFIG
+        )
+        self.assertEqual(ignored_paths, sorted(ignored.values_list("path", flat=True)))
+        no_status = self.project1.codebaseresources.no_status()
+        self.assertEqual(kept_paths, sorted(no_status.values_list("path", flat=True)))
+
     def test_scanpipe_pipes_d2d_extract_protobuf_base_name(self):
         """Test the protobuf base name extraction function."""
         test_cases = [
