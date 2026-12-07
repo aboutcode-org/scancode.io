@@ -1138,8 +1138,9 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertFalse(user.is_superuser)
 
         message = "User has no api_token"
-        with self.assertRaisesMessage(ObjectDoesNotExist, message):
-            user.api_token
+        self.assertRaisesMessage(
+            ObjectDoesNotExist, message, getattr, user, "api_token"
+        )
 
         username = "verbosity_issue"
         options = ["--no-input", "--generate-api-key", "--verbosity=0"]

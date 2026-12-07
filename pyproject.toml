@@ -222,7 +222,10 @@ select = [
     "FIX",     # flake8-fix
     "FURB",    # refurb
     "B006",    # mutable argument default
+    "B017",    # assertRaises(Exception)
+    "B018",    # useless expression
     "LOG",     # flake8-logging
+    "PGH",     # pygrep-hooks
     "PLC2401", # non-ASCII name
     "PLC2403", # non-ASCII import name
     "PLE",     # Pylint errors

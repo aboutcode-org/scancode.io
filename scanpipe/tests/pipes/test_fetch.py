@@ -23,6 +23,7 @@
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -367,9 +368,9 @@ class ScanPipeFetchPipesTest(TestCase):
         url = "docker://registry.com/debian:10.9"
         mock_platform.return_value = "linux", "amd64", ""
         mock_skopeo.return_value = "skopeo"
-        mock_run_command_safely.side_effect = Exception
+        mock_run_command_safely.side_effect = subprocess.SubprocessError
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(subprocess.SubprocessError):
             fetch.fetch_docker_image(url)
 
         mock_run_command_safely.assert_called_once()
@@ -386,14 +387,14 @@ class ScanPipeFetchPipesTest(TestCase):
         self.assertTrue(cmd_args[-1].endswith("debian_10_9.tar"))
 
         with override_settings(SCANPIPE={"SKOPEO_AUTHFILE_LOCATION": "auth.json"}):
-            with self.assertRaises(Exception):
+            with self.assertRaises(subprocess.SubprocessError):
                 fetch.fetch_docker_image(url)
             cmd_args = mock_run_command_safely.call_args[0][0]
             self.assertIn("--authfile=auth.json", cmd_args)
 
         credentials = {"registry.com": "user:password"}
         with override_settings(SCANPIPE={"SKOPEO_CREDENTIALS": credentials}):
-            with self.assertRaises(Exception):
+            with self.assertRaises(subprocess.SubprocessError):
                 fetch.fetch_docker_image(url)
             cmd_args = mock_run_command_safely.call_args[0][0]
             self.assertTrue(cmd_args[5].startswith("--authfile="))

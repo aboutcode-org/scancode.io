@@ -24,6 +24,8 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase
 
+import jsonschema
+
 from scanpipe.pipes import spdx
 
 
@@ -411,7 +413,7 @@ class ScanPipeSPDXPipesTest(TestCase):
         document_location = self.data / "spdx" / "example-2.3.1.json"
         spdx.validate_document(document_location.read_text(), self.schema_2_3)
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(jsonschema.ValidationError):
             spdx.validate_document({}, self.schema_2_3)
 
     def test_spdx_is_spdx_tag_value_document(self):
