@@ -155,17 +155,17 @@ doc8:
 
 fix:
 	@echo "-> Run Ruff format"
-	uvx ruff format
+	uvx ruff==0.17.6 format
 	@echo "-> Run Ruff linter"
-	uvx ruff check --fix
+	uvx ruff==0.17.6 check --fix
 
 valid: fix
 
 check:
 	@echo "-> Run Ruff linter validation (pycodestyle, bandit, isort, and more)"
-	uvx ruff check
+	uvx ruff==0.17.6 check
 	@echo "-> Run Ruff format validation"
-	uvx ruff format --check
+	uvx ruff==0.17.6 format --check
 	@$(MAKE) doc8
 	@echo "-> Run ABOUT files validation"
 	uvx --from aboutcode-toolkit --with setuptools about check --exclude .venv/ --exclude scanpipe/tests/ .
