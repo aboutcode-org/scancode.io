@@ -1364,7 +1364,7 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         If `execute_now` is True, the pipeline task is created.
         on_commit() is used to postpone the task creation after the transaction is
         successfully committed.
-        If there isn’t any active transactions, the callback will be executed
+        If there isn't any active transactions, the callback will be executed
         immediately.
         """
         pipeline_class = scanpipe_app.pipelines.get(pipeline_name)

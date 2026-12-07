@@ -221,11 +221,14 @@ select = [
     "C9",      # McCabe complexity
     "FIX",     # flake8-fix
     "FURB",    # refurb
+    "B006",    # mutable argument default
     "LOG",     # flake8-logging
     "PLC2401", # non-ASCII name
     "PLC2403", # non-ASCII import name
     "PLE",     # Pylint errors
+    "RET501",  # unnecessary return None
     "RUF001",  # ambiguous character in string
+    "RUF002",  # ambiguous character in docstring
     "RUF003",  # ambiguous character in comment
     "SIM105",  # contextlib.suppress
     "SIM115",  # open() without context manager

@@ -200,7 +200,6 @@ class ProjectPipeline(CommonStepsMixin, BasePipeline):
         Override in subclasses to implement dynamic availability checks,
         such as verifying that a required external service is configured.
         """
-        return None
 
     @classmethod
     def get_info(cls, as_html=False):

@@ -162,6 +162,19 @@ class ScanPipeFetchPipesTest(TestCase):
         downloaded_file = fetch.fetch_http(encoded_url, to=project.tmp_path)
         self.assertEqual(project.tmp_path / "escape.zip", downloaded_file.path)
 
+    def test_scanpipe_pipes_fetch_get_skopeo_location_is_cached(self):
+        fetch._get_skopeo_location.cache_clear()
+        self.addCleanup(fetch._get_skopeo_location.cache_clear)
+        with tempfile.TemporaryDirectory() as temp_directory:
+            skopeo_location = Path(temp_directory) / "skopeo"
+            skopeo_location.touch()
+            environ = {"FETCHCODE_SKOPEO_PATH": str(skopeo_location)}
+            with mock.patch.dict(os.environ, environ):
+                self.assertEqual(skopeo_location, fetch._get_skopeo_location())
+
+        self.assertFalse(skopeo_location.exists())
+        self.assertEqual(skopeo_location, fetch._get_skopeo_location())
+
     def test_scanpipe_pipes_fetch_get_safe_filename(self):
         self.assertEqual("file.zip", fetch.get_safe_filename("file.zip"))
         self.assertEqual("file.zip", fetch.get_safe_filename("../../file.zip"))
