@@ -236,6 +236,7 @@ select = [
     "SIM105",  # contextlib.suppress
     "SIM115",  # open() without context manager
     "T10",     # flake8-debugger
+    "T20",     # print
 ]
 ignore = ["D1", "D203", "D205", "D212", "D400", "D415"]
 

@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import shutil
+import sys
 import uuid
 from collections import Counter
 from collections import defaultdict
@@ -2377,9 +2378,9 @@ class Run(UUIDPKModel, ProjectRelatedModel, AbstractTaskFieldsModel):
             percent = round(runtime * 100 / total_runtime, 1)
             output_str = f"{step:{padding}} {runtime:>3} seconds {percent}%"
             if percent > 50:
-                print("\033[41;37m" + output_str + "\033[m")
+                sys.stdout.write("\033[41;37m" + output_str + "\033[m\n")
             else:
-                print(output_str)
+                sys.stdout.write(output_str + "\n")
 
 
 class ComplianceAlertQuerySetMixin:

@@ -679,12 +679,12 @@ def validate_document(document, schema=SPDX_SCHEMA_2_3_PATH):
     """
     try:
         import jsonschema
-    except ModuleNotFoundError:
-        print(
+    except ModuleNotFoundError as error:
+        raise ModuleNotFoundError(
             "The `jsonschema` library is required to run the validation.\n"
-            "Install with: `pip install jsonschema`"
-        )
-        raise
+            "Install with: `pip install jsonschema`",
+            name="jsonschema",
+        ) from error
 
     if isinstance(document, str):
         document = json.loads(document)

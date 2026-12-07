@@ -23,6 +23,7 @@
 import tempfile
 from pathlib import Path
 from unittest import TestCase
+from unittest import mock
 
 import jsonschema
 
@@ -415,6 +416,12 @@ class ScanPipeSPDXPipesTest(TestCase):
 
         with self.assertRaises(jsonschema.ValidationError):
             spdx.validate_document({}, self.schema_2_3)
+
+    def test_spdx_validate_document_without_jsonschema(self):
+        expected = "The `jsonschema` library is required to run the validation."
+        with mock.patch.dict("sys.modules", {"jsonschema": None}):
+            with self.assertRaisesRegex(ModuleNotFoundError, expected):
+                spdx.validate_document({}, self.schema_2_3)
 
     def test_spdx_is_spdx_tag_value_document(self):
         tag_value = self.data / "spdx" / "tag-value.spdx"
