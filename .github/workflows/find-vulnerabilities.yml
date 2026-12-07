@@ -9,6 +9,7 @@ on:
     paths:
       - 'pyproject.toml'
       - 'uv.lock'
+      - 'scancodeio/static/**'
       - '.github/workflows/find-vulnerabilities.yml'
 
 jobs:
@@ -25,6 +26,7 @@ jobs:
           sparse-checkout: |
             pyproject.toml
             uv.lock
+            scancodeio/static/
           sparse-checkout-cone-mode: false
           persist-credentials: false  # do not keep the token around
 
