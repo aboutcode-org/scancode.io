@@ -3098,9 +3098,7 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertEqual("", resource.status)
         message = self.project1.projectmessages.get()
         self.assertEqual("flag_generated_file", message.model)
-        expected = (
-            "Cannot read to/com/test.class to detect generated code: Permission denied"
-        )
+        expected = "Cannot detect generated code in to/com/test.class"
         self.assertEqual(expected, message.description)
 
     def test_scanpipe_pipes_d2d_flag_processed_archives_never_extracted(self):

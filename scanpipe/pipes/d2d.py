@@ -1522,10 +1522,7 @@ def flag_generated_file(project):
                 project.add_warning(
                     exception=exception,
                     object_instance=resource,
-                    description=(
-                        f"Cannot read {resource.path} "
-                        f"to detect generated code: {exception}"
-                    ),
+                    description=f"Cannot detect generated code in {resource.path}",
                     model="flag_generated_file",
                     details={"path": resource.path},
                 )
