@@ -4,7 +4,7 @@ User Interface
 ==============
 
 As mentioned in the installation guide, ScanCode.io offers a web application to
-create and manage your projects from a browser. You’ll get access to this
+create and manage your projects from a browser. You'll get access to this
 visual interface when you successfully install ScanCode.io locally.
 
 To access the web application, open your web browser and visit http://localhost/ or

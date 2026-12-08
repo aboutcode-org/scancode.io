@@ -18,15 +18,15 @@ Creating Output Files
 Command Line
 ^^^^^^^^^^^^
 You can output the scan results using the ``output`` command while specifying
-the output file format with the ``–-format`` option:
+the output file format with the ``--format`` option:
 
 .. code-block:: console
 
     $ scanpipe output --project PROJECT --format {json,xlsx,spdx,cyclonedx,attribution}
 
 .. note::
-    The previous command will output the scan results in a file format
-    – as specified – with the output files created in the
+    The previous command will output the scan results in a file format,
+    as specified, with the output files created in the
     ``PROJECT``'s :guilabel:`output/` directory. By default, JSON output
     files are created when no file format is given.
 
@@ -59,7 +59,7 @@ project in your preferred output format within the project page.
 
 .. image:: images/output-files-download-results.png
 
-You can also download the generated results—for any existing project—from the
+You can also download the generated results (for any existing project) from the
 ScanCode.io home screen.
 
 .. image:: images/output-files-projects-list.png
