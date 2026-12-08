@@ -1,0 +1,7 @@
+ignored_patterns:
+  - '*licensedcode/data/*'
+  - '*/tests/*'
+  - 'docs/*'
+  - 'etc/*'
+  - '*/locale/*'
+  - '*/usr/share/doc/*'
