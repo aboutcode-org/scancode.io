@@ -50,9 +50,9 @@ structure similar to the following:
 - The ``compliance_alert`` field determines the severity level for a license and
   supports the following values:
 
-  - ``''`` (empty string) — No action needed; the license is approved.
-  - ``warning`` — Use with caution; the license may have some restrictions.
-  - ``error`` — The license is prohibited or incompatible with your policy.
+  - ``''`` (empty string): No action needed; the license is approved.
+  - ``warning``: Use with caution; the license may have some restrictions.
+  - ``error``: The license is prohibited or incompatible with your policy.
 
 Creating Clarity Thresholds Files
 ---------------------------------

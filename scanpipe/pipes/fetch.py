@@ -30,6 +30,7 @@ import socket
 import tempfile
 from collections import namedtuple
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 from urllib.parse import urljoin
@@ -423,7 +424,8 @@ FETCHCODE_SKOPEO_BINDIR = "fetchcode_container.skopeo.bindir"
 FETCHCODE_SKOPEO_PATH_ENVVAR = "FETCHCODE_SKOPEO_PATH"
 
 
-def _get_skopeo_location(_cache=[]):
+@cache
+def _get_skopeo_location():
     """
     Return the path to the skopeo command line executable, trying:
     - an environment variable ``FETCHCODE_SKOPEO_PATH``,
@@ -431,9 +433,6 @@ def _get_skopeo_location(_cache=[]):
     - the system PATH.
     Raise an Exception if the skopeo binary cannot be found.
     """
-    if _cache:
-        return _cache[0]
-
     # try the environment first
     cmd_loc = os.environ.get(FETCHCODE_SKOPEO_PATH_ENVVAR)
     if cmd_loc:
@@ -459,7 +458,6 @@ def _get_skopeo_location(_cache=[]):
             "OR set the FETCHCODE_SKOPEO_PATH environment variable. "
             "OR ensure that skopeo is installed and available in the PATH."
         )
-    _cache.append(cmd_loc)
     return cmd_loc
 
 

@@ -16,7 +16,7 @@ resources to help you get started.
 Do Your Homework
 ----------------
 
-Before adding a contribution or create a new issue, take a look at the project’s
+Before adding a contribution or create a new issue, take a look at the project's
 `README <https://github.com/aboutcode-org/scancode.io#readme>`_, read through our
 `documentation <https://scancodeio.readthedocs.io/en/latest/>`_,
 and browse existing `issues <https://github.com/aboutcode-org/scancode.io/issues>`_,

@@ -106,7 +106,7 @@ def autodoc_process_docstring(app, what, name, obj, options, lines):
     If a function or method has been decorated with ``@optional_step``,
     the decorator attaches a ``.groups`` attribute to the object.
     This hook inspects that attribute during autodoc processing and prepends
-    a short note at the top of the function’s docstring.
+    a short note at the top of the function's docstring.
     """
     if hasattr(obj, "groups"):
         groups_str = " ".join(f":guilabel:`{group}`" for group in sorted(obj.groups))

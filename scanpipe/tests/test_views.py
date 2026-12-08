@@ -907,7 +907,8 @@ class ScanPipeViewsTest(TestCase):
 
         shutil.rmtree(self.project1.work_directory, ignore_errors=True)
         self.assertFalse(self.project1.codebase_path.exists())
-        with self.assertRaises(Exception):
+        expected = "codebase/ work directory not found"
+        with self.assertRaisesMessage(ValueError, expected):
             get_root_tree(self.project1)
 
     def test_scanpipe_views_project_archive_view(self):

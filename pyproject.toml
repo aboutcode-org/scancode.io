@@ -129,7 +129,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   # Validation
-  "ruff==0.15.14",
+  "ruff==0.17.6",
   "doc8==2.0.0",
   # Documentation
   "Sphinx==8.1.3",
@@ -210,17 +210,33 @@ target-version = "py310"
 [tool.ruff.lint]
 # Rules: https://docs.astral.sh/ruff/rules/
 select = [
-    "E",  # pycodestyle
-    "W",  # pycodestyle warnings
-    "D",  # pydocstyle
-    "F",  # Pyflakes
-    "UP", # pyupgrade
-    "DJ", # flake8-django
-    "S",  # flake8-bandit
-    "I",  # isort
-    "C9", # McCabe complexity
-    "FIX", # flake8-fix
-    "FURB", # refurb
+    "E",       # pycodestyle
+    "W",       # pycodestyle warnings
+    "D",       # pydocstyle
+    "F",       # Pyflakes
+    "UP",      # pyupgrade
+    "DJ",      # flake8-django
+    "S",       # flake8-bandit
+    "I",       # isort
+    "C9",      # McCabe complexity
+    "FIX",     # flake8-fix
+    "FURB",    # refurb
+    "B006",    # mutable argument default
+    "B017",    # assertRaises(Exception)
+    "B018",    # useless expression
+    "LOG",     # flake8-logging
+    "PGH",     # pygrep-hooks
+    "PLC2401", # non-ASCII name
+    "PLC2403", # non-ASCII import name
+    "PLE",     # Pylint errors
+    "RET501",  # unnecessary return None
+    "RUF001",  # ambiguous character in string
+    "RUF002",  # ambiguous character in docstring
+    "RUF003",  # ambiguous character in comment
+    "SIM105",  # contextlib.suppress
+    "SIM115",  # open() without context manager
+    "T10",     # flake8-debugger
+    "T20",     # print
 ]
 ignore = ["D1", "D203", "D205", "D212", "D400", "D415"]
 

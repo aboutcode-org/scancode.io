@@ -4,14 +4,14 @@ Custom Pipelines
 ================
 
 Pipelines are Python scripts; each contains a set of instructions that have to
-be executed in an orderly manner—pipe-like nature—to perform a code analysis.
+be executed in an orderly manner (pipe-like nature) to perform a code analysis.
 
 - A pipeline is a **Python class** that lives in a Python module as a ``.py``
   **file**.
 - A pipeline class **always inherits** from the ``Pipeline`` base class
   :ref:`pipeline_base_class`, or from other existing pipeline classes, such as
   the :ref:`built_in_pipelines`.
-- A pipeline **defines sequence of steps**—execution order of the steps—using
+- A pipeline **defines sequence of steps** (execution order of the steps) using
   the ``steps`` classmethod.
 
 See :ref:`pipelines_concept` for more details.
@@ -198,7 +198,7 @@ the file's directory in the :ref:`scancodeio_settings_pipelines_dirs`.
 Pipeline Packaging
 ------------------
 
-Once you created a custom pipeline, you’ll want to package it as a Python module
+Once you created a custom pipeline, you'll want to package it as a Python module
 for easier distribution and reuse.
 You can check `the Packaging Python Project tutorial at
 PyPA <https://packaging.python.org/tutorials/packaging-projects/>`_, for
@@ -294,8 +294,8 @@ the entry point to the pipeline under the ``[options.entry_points]`` section.
 
 Pipeline Publishing to PyPI
 ---------------------------
-After successfully packaging a pipeline, you may consider distributing it—as a
-plugin—via PyPI.
+After successfully packaging a pipeline, you may consider distributing it, as a
+plugin, via PyPI.
 Ensure a directory structure similar to the :ref:`pipeline_packaging_example` with all
 package files correctly configured.
 

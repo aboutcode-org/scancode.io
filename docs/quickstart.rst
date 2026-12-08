@@ -6,8 +6,8 @@ QuickStart
 Run a Local Directory Scan (no installation required!)
 ------------------------------------------------------
 
-The **fastest way** to get started and **scan a codebase** —
-**no installation needed** — is by using the latest
+The **fastest way** to get started and **scan a codebase**
+(**no installation needed**) is by using the latest
 **ScanCode.io Docker image**.
 
 .. warning::
@@ -45,7 +45,7 @@ Let's unpack what each part of the command does:
 - ``> results.json``
   Saves the scan output to a ``results.json`` file on your machine.
 
-The result? A **full scan of your local directory — no setup, one command!**
+The result? A **full scan of your local directory: no setup, one command!**
 
 See the :ref:`RUN command <cli_run>` section for more details on this command.
 
@@ -55,7 +55,7 @@ See the :ref:`RUN command <cli_run>` section for more details on this command.
 Run a Remote Package Scan
 -------------------------
 
-Let's look at another example — this time scanning a **remote package archive** by
+Let's look at another example, this time scanning a **remote package archive** by
 providing its **download URL**:
 
 .. code-block:: bash
@@ -84,13 +84,13 @@ Notice that the ``-v "$(pwd)":/codedrop`` option is **not required** in this cas
 because the input is downloaded directly from the provided URL, rather than coming
 from your local filesystem.
 
-The result? A **complete scan of a remote package archive — no setup, one command!**
+The result? A **complete scan of a remote package archive: no setup, one command!**
 
 Use PostgreSQL for Better Performance
 -------------------------------------
 
 By default, ScanCode.io uses a **temporary SQLite database** for simplicity.
-While this works well for quick scans, it has a few limitations — such as
+While this works well for quick scans, it has a few limitations, such as
 **no multiprocessing** and slower performance on large codebases.
 
 For improved speed and scalability, you can run your pipelines using a
@@ -143,7 +143,7 @@ using the same Docker image, connecting it to the PostgreSQL database container:
       run analyze_docker_image docker://alpine:3.22.1 \
       > results.json
 
-Here’s what’s happening:
+Here's what's happening:
 
 - ``--network host``
   Ensures the container can connect to the PostgreSQL service running on your host.
@@ -161,7 +161,7 @@ Here’s what’s happening:
 - ``> results.json``
   Saves the scan results to a local ``results.json`` file.
 
-The result? A **faster, multiprocessing-enabled scan** backed by PostgreSQL — ideal
+The result? A **faster, multiprocessing-enabled scan** backed by PostgreSQL, ideal
 for large or complex analyses.
 
 Next Step: Installation

@@ -41,7 +41,10 @@ from django.test import override_settings
 from django.utils import timezone
 
 import openpyxl
+from scancode_config import __version__ as scancode_toolkit_version
 
+from scancodeio import __version__ as scancodeio_version
+from scancodeio import command_line
 from scanpipe.management import commands
 from scanpipe.management.commands.run import Command as RunCommand
 from scanpipe.models import CodebaseResource
@@ -82,6 +85,19 @@ class ScanPipeManagementCommandTest(TestCase):
     data = Path(__file__).parent / "data"
     pipeline_name = "analyze_docker_image"
     pipeline_class = scanpipe_app.pipelines.get(pipeline_name)
+
+    def test_scanpipe_management_command_line_version(self):
+        output = StringIO()
+        with mock.patch("sys.argv", ["scanpipe", "--version"]):
+            with redirect_stdout(output), self.assertRaises(SystemExit) as context:
+                command_line()
+
+        self.assertEqual(0, context.exception.code)
+        expected = (
+            f"ScanCode.io version: {scancodeio_version}\n"
+            f"ScanCode-toolkit version: v{scancode_toolkit_version}\n"
+        )
+        self.assertEqual(expected, output.getvalue())
 
     def test_scanpipe_management_command_create_project_base(self):
         out = StringIO()
@@ -1138,8 +1154,9 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertFalse(user.is_superuser)
 
         message = "User has no api_token"
-        with self.assertRaisesMessage(ObjectDoesNotExist, message):
-            user.api_token
+        self.assertRaisesMessage(
+            ObjectDoesNotExist, message, getattr, user, "api_token"
+        )
 
         username = "verbosity_issue"
         options = ["--no-input", "--generate-api-key", "--verbosity=0"]

@@ -827,7 +827,7 @@ See the :ref:`cli_output` for more information about supported output formats.
 Verifies the analysis results of a project against expected package and dependency
 counts.
 This command is designed to ensure that a project's scan results meet specific
-expectations — for example, that a minimum number of packages or dependencies were
+expectations, for example, that a minimum number of packages or dependencies were
 discovered, or that vulnerability counts match expected baselines.
 
 Optional arguments:

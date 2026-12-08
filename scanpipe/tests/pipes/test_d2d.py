@@ -3087,6 +3087,20 @@ class ScanPipeD2DPipesTest(TestCase):
             resource.extra_data.get("Generated code"),
         )
 
+    @mock.patch("scanpipe.pipes.d2d.Path.read_bytes")
+    def test_scanpipe_pipes_d2d_flag_generated_file_unreadable(self, mock_read_bytes):
+        mock_read_bytes.side_effect = OSError("Permission denied")
+        resource = make_resource_file(self.project1, path="to/com/test.class")
+
+        d2d.flag_generated_file(self.project1)
+
+        resource.refresh_from_db()
+        self.assertEqual("", resource.status)
+        message = self.project1.projectmessages.get()
+        self.assertEqual("flag_generated_file", message.model)
+        expected = "Cannot detect generated code in to/com/test.class"
+        self.assertEqual(expected, message.description)
+
     def test_scanpipe_pipes_d2d_flag_processed_archives_never_extracted(self):
         to_archive = make_resource_file(
             self.project1, path="to/archive.rds", is_archive=True

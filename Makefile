@@ -153,20 +153,31 @@ doc8:
 	@echo "-> Run doc8 validation"
 	uvx doc8==2.0.0 --max-line-length 100 --ignore-path docs/_build/ --quiet docs/
 
+typography:
+	@echo "-> Run typographic characters validation (dashes, quotes, invisible spaces, minus sign)"
+	@LC_ALL=C git grep --untracked --line-number --extended-regexp \
+		"$$(printf '\342\200[\213\223\224\230\231\234\235\236\257]|\342\210\222|\302[\240\253\273]')" \
+		-- '*.py' '*.html' '*.js' '*.css' '*.rst' '*.md' '*.yml' '*.yaml' '*.toml' '*.sh' '*.txt' 'Dockerfile' \
+		':!*.min.js' ':!*.min.css'; \
+		test $$? -eq 1
+
+RUFF=uvx ruff==0.17.6
+
 fix:
 	@echo "-> Run Ruff format"
-	uvx ruff format
+	${RUFF} format
 	@echo "-> Run Ruff linter"
-	uvx ruff check --fix
+	${RUFF} check --fix
 
 valid: fix
 
 check:
 	@echo "-> Run Ruff linter validation (pycodestyle, bandit, isort, and more)"
-	uvx ruff check
+	${RUFF} check
 	@echo "-> Run Ruff format validation"
-	uvx ruff format --check
+	${RUFF} format --check
 	@$(MAKE) doc8
+	@$(MAKE) typography
 	@echo "-> Run ABOUT files validation"
 	uvx --from aboutcode-toolkit --with setuptools about check --exclude .venv/ --exclude scanpipe/tests/ .
 	@echo "-> Run uv.lock validation"
@@ -253,4 +264,4 @@ sqlitedb:
 	@echo SCANCODEIO_DB_NAME=\"sqlite3.db\" >> ${ENV_FILE}
 	@$(MAKE) migrate
 
-.PHONY: envfile run start stop bash shell test fasttest migrations migrate restart-worker build build-core build-full regen-fixtures outdated lock upgrade docker-images offline-package doc8 fix valid check docs virtualenv conf dev dev-mining runserver check-deploy clean postgresdb backupdb sqlitedb
+.PHONY: envfile run start stop bash shell test fasttest migrations migrate restart-worker build build-core build-full regen-fixtures outdated lock upgrade docker-images offline-package doc8 typography fix valid check docs virtualenv conf dev dev-mining runserver check-deploy clean postgresdb backupdb sqlitedb

@@ -71,11 +71,11 @@ declared through the ``steps`` class attribute.
 Pipes
 -----
 
-As mentioned above, pipelines include a group of operations—Pipes—that are
+As mentioned above, pipelines include a group of operations (Pipes) that are
 combined in a chain-like fashion and executed in orderly manner.
 Pipes are simply the building blocks of a given pipeline.
 
-For example, the following operations—Steps—are included in the RootFS pipeline, and
+For example, the following operations (Steps) are included in the RootFS pipeline, and
 they are leveraging pipes to accomplish pre-defined tasks::
 
     from scanpipe.pipelines import Pipeline

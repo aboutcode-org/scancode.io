@@ -54,7 +54,10 @@ class ScanPipeSourceStringsPipesTest(TestCase):
         result_extra_data_strings = main_file.extra_data.get("source_strings")
 
         expected_extra_data_strings = [
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$%^&*()_-+=",  # noqa
+            (
+                "abcdefghijklmnopqrstuvwxyz"
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$%^&*()_-+="
+            ),
             "Enter the desired length of your password:",
         ]
         self.assertCountEqual(expected_extra_data_strings, result_extra_data_strings)

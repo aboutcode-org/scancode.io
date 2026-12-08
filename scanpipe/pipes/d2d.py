@@ -1518,8 +1518,14 @@ def flag_generated_file(project):
             try:
                 data = Path(resource.location).read_bytes()
                 reason = is_generated_code(data)
-            except Exception as e:
-                print(f"Could not process {resource}: {e}")
+            except Exception as exception:
+                project.add_warning(
+                    exception=exception,
+                    object_instance=resource,
+                    description=f"Cannot detect generated code in {resource.path}",
+                    model="flag_generated_file",
+                    details={"path": resource.path},
+                )
         if reason:
             resource.update(status=flag.GENERATED)
             resource.update_extra_data({"Generated code": reason})

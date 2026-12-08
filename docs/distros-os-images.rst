@@ -19,7 +19,7 @@ When scanning for Docker or virtual machine (VM) images, one of the first tasks
 of a pipeline after extracting an archive is to **detect the operating system**.
 For Linux, this also includes detecting the installed Linux distribution, which
 checks for certain files such as ``/etc/os-release`` on Linux.
-The detected OS—distro—is then used to determine **which system packages are
+The detected OS (distro) is then used to determine **which system packages are
 likely installed**, such as RPM or Debian packages.
 
 For each recognized OS, a pipeline collects the following information:

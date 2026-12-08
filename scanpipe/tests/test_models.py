@@ -1847,8 +1847,7 @@ class ScanPipeModelsTest(TestCase):
         self.assertFalse(outside_link.is_in_codebase)
         self.assertFalse(file_in_outside_dir_link.is_in_codebase)
         self.assertEqual("content\n", file_resource.file_content)
-        with self.assertRaises(OSError):
-            file_in_outside_dir_link.file_content
+        self.assertRaises(OSError, getattr, file_in_outside_dir_link, "file_content")
 
     def test_scanpipe_codebase_resource_model_file_content_for_map(self):
         map_file_path = self.data / "d2d-javascript/to/main.js.map"

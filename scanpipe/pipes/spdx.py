@@ -29,6 +29,7 @@ from datetime import datetime
 from datetime import timezone
 from pathlib import Path
 
+import jsonschema
 import saneyaml
 from scancode_config import spdx_license_list_version
 
@@ -677,15 +678,6 @@ def validate_document(document, schema=SPDX_SCHEMA_2_3_PATH):
     SPDX document validation.
     Requires the `jsonschema` library.
     """
-    try:
-        import jsonschema
-    except ModuleNotFoundError:
-        print(
-            "The `jsonschema` library is required to run the validation.\n"
-            "Install with: `pip install jsonschema`"
-        )
-        raise
-
     if isinstance(document, str):
         document = json.loads(document)
     if isinstance(document, Document):
