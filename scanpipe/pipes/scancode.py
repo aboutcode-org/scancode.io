@@ -38,6 +38,7 @@ from django.db.models import Q
 from commoncode import fileutils
 from commoncode.resource import VirtualCodebase
 from extractcode import api as extractcode_api
+from licensedcode.cache import populate_cache
 from licensedcode.detection import DetectionCategory
 from licensedcode.detection import FileRegion
 from licensedcode.detection import LicenseDetectionFromResult
@@ -356,6 +357,10 @@ def scan_resources(
 
     resource_count = scan_resource_qs.count()
     logger.info(f"Scan {resource_count} codebase resources with {scan_func.__name__}")
+
+    if not resource_count:
+        return
+
     resource_iterator = get_resources_in_codebase(
         scan_resource_qs.iterator(chunk_size=2000)
     )
@@ -374,6 +379,13 @@ def scan_resources(
         return
 
     logger.info(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
+
+    package_only = scan_func_kwargs.get("package_only", False)
+    uses_license_index = scan_func in [scan_file, scan_for_package_data]
+    if uses_license_index and not package_only:
+        # Loaded once before forking, the workers share it instead of each loading
+        # its own copy.
+        populate_cache()
 
     with futures.ProcessPoolExecutor(max_workers) as executor:
         future_to_resource = {

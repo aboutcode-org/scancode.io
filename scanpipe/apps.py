@@ -23,6 +23,7 @@
 import importlib.util
 import inspect
 import logging
+import multiprocessing
 import os
 import sys
 import warnings
@@ -62,6 +63,7 @@ class ScanPipeConfig(AppConfig):
         self.workspace_path = Path(workspace_location).expanduser().resolve()
 
     def ready(self):
+        self.set_multiprocessing_start_method()
         self.load_pipelines()
         self.set_policies()
         self.check_allowed_private_hosts()
@@ -84,6 +86,16 @@ class ScanPipeConfig(AppConfig):
                 module="django",
             )
             self.sync_runs_and_jobs()
+
+    @staticmethod
+    def set_multiprocessing_start_method():
+        """Restore "fork" where Python 3.14 made "forkserver" the default, on Linux."""
+        # The first supported start method is the platform default.
+        default_start_method = multiprocessing.get_all_start_methods()[0]
+        # Forked workers inherit the Django apps and the license index loaded in the
+        # parent process, while "forkserver" workers start without them.
+        if default_start_method == "forkserver":
+            multiprocessing.set_start_method("fork", force=True)
 
     def load_pipelines(self):
         """
