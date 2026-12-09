@@ -48,10 +48,17 @@ from scanpipe.pipes import scancode
 from scanpipe.pipes.input import copy_input
 from scanpipe.tests import FIXTURES_REGEN
 from scanpipe.tests import make_package
+from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_file
 
 scanpipe_app = apps.get_app_config("scanpipe")
 from_docker_image = os.environ.get("FROM_DOCKER_IMAGE")
+multiprocessing_disabled = multiprocessing.get_all_start_methods()[0] == "spawn"
+
+
+def scan_process_id(location, with_threading=True, **kwargs):
+    """Return the ID of the process scanning the `location`."""
+    return {"process_id": os.getpid()}, []
 
 
 class ScanPipeScancodePipesTest(TestCase):
@@ -404,6 +411,65 @@ class ScanPipeScancodePipesTest(TestCase):
             scancode.scan_resources(resource_qs, scan_func, noop)
         with_threading = scan_func.call_args[0][-1]
         self.assertTrue(with_threading)
+
+    @skipIf(multiprocessing_disabled, "Multiprocessing disabled with spawn")
+    def test_scanpipe_pipes_scancode_scan_resources_multiprocessing(self):
+        project1 = make_project()
+        for path in ["file1.txt", "file2.txt", "file3.txt"]:
+            make_resource_file(project1, path=path)
+        scan_process_ids = []
+
+        def save_process_id(resource, scan_results, scan_errors):
+            scan_process_ids.append(scan_results["process_id"])
+
+        resource_qs = project1.codebaseresources.all()
+        with override_settings(SCANPIPE={"PROCESSES": 2}):
+            scancode.scan_resources(resource_qs, scan_process_id, save_process_id)
+
+        self.assertEqual(3, len(scan_process_ids))
+        self.assertNotIn(os.getpid(), scan_process_ids)
+
+    @skipIf(multiprocessing_disabled, "Multiprocessing disabled with spawn")
+    @mock.patch("scanpipe.pipes.scancode._scan_resource")
+    @mock.patch("scanpipe.pipes.scancode.populate_cache")
+    def test_scanpipe_pipes_scancode_scan_resources_license_index_preload(
+        self, mock_populate_cache, mock_scan_resource
+    ):
+        def noop(*args, **kwargs):
+            pass
+
+        mock_scan_resource.return_value = {}, []
+        empty_project = make_project()
+        empty_resource_qs = empty_project.codebaseresources.all()
+        project1 = make_project()
+        make_resource_file(project1, path="file.txt")
+        resource_qs = project1.codebaseresources.all()
+
+        with override_settings(SCANPIPE={"PROCESSES": 2}):
+            scancode.scan_resources(resource_qs, scan_process_id, noop)
+            mock_populate_cache.assert_not_called()
+
+            scancode.scan_resources(empty_resource_qs, scancode.scan_file, noop)
+            mock_populate_cache.assert_not_called()
+
+            for scan_func in [scancode.scan_file, scancode.scan_for_package_data]:
+                mock_populate_cache.reset_mock()
+                scancode.scan_resources(resource_qs, scan_func, noop)
+                mock_populate_cache.assert_called_once_with()
+
+            mock_populate_cache.reset_mock()
+            scancode.scan_resources(
+                resource_qs,
+                scancode.scan_for_package_data,
+                noop,
+                scan_func_kwargs={"package_only": True},
+            )
+            mock_populate_cache.assert_not_called()
+
+        mock_populate_cache.reset_mock()
+        with override_settings(SCANPIPE={"PROCESSES": 0}):
+            scancode.scan_resources(resource_qs, scancode.scan_file, noop)
+        mock_populate_cache.assert_not_called()
 
     def test_scanpipe_pipes_scancode_get_parent_segment_path(self):
         project = Project.objects.create(name="Analysis")
