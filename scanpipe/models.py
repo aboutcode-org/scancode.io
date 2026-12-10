@@ -4477,7 +4477,7 @@ class DiscoveredDependency(
         # Set package_url fields from the ``purl`` string.
         purl = dependency_data.get("purl")
         if purl:
-            purl_data_dict = PackageURL.from_string(purl).to_dict()
+            purl_data_dict = PackageURL.from_string(purl).to_dict(encode=True)
             dependency_data.update(**purl_data_dict)
 
         cleaned_data = {
