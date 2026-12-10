@@ -3019,7 +3019,7 @@ packages = [
 
 [[package]]
 name = "scancodeio"
-version = "38.4.1"
+version = "38.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "aboutcode-api-auth" },
