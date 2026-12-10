@@ -5,6 +5,19 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.5.0 (2026-12-10)
+--------------------
+
+* feat: add current_step and can_start to RunSerializer by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2359
+* feat(d2d): ignore Python packaging files on the deployed side by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2414
+* fix: restore multiprocessing on Python 3.14 with the fork start method by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2417
+* fix(cli): support all printable formats and spec versions in run command by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2413
+* fix: handle RunInProgressError in delete-project and flush-projects by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2374
+* fix(scanpipe): raise CodebaseResource.extension max_length to 255 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2400
+* chore(deps): upgrade dependencies, including scancode-toolkit 33.0.0 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2419
+* chore(deps): upgrade dependencies and semver for GHSA-3qgw-g8j9-rcg4 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2412
+* chore(lint): enforce Python style rules with ruff by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2416
+
 v38.4.1 (2026-12-02)
 --------------------
 
