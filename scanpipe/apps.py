@@ -38,7 +38,7 @@ from django.db.models import BLANK_CHOICE_DASH
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 
-from licensedcode.models import load_licenses
+from licensedcode.cache import get_licenses_db
 
 from scanpipe.pipelines import is_pipeline
 from scanpipe.policies import load_policies_file
@@ -245,7 +245,7 @@ class ScanPipeConfig(AppConfig):
         Load licenses-related information from the ScanCode-toolkit ``licensedcode``
         data and return a mapping of ``key`` to ``license`` objects.
         """
-        return load_licenses()
+        return get_licenses_db()
 
     scancode_licenses = cached_property(get_scancode_licenses)
 

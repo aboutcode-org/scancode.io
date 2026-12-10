@@ -54,6 +54,7 @@ from license_expression import Licensing
 from license_expression import ordered_unique
 from licensedcode.cache import build_spdx_license_expression
 from licensedcode.cache import get_licenses_by_spdx_key
+from licensedcode.cache import get_licenses_db
 from licensedcode.cache import get_licensing
 from licensedcode.models import License
 from scancode_config import __version__ as scancode_toolkit_version
@@ -664,7 +665,7 @@ def _get_spdx_extracted_licenses(license_expressions):
     `license_expressions` list of expressions.
     """
     licensing = Licensing()
-    license_index = get_licenses_by_spdx_key()
+    license_index = get_licenses_by_spdx_key(licenses=get_licenses_db().values())
     urls_fields = [
         "licensedb_url",
         "scancode_url",
