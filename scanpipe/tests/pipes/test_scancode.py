@@ -860,6 +860,32 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual(resolved_dep, dep_2)
         self.assertEqual(resolved_dep.resolved_to_package, pkg_1)
 
+    def test_scanpipe_scancode_resolve_dependencies_purl_qualifiers(self):
+        project1 = Project.objects.create(name="Analysis")
+        pkg_1 = DiscoveredPackage.objects.create(
+            project=project1,
+            type="pypi",
+            name="zipp",
+            version="4.1.2",
+        )
+        # Lockfile dependencies, such as from uv.lock, carry PURL qualifiers.
+        purl = "pkg:pypi/zipp@4.1.2?file_name=zipp-4.1.2.tar.gz"
+        DiscoveredDependency.create_from_data(
+            project1,
+            dependency_data={"purl": purl, "is_direct": False},
+            resolved_to_package=pkg_1,
+        )
+        dep_2 = DiscoveredDependency.create_from_data(
+            project1,
+            dependency_data={"purl": purl, "is_direct": True},
+        )
+        scancode.match_and_resolve_dependencies(project1)
+
+        self.assertEqual(1, project1.discovereddependencies.count())
+        resolved_dep = project1.discovereddependencies.get(name="zipp")
+        self.assertEqual(resolved_dep, dep_2)
+        self.assertEqual(resolved_dep.resolved_to_package, pkg_1)
+
     def test_scanpipe_pipes_scancode_scan_single_package_correct_parent_path(self):
         project1 = Project.objects.create(name="Analysis")
         input_location = self.data / "scancode" / "is-npm-1.0.0.tgz"

@@ -3714,6 +3714,17 @@ class ScanPipeModelsTransactionTest(TransactionTestCase):
         self.assertFalse(dependency2.is_package_dependency)
         self.assertTrue(dependency2.is_resolved_to_package)
 
+    def test_scanpipe_discovered_dependency_model_create_from_data_qualifiers(self):
+        project1 = make_project("Analysis")
+        purl = "pkg:pypi/zipp@4.1.2?file_name=zipp-4.1.2.tar.gz"
+
+        dependency = DiscoveredDependency.create_from_data(
+            project1, dependency_data={"purl": purl}
+        )
+        dependency.refresh_from_db()
+        self.assertEqual("file_name=zipp-4.1.2.tar.gz", dependency.qualifiers)
+        self.assertEqual(purl, dependency.purl)
+
     def test_scanpipe_discovered_package_model_unique_package_uid_in_project(self):
         project1 = make_project("Analysis")
 
