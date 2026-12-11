@@ -1745,10 +1745,12 @@ class ScanPipeD2DPipesTest(TestCase):
         make_resource_file(self.project1, "to/COPYING", status=flag.NOT_DEPLOYED)
         scanned_paths = []
 
-        def scan_for_files(project, resource_qs, progress_logger=None):
+        def scan_for_files(
+            project, resource_qs, progress_logger=None, scan_status=None
+        ):
             scanned_paths.extend(resource.path for resource in resource_qs)
             resource_qs.update(
-                status=flag.SCANNED, detected_license_expression="gpl-3.0-plus"
+                status=scan_status, detected_license_expression="gpl-3.0-plus"
             )
 
         mock_scan.side_effect = scan_for_files

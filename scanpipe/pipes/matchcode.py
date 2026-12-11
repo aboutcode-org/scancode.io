@@ -236,7 +236,7 @@ def fingerprint_codebase_resource(location, with_threading=True, **kwargs):
     return _scan_resource(location, scanners, with_threading=with_threading)
 
 
-def save_resource_fingerprints(resource, scan_results, scan_errors=None):
+def save_resource_fingerprints(resource, scan_results, scan_errors=None, **kwargs):
     """
     Save computed fingerprints from `scan_results` to `resource.extra_data`.
     Create project errors if any occurred during the scan.
