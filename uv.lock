@@ -10,6 +10,7 @@ exclude-newer-span = "P3D"
 aboutcode-api-auth = false
 aboutcode-hashid = false
 aboutcode-pipeline = false
+go-inspector = false
 python-inspector = false
 
 [[package]]
@@ -1333,16 +1334,16 @@ wheels = [
 
 [[package]]
 name = "go-inspector"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "commoncode" },
     { name = "plugincode" },
     { name = "typecode" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/87/4e/e11d0ba49f35ffa1cc47ada4def9794f328a497b324a67f164e970ec1073/go_inspector-0.5.0.tar.gz", hash = "sha256:122ba376348794e7bdf9816e442064042489c30e49506e5c84ac218592461d7e", size = 56528702, upload-time = "2024-11-05T20:33:12.909Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/7a/cb180b2c07f01977e5254004a2103c49f0cd530a372d8f650d4011c609a3/go_inspector-0.6.0.tar.gz", hash = "sha256:bab8a3fe040760d72db2d3d8664a1064bc46b3915726d0753e0ca6b9fbe24537", size = 56531919, upload-time = "2026-12-10T19:59:36.435Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/86/fc/ab68121476da4da1a133bd82ca6820fe53d1419fefa9afe7491b7efcdc62/go_inspector-0.5.0-py3-none-any.whl", hash = "sha256:c11807e2b3bfd8a255407a44b754c9c5efd4cd471b25795e5efe7f245c4450b2", size = 1194228, upload-time = "2024-11-05T20:33:09.854Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/4a/5e481faf4241c2f1646a26d1028c06f9028988db7e6e376682b3b0c873e7/go_inspector-0.6.0-py3-none-any.whl", hash = "sha256:e33eaa03cc333ec2e7ff6ac00abaed2bd6a7091dbc9a212314aa50172cb6fa25", size = 1512795, upload-time = "2026-12-10T19:59:34.336Z" },
 ]
 
 [[package]]
@@ -3145,7 +3146,7 @@ requires-dist = [
     { name = "fetchcode", specifier = "==0.8.5" },
     { name = "fetchcode-container", marker = "sys_platform == 'linux'", specifier = "==1.2.3.210512" },
     { name = "gitpython", specifier = "==3.2.1" },
-    { name = "go-inspector", specifier = "==0.5.0" },
+    { name = "go-inspector", specifier = "==0.6.0" },
     { name = "gunicorn", specifier = "==27.0.1" },
     { name = "idna", specifier = "==3.21" },
     { name = "importlib-metadata", specifier = "==10.1.0" },

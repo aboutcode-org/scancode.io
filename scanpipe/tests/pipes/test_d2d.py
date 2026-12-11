@@ -2249,6 +2249,32 @@ class ScanPipeD2DPipesTest(TestCase):
             ).count(),
         )
 
+    @skipIf(sys.platform == "darwin", "Test is failing on macOS")
+    def test_scanpipe_pipes_d2d_map_go_paths_non_go_binaries(self):
+        to_archives = [
+            self.data / "d2d-elfs/to-data.zip",
+            self.data / "d2d-winpe/to-translucent.zip",
+            self.data / "d2d-macho/to-lumen.zip",
+        ]
+        for to_archive in to_archives:
+            scancode.extract_archive(to_archive, self.project1.codebase_path / d2d.TO)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        buffer = io.StringIO()
+        d2d.map_go_paths(project=self.project1, logger=buffer.write)
+
+        self.assertEqual(0, self.project1.projectmessages.count())
+        binary_paths = [
+            "to/to-data/arm_gentoo_elf",
+            "to/TranslucentTB.exe",
+            "to/Lumen.app/Contents/MacOS/Lumen",
+        ]
+        for binary_path in binary_paths:
+            self.assertIn(
+                f"No mappings using go_file_paths for: {binary_path!r}",
+                buffer.getvalue(),
+            )
+
     def test_scanpipe_pipes_d2d_map_ruby(self):
         input_dir = self.project1.input_path
         input_resources = [

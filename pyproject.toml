@@ -73,7 +73,7 @@ dependencies = [
   "fetchcode-container==1.2.3.210512; sys_platform == 'linux'",
   # Inspectors
   "elf-inspector==0.0.3",
-  "go-inspector==0.5.0",
+  "go-inspector==0.6.0",
   "rust-inspector==0.2.2",
   "binary-inspector==0.2.1",
   "python-inspector==0.15.4",
@@ -200,6 +200,7 @@ exclude-newer = "3 days"
 "aboutcode.api-auth" = false
 "aboutcode.hashid" = false
 "aboutcode.pipeline" = false
+"go-inspector" = false
 "python-inspector" = false
 
 [tool.ruff]
