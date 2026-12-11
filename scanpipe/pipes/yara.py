@@ -26,9 +26,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    import yara
+    import yara_x
 except ImportError:
-    yara = None
+    yara_x = None
 
 from packageurl import PackageURL
 
@@ -38,6 +38,7 @@ from scanpipe.pipes import flag
 
 # See https://github.com/aboutcode-org/scancode.io/issues/2403
 DEFAULT_RULES_DIR = Path(__file__).parent / "yara_rules"
+DEFAULT_SCAN_TIMEOUT = 60
 
 
 class InvalidYaraRules(Exception):
@@ -45,8 +46,8 @@ class InvalidYaraRules(Exception):
 
 
 def is_available():
-    """Return True if the yara-python library is installed and available."""
-    return yara is not None
+    """Return True if the yara-x library is installed and available."""
+    return yara_x is not None
 
 
 @dataclass
@@ -83,17 +84,20 @@ def compile_rules(rules_directory=DEFAULT_RULES_DIR):
             f"No .yar rule files found in directory: {rules_directory}"
         )
 
-    filepaths = {rule_file.stem: str(rule_file) for rule_file in rule_files}
+    compiler = yara_x.Compiler()
     try:
-        rules = yara.compile(filepaths=filepaths)
-    except yara.Error as error:
+        for rule_file in rule_files:
+            compiler.new_namespace(namespace=rule_file.stem)
+            compiler.add_source(src=rule_file.read_text(), origin=str(rule_file))
+        rules = compiler.build()
+    except (OSError, yara_x.CompileError) as error:
         raise InvalidYaraRules(
             f"Failed to compile YARA rules from {rules_directory}: {error}"
         ) from error
 
     # Validate that each YARA rule has a valid base_purl
     for rule in rules:
-        base_purl = rule.meta.get("base_purl")
+        base_purl = dict(rule.metadata).get("base_purl")
         if not base_purl:
             raise InvalidYaraRules(f"Rule {rule.identifier} is missing base_purl.")
         try:
@@ -106,17 +110,27 @@ def compile_rules(rules_directory=DEFAULT_RULES_DIR):
     return rules
 
 
-def scan_file(location, rules):
+def scan_file(location, rules, timeout=DEFAULT_SCAN_TIMEOUT):
     """Scan a codebase file and return matching package details."""
-    yara_matches = rules.match(filepath=str(location))
-    return build_match_results(yara_matches=yara_matches)
+    file_resource_bytes = Path(location).read_bytes()
+    scanner = yara_x.Scanner(rules=rules)
+    scanner.set_timeout(seconds=timeout)
+    scan_results = scanner.scan(data=file_resource_bytes)
+    return build_match_results(
+        yara_matches=scan_results.matching_rules,
+        file_resource_bytes=file_resource_bytes,
+    )
 
 
-def build_match_results(yara_matches):
+def build_match_results(yara_matches, file_resource_bytes):
     package_results = []
     for match in yara_matches:
-        base_purl = PackageURL.from_string(match.meta["base_purl"])
-        matched_strings = extract_matched_strings(yara_match=match)
+        metadata = dict(match.metadata)
+        base_purl = PackageURL.from_string(metadata["base_purl"])
+        matched_strings = extract_matched_strings(
+            yara_match=match,
+            file_resource_bytes=file_resource_bytes,
+        )
         version_strings = [
             matched_string.value
             for matched_string in matched_strings
@@ -130,7 +144,7 @@ def build_match_results(yara_matches):
 
         package_results.append(
             MatchResult(
-                rule=match.rule,
+                rule=match.identifier,
                 purl=purl,
                 matched_strings=matched_strings,
             )
@@ -139,21 +153,28 @@ def build_match_results(yara_matches):
     return package_results
 
 
-def extract_matched_strings(yara_match):
+def extract_matched_strings(yara_match, file_resource_bytes):
     """
-    Return a list of ``MatchedString`` from a YARA match.
+    Return a list of ``MatchedString`` from a YARA-X match.
 
-    yara_match.strings contains all rule strings that matched in the file.
-    Each string can match at multiple file offsets (`instances`).
+    yara_match.patterns contains all rule patterns that matched in the file.
+    Each pattern can match at multiple file offsets (`matches`).
     """
     matched_strings = []
-    for yara_string in yara_match.strings:
-        for instance in yara_string.instances:
-            # Safely decode arbitrary binary without raising UnicodeDecodeError
-            text = instance.matched_data.decode("utf-8", errors="replace").strip()
+    for pattern in yara_match.patterns:
+        for match in pattern.matches:
+            matched_bytes = file_resource_bytes[
+                match.offset : match.offset + match.length
+            ]
+            # Decode binary safely and strip NUL bytes (rejected by Postgres JSONB)
+            text = (
+                matched_bytes.decode("utf-8", errors="replace")
+                .replace("\x00", "")
+                .strip()
+            )
             if text:
                 matched_strings.append(
-                    MatchedString(identifier=yara_string.identifier, value=text)
+                    MatchedString(identifier=pattern.identifier, value=text)
                 )
                 break
     return matched_strings
@@ -189,7 +210,7 @@ def match_resources_by_yara(project, logger=None):
     for codebase_resource in progress.iter(project_files.iterator(chunk_size=2000)):
         try:
             matches = scan_file(location=codebase_resource.location, rules=rules)
-        except yara.Error as error:
+        except (OSError, yara_x.ScanError, yara_x.TimeoutError) as error:
             project.add_error(
                 model="match_resources_by_yara",
                 exception=error,
@@ -216,7 +237,10 @@ def match_resources_by_yara(project, logger=None):
             codebase_resource.update(status=flag.MATCHED_BY_YARA_RULE)
         matched_count += 1
 
-    add_resources_to_discovered_packages(project, resources_by_purl)
+    add_resources_to_discovered_packages(
+        project=project,
+        resources_by_purl=resources_by_purl,
+    )
 
     if logger:
         logger(f"{matched_count:,d} resources matched via YARA rules.")

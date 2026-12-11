@@ -38,7 +38,7 @@ from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_file
 
 
-@skipIf(not yara.is_available(), "yara-python is required to run YARA tests.")
+@skipIf(not yara.is_available(), "yara-x is required to run YARA tests.")
 class ScanPipeYaraPipesTest(TestCase):
     def setUp(self):
         self.project1 = make_project(name="yara_test_project")
@@ -46,7 +46,7 @@ class ScanPipeYaraPipesTest(TestCase):
 
     def test_scanpipe_pipes_yara_is_available(self):
         self.assertTrue(yara.is_available())
-        with mock.patch("scanpipe.pipes.yara.yara", None):
+        with mock.patch("scanpipe.pipes.yara.yara_x", None):
             self.assertFalse(yara.is_available())
 
     def test_scanpipe_pipes_yara_compile_rules(self):
@@ -99,11 +99,18 @@ class ScanPipeYaraPipesTest(TestCase):
             ):
                 yara.compile_rules(rules_directory=temp_path)
 
-    def test_scanpipe_pipes_yara_scan_file_error(self):
-        mock_rules = mock.Mock()
-        mock_rules.match.side_effect = yara.yara.Error("Matching failed")
-        with self.assertRaisesMessage(yara.yara.Error, "Matching failed"):
-            yara.scan_file(location="src/error.c", rules=mock_rules)
+    @mock.patch("scanpipe.pipes.yara.yara_x.Scanner")
+    def test_scanpipe_pipes_yara_scan_file_error(self, mock_scanner_class):
+        mock_scanner = mock_scanner_class.return_value
+        mock_scanner.scan.side_effect = yara.yara_x.ScanError("Matching failed")
+        file_path = self.project1.codebase_path / "error.c"
+        file_path.touch()
+
+        with self.assertRaisesMessage(yara.yara_x.ScanError, "Matching failed"):
+            yara.scan_file(location=file_path, rules=mock.Mock())
+        mock_scanner.set_timeout.assert_called_once_with(
+            seconds=yara.DEFAULT_SCAN_TIMEOUT
+        )
 
     def test_scanpipe_pipes_yara_extract_version(self):
         extract = yara.extract_version
@@ -300,7 +307,7 @@ class ScanPipeYaraPipesTest(TestCase):
     def test_scanpipe_pipes_yara_match_resources_by_yara_scan_error(
         self, mock_scan_file
     ):
-        mock_scan_file.side_effect = yara.yara.Error("Scanning failed")
+        mock_scan_file.side_effect = yara.yara_x.ScanError("Scanning failed")
         make_resource_file(self.project1, "src/error.c")
 
         yara.match_resources_by_yara(self.project1)

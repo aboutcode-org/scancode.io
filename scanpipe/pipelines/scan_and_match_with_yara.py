@@ -47,7 +47,7 @@ class ScanAndMatchWithYara(Pipeline):
     @classmethod
     def get_availability(cls):
         if not yara.is_available():
-            return "yara-python is not installed."
+            return "yara-x is not installed."
 
     @classmethod
     def steps(cls):
