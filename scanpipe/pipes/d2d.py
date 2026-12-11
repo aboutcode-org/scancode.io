@@ -272,7 +272,8 @@ def map_jvm_to_class(project, jvm_lang: jvm.JvmLanguage, logger=None):
     from_resource_count = from_resources_source_extension.count()
 
     if not from_resource_count:
-        logger(f"No {jvm_lang.source_extensions} resources to map.")
+        if logger:
+            logger(f"No {jvm_lang.source_extensions} resources to map.")
         return
 
     if logger:
@@ -611,7 +612,8 @@ def map_path(project, logger=None):
         )
 
     if not from_resources.exists():
-        logger("No from/ resources to map.")
+        if logger:
+            logger("No from/ resources to map.")
         return
 
     from_resources_index = pathmap.build_index(
@@ -879,10 +881,11 @@ def _match_purldb_resources(
         total_matched_count += matched_count
         total_sha1_count += sha1_count
 
-    logger(
-        f"{total_matched_count:,d} resources matched in PurlDB "
-        f"using {total_sha1_count:,d} SHA1s"
-    )
+    if logger:
+        logger(
+            f"{total_matched_count:,d} resources matched in PurlDB "
+            f"using {total_sha1_count:,d} SHA1s"
+        )
 
 
 def match_purldb_directories(project, logger=None):
@@ -922,10 +925,11 @@ def match_purldb_directories(project, logger=None):
         .filter(status=flag.MATCHED_TO_PURLDB_DIRECTORY)
         .count()
     )
-    logger(
-        f"{matched_count:,d} director{pluralize(matched_count, 'y,ies')} "
-        f"matched in PurlDB"
-    )
+    if logger:
+        logger(
+            f"{matched_count:,d} director{pluralize(matched_count, 'y,ies')} "
+            f"matched in PurlDB"
+        )
 
 
 def map_javascript(project, logger=None):
@@ -1271,7 +1275,8 @@ def map_javascript_post_purldb_match(project, logger=None):
     to_resources_minified_count = to_resources_minified.count()
 
     if not to_resources_dot_map:
-        logger("No PurlDB matched .map file is available. Skipping.")
+        if logger:
+            logger("No PurlDB matched .map file is available. Skipping.")
         return
 
     if logger:
@@ -1356,7 +1361,8 @@ def map_javascript_path(project, logger=None):
             to_resource, to_resources, from_resources_index, from_resources
         )
 
-    logger(f"{map_count:,d} resources mapped")
+    if logger:
+        logger(f"{map_count:,d} resources mapped")
 
 
 def _map_javascript_path_resource(
@@ -1594,7 +1600,8 @@ def map_thirdparty_npm_packages(project, logger=None):
     for package_json in progress.iter(resource_iterator):
         map_count += _map_thirdparty_npm_packages(package_json, to_resources, project)
 
-    logger(f"{map_count:,d} resources mapped")
+    if logger:
+        logger(f"{map_count:,d} resources mapped")
 
 
 def _map_thirdparty_npm_packages(package_json, to_resources, project):
@@ -1907,7 +1914,8 @@ def match_purldb_resources_post_process(project, logger=None):
     for directory in progress.iter(resource_iterator):
         map_count += _match_purldb_resources_post_process(directory, to_resources)
 
-    logger(f"{map_count:,d} resource processed")
+    if logger:
+        logger(f"{map_count:,d} resource processed")
 
 
 def _match_purldb_resources_post_process(directory, to_resources):
@@ -2495,7 +2503,10 @@ def extract_binary_symbols_from_resources(resources, binary_symbols_func, logger
             binary_symbols = binary_symbols_func(resource.location)
             resource.update_extra_data(binary_symbols)
         except Exception as e:
-            logger(f"Error parsing binary symbols at: {resource.location_path!r} {e!r}")
+            if logger:
+                logger(
+                    f"Error parsing binary symbols at: {resource.location_path!r} {e!r}"
+                )
 
 
 def map_javascript_symbols(project, logger=None):

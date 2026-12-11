@@ -90,7 +90,8 @@ def collect_and_store_grimoire_metric(project, repo_url, logger=None):
 
     try:
         run_command_safely(command_args=command_args)
-        logger("GrimoireLab metrics pipeline completed successfully")
+        if logger:
+            logger("GrimoireLab metrics pipeline completed successfully")
         return metrics_output_path
     except subprocess.SubprocessError:
         raise RuntimeError("Grimoirelab-metrics client failure")
