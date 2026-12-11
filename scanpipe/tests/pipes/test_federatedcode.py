@@ -23,6 +23,7 @@
 import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import MagicMock
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -161,3 +162,33 @@ class ScanPipeFederatedCodeTest(TestCase):
         with self.assertRaisesMessage(ValueError, "outside the repository"):
             federatedcode.add_scan_result(self.project1, repo, package_scan_file)
         self.assertEqual([], list(outside_dir.iterdir()))
+
+    @patch("scanpipe.pipes.federatedcode.commit_changes")
+    def test_scanpipe_pipes_federatedcode_commit_and_push_changes_without_logger(
+        self, mock_commit_changes
+    ):
+        for stdout in ["nothing to commit, working tree clean", "fatal: error"]:
+            mock_commit_changes.side_effect = git.GitCommandError(
+                "commit", 1, stdout=stdout
+            )
+            pushed = federatedcode.commit_and_push_changes(
+                repo=None, files_to_commit=["scancodeio.json"]
+            )
+            self.assertFalse(pushed)
+
+    @patch("scanpipe.pipes.federatedcode.push_changes")
+    def test_scanpipe_pipes_federatedcode_commit_and_push_changes_commit_message(
+        self, mock_push_changes
+    ):
+        repo = MagicMock()
+        pushed = federatedcode.commit_and_push_changes(
+            repo=repo,
+            files_to_commit=["scancodeio.json"],
+            purls=["pkg:npm/foobar@1.2.3"],
+            logger=MagicMock(),
+        )
+
+        self.assertTrue(pushed)
+        commit_message = repo.git.commit.call_args.kwargs["m"]
+        self.assertIn("Add packageURL results for:", commit_message)
+        self.assertIn("pkg:npm/foobar@1.2.3", commit_message)
