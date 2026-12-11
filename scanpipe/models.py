@@ -2580,7 +2580,7 @@ class CodebaseResourceQuerySet(ComplianceAlertQuerySetMixin, ProjectRelatedQuery
         )
 
     def executable_binaries(self):
-        return self.union(self.win_exes(), self.macho_binaries(), self.elfs())
+        return self.win_exes() | self.macho_binaries() | self.elfs()
 
     def with_has_children(self):
         """

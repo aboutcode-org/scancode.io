@@ -3167,6 +3167,24 @@ class ScanPipeModelsTest(TestCase):
         self.assertTrue("e" in paths)
         self.assertTrue("a" in paths)
 
+    def test_scanpipe_codebase_resource_queryset_executable_binaries(self):
+        project = make_project("Test")
+        make_resource_directory(project, "to")
+        make_resource_file(project, "to/a.txt", file_type="ASCII text")
+        make_resource_file(project, "to/elf", file_type="ELF 64-bit LSB executable")
+        make_resource_file(project, "to/a.exe", file_type="PE32+ executable")
+        make_resource_file(project, "to/macho", file_type="Mach-O 64-bit executable")
+        make_resource_file(project, "from/elf", file_type="ELF 64-bit LSB executable")
+
+        to_binaries = project.codebaseresources.filter(
+            path__startswith="to/"
+        ).executable_binaries()
+
+        self.assertEqual(
+            ["to/a.exe", "to/elf", "to/macho"],
+            sorted(to_binaries.values_list("path", flat=True)),
+        )
+
     def test_scanpipe_scorecard_models(self):
         with open(self.data / "scorecode/scorecard_response.json") as file:
             scorecard_data = json.load(file)
