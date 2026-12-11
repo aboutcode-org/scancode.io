@@ -51,6 +51,8 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "input_location",
+            nargs="?",
+            default=None,
             help=(
                 "Input location: file, directory, and URL supported."
                 'Multiple values can be provided using the "input1,input2" syntax. '
@@ -106,6 +108,9 @@ class Command(BaseCommand):
         for the `create-project` command.
         """
         input_options = defaultdict(list)
+
+        if not input_location:
+            return input_options
 
         for location in input_location.split(","):
             if location.startswith((*SCHEME_TO_FETCHER_MAPPING.keys(), "pkg:")):
