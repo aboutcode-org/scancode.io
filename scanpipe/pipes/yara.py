@@ -168,12 +168,13 @@ def extract_version(version_strings):
 
 def match_resources_by_yara(project, logger=None):
     """
-    Iterate through codebase files that have not yet been matched to a package,
-    scan each resource with compiled YARA rules, and create ``DiscoveredPackage``
-    records linked to the matched resources.
+    Iterate through codebase files, scan each resource with compiled YARA rules,
+    and create ``DiscoveredPackage`` records linked to the matched resources.
     """
-    unmatched_files = project.codebaseresources.files().no_status()
-    resource_count = unmatched_files.count()
+    project_files = project.codebaseresources.files().exclude(
+        status__startswith="ignored-"
+    )
+    resource_count = project_files.count()
     if not resource_count:
         return
 
@@ -185,7 +186,7 @@ def match_resources_by_yara(project, logger=None):
     matched_count = 0
     resources_by_purl = defaultdict(list)
 
-    for codebase_resource in progress.iter(unmatched_files.iterator(chunk_size=2000)):
+    for codebase_resource in progress.iter(project_files.iterator(chunk_size=2000)):
         try:
             matches = scan_file(location=codebase_resource.location, rules=rules)
         except yara.Error as error:
@@ -211,9 +212,17 @@ def match_resources_by_yara(project, logger=None):
         }
 
         codebase_resource.update_extra_data(resource_extra_data)
-        codebase_resource.update(status=flag.MATCHED_BY_YARA_RULE)
+        if codebase_resource.status in (flag.NO_STATUS, flag.SCANNED):
+            codebase_resource.update(status=flag.MATCHED_BY_YARA_RULE)
         matched_count += 1
 
+    add_resources_to_discovered_packages(project, resources_by_purl)
+
+    if logger:
+        logger(f"{matched_count:,d} resources matched via YARA rules.")
+
+
+def add_resources_to_discovered_packages(project, resources_by_purl):
     for purl, resources in resources_by_purl.items():
         purl_data = purl.to_dict()
         lookup = DiscoveredPackage.extract_purl_data(purl_data)
@@ -224,6 +233,3 @@ def match_resources_by_yara(project, logger=None):
                 package_data=purl_data,
             )
         package.add_resources(resources)
-
-    if logger:
-        logger(f"{matched_count:,d} resources matched via YARA rules.")

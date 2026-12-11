@@ -30,18 +30,18 @@ from django.test import TestCase
 from packageurl import PackageURL
 
 from scanpipe.models import DiscoveredPackage
-from scanpipe.models import Project
 from scanpipe.pipes import flag
 from scanpipe.pipes import yara
 from scanpipe.pipes.yara import MatchedString
 from scanpipe.pipes.yara import MatchResult
+from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_file
 
 
 @skipIf(not yara.is_available(), "yara-python is required to run YARA tests.")
 class ScanPipeYaraPipesTest(TestCase):
     def setUp(self):
-        self.project1 = Project.objects.create(name="yara_test_project")
+        self.project1 = make_project(name="yara_test_project")
         self.rules_dir = yara.DEFAULT_RULES_DIR
 
     def test_scanpipe_pipes_yara_is_available(self):
