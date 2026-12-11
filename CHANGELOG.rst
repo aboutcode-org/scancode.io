@@ -5,6 +5,15 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.5.1 (2026-12-11)
+--------------------
+
+* fix: encode the PURL qualifiers of discovered dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2421
+* fix(d2d): upgrade go-inspector to stop warnings on binaries that are not Go by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2424
+* fix(d2d): return only binaries from executable_binaries by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2425
+* fix(d2d): do not fail when map_paths_resource has no logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2426
+* fix(pipes): skip dependencies without a purl instead of crashing by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2427
+
 v38.5.0 (2026-12-10)
 --------------------
 
