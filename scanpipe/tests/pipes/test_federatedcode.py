@@ -161,3 +161,16 @@ class ScanPipeFederatedCodeTest(TestCase):
         with self.assertRaisesMessage(ValueError, "outside the repository"):
             federatedcode.add_scan_result(self.project1, repo, package_scan_file)
         self.assertEqual([], list(outside_dir.iterdir()))
+
+    @patch("scanpipe.pipes.federatedcode.commit_changes")
+    def test_scanpipe_pipes_federatedcode_commit_and_push_changes_without_logger(
+        self, mock_commit_changes
+    ):
+        for stdout in ["nothing to commit, working tree clean", "fatal: error"]:
+            mock_commit_changes.side_effect = git.GitCommandError(
+                "commit", 1, stdout=stdout
+            )
+            pushed = federatedcode.commit_and_push_changes(
+                repo=None, files_to_commit=["scancodeio.json"]
+            )
+            self.assertFalse(pushed)

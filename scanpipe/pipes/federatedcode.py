@@ -331,9 +331,9 @@ def commit_and_push_changes(
         commit_changes(repo, files_to_commit, commit_message, purls, logger)
         push_changes(repo, remote_name)
     except GitCommandError as e:
-        if "nothing to commit" in e.stdout.lower():
+        if logger and "nothing to commit" in e.stdout.lower():
             logger("Nothing to commit, working tree clean.")
-        else:
+        elif logger:
             logger(f"Error while committing change: {e}")
         return False
     return True

@@ -2243,6 +2243,37 @@ class ScanPipeD2DPipesTest(TestCase):
 
         self.assertEqual(1, self.project1.codebaserelations.count())
 
+    def test_scanpipe_pipes_d2d_steps_without_logger(self):
+        def raise_value_error(location):
+            raise ValueError(location)
+
+        binary = make_resource_file(self.project1, path="to/binary")
+        steps_and_arguments = [
+            (d2d.map_jvm_to_class, [self.project1, jvm.JavaLanguage]),
+            (d2d.map_path, [self.project1]),
+            (
+                d2d._match_purldb_resources,
+                [self.project1, self.project1.codebaseresources.none(), None],
+            ),
+            (d2d.match_purldb_directories, [self.project1]),
+            (d2d.map_javascript_post_purldb_match, [self.project1]),
+            (d2d.map_javascript_path, [self.project1]),
+            (d2d.map_thirdparty_npm_packages, [self.project1]),
+            (d2d.match_purldb_resources_post_process, [self.project1]),
+            (
+                d2d.extract_binary_symbols_from_resources,
+                [[binary], raise_value_error, None],
+            ),
+        ]
+
+        for step, arguments in steps_and_arguments:
+            with self.subTest(step=step.__name__):
+                step(*arguments)
+
+        binary.refresh_from_db()
+        self.assertEqual({}, binary.extra_data)
+        self.assertEqual(0, self.project1.codebaserelations.count())
+
     @skipIf(sys.platform == "darwin", "Test is failing on macOS")
     def test_scanpipe_pipes_d2d_map_go_paths(self):
         input_dir = self.project1.input_path
