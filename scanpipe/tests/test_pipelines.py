@@ -3088,23 +3088,26 @@ class PipelinesIntegrationTest(TestCase):
     def test_scanpipe_scan_and_match_with_yara_pipeline_integration(self):
         project1 = make_project()
 
-        (project1.codebase_path / "jq_main.c").write_text(
-            '#define JQ_VERSION "1.7.1"\n'
-        )
-        make_resource_file(project1, "jq_main.c")
+        input_file = project1.input_path / "jq_main.c"
+        input_file.write_text('#define JQ_VERSION "1.7.1"\n')
 
-        run = project1.add_pipeline(pipeline_name="scan_and_match_with_yara")
-        pipeline = run.make_pipeline_instance()
+        scan_run = project1.add_pipeline(pipeline_name="scan_codebase")
+        exitcode, out = scan_run.make_pipeline_instance().execute()
+        self.assertEqual(0, exitcode, msg=out)
 
-        exitcode, out = pipeline.execute()
+        resource = project1.codebaseresources.files().get()
+        self.assertEqual(flag.SCANNED, resource.status)
+        self.assertEqual(0, project1.discoveredpackages.count())
+
+        yara_run = project1.add_pipeline(pipeline_name="scan_and_match_with_yara")
+        exitcode, out = yara_run.make_pipeline_instance().execute()
         self.assertEqual(0, exitcode, msg=out)
 
         self.assertEqual(1, project1.discoveredpackages.count())
         package = project1.discoveredpackages.first()
         self.assertEqual("pkg:generic/jq@1.7.1", package.package_url)
         self.assertEqual("1.7.1", package.version)
-        self.assertEqual(1, project1.codebaseresources.files().count())
-        matched_resource = project1.codebaseresources.files().first()
-        self.assertEqual(flag.MATCHED_BY_YARA_RULE, matched_resource.status)
-        self.assertEqual(["jq_detection"], matched_resource.extra_data["yara_rules"])
-        self.assertIn(matched_resource, package.codebase_resources.all())
+        resource.refresh_from_db()
+        self.assertEqual(flag.MATCHED_BY_YARA_RULE, resource.status)
+        self.assertEqual(["jq_detection"], resource.extra_data["yara_rules"])
+        self.assertIn(resource, package.codebase_resources.all())

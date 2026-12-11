@@ -315,3 +315,63 @@ class ScanPipeYaraPipesTest(TestCase):
         project_messages = self.project1.projectmessages.all()
         self.assertEqual(1, len(project_messages))
         self.assertEqual("Scanning failed", project_messages[0].description)
+
+    def test_scanpipe_pipes_yara_shipped_rules_samples(self):
+        data_dir = Path(__file__).parent.parent / "data" / "yara"
+        rules = yara.compile_rules()
+
+        expected_matches = [
+            ("jq_version.h", "jq", "$version_macro", "1.7.1"),
+            ("libass_configure.ac", "libass", "$version_build", "0.14.0"),
+            ("libass_configure", "libass", "$version_configure", "0.17.3"),
+            ("libcurl_curlver.h", "libcurl", "$version_macro", "8.21.0"),
+            ("libcurl_binary.bin", "libcurl", "$version_binary", "8.21.0"),
+            ("openssl_v_text.h", "openssl", "$version_macro", "3.4.0"),
+            ("openssl_v_str.h", "openssl", "$version_macro_str", "3.4.0"),
+            ("openssl_binary.bin", "openssl", "$version_binary", "3.5.7"),
+        ]
+        for filename, package_name, expected_pattern, version in expected_matches:
+            with self.subTest(filename=filename):
+                matches = yara.scan_file(location=data_dir / filename, rules=rules)
+                self.assertEqual(1, len(matches))
+                self.assertEqual(f"{package_name}_detection", matches[0].rule)
+                self.assertEqual(
+                    expected_pattern, matches[0].matched_strings[0].identifier
+                )
+                self.assertNotIn("\x00", matches[0].matched_strings[0].value)
+                self.assertEqual(
+                    f"pkg:generic/{package_name}@{version}", str(matches[0].purl)
+                )
+
+        false_positive_matches = yara.scan_file(
+            location=data_dir / "false_positive_comments.txt", rules=rules
+        )
+        self.assertEqual([], false_positive_matches)
+
+    def test_scanpipe_pipes_yara_match_resources_status_handling(self):
+        jq_code = '#define JQ_VERSION "1.7.1"\n'
+        cases = [
+            ("ignored.c", flag.IGNORED_BY_MAX_FILE_SIZE, flag.IGNORED_BY_MAX_FILE_SIZE),
+            ("scanned.c", flag.SCANNED, flag.MATCHED_BY_YARA_RULE),
+            ("mapped.c", flag.MAPPED, flag.MAPPED),
+            ("app_pkg.c", flag.APPLICATION_PACKAGE, flag.APPLICATION_PACKAGE),
+        ]
+        resources = []
+        for filename, initial_status, expected_status in cases:
+            (self.project1.codebase_path / filename).write_text(jq_code)
+            resource = make_resource_file(
+                self.project1, filename, status=initial_status
+            )
+            resources.append((resource, initial_status, expected_status))
+
+        yara.match_resources_by_yara(self.project1)
+
+        for resource, initial_status, expected_status in resources:
+            resource.refresh_from_db()
+            self.assertEqual(expected_status, resource.status)
+            expected_rules = (
+                []
+                if initial_status == flag.IGNORED_BY_MAX_FILE_SIZE
+                else ["jq_detection"]
+            )
+            self.assertEqual(expected_rules, resource.extra_data.get("yara_rules", []))
