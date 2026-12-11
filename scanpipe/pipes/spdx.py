@@ -33,6 +33,8 @@ import jsonschema
 import saneyaml
 from scancode_config import spdx_license_list_version
 
+from scanpipe.pipes.textfile import read_text
+
 SCHEMAS_LOCATION = Path(__file__).parent / "schemas"
 SPDX_LICENSE_LIST_VERSION = spdx_license_list_version
 
@@ -700,9 +702,9 @@ def is_spdx_document(input_location):
         # ".spdx" is also used for SPDX JSON documents. A tag-value document
         # fails to parse as JSON and is not considered a SPDX document here.
         if location_lower.endswith((".json", ".spdx")):
-            data = json.loads(Path(input_location).read_text())
+            data = json.loads(read_text(input_location))
         elif location_lower.endswith((".yml", ".yaml")):
-            data = saneyaml.load(Path(input_location).read_text())
+            data = saneyaml.load(read_text(input_location))
 
         if isinstance(data, dict) and data.get("SPDXID"):
             return True

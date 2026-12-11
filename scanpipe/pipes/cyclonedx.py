@@ -35,6 +35,8 @@ from cyclonedx.validation import ValidationError
 from cyclonedx.validation.json import JsonStrictValidator
 from defusedxml import ElementTree as SafeElementTree
 
+from scanpipe.pipes.textfile import read_text
+
 
 def resolve_license(license):
     """Return license expression/id/name from license item."""
@@ -144,7 +146,7 @@ def is_cyclonedx_bom(input_location):
     """Return True if the file at `input_location` is a CycloneDX BOM."""
     if str(input_location).endswith(".json"):
         with suppress(Exception):
-            data = json.loads(Path(input_location).read_text())
+            data = json.loads(read_text(input_location))
             if data.get("bomFormat") == "CycloneDX":
                 return True
 
@@ -329,7 +331,7 @@ def cleanup_components_properties(cyclonedx_document_json):
 def get_bom_instance_from_file(input_location):
     """Return a Bom instance from the `input_location` CycloneDX document file."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = read_text(input_path)
 
     if str(input_location).endswith(".xml"):
         cyclonedx_document = SafeElementTree.fromstring(document_data)

@@ -119,6 +119,46 @@ class ScanPipeResolvePipesTest(TestCase):
         )
         self.assertEqual("gpl-2.0", data.get("declared_license_expression"))
 
+    def test_scanpipe_pipes_resolve_sbom_json_name_uses_content(self):
+        spdx_json = (self.manifest_location / "toml.spdx.json").read_text()
+        cdx_json = (self.data / "cyclonedx" / "nested.cdx.json").read_text()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            input_location = Path(tmp_dir) / "sbom.json"
+            input_location.write_text(spdx_json)
+            self.assertEqual("spdx", resolve.get_default_package_type(input_location))
+
+            input_location.write_text(cdx_json)
+            package_type = resolve.get_default_package_type(input_location)
+            self.assertEqual("cyclonedx", package_type)
+
+            # Content that cannot be read still goes by the name
+            input_location.write_text("{")
+            package_type = resolve.get_default_package_type(input_location)
+            self.assertEqual("cyclonedx", package_type)
+
+    def test_scanpipe_pipes_resolve_sbom_with_byte_order_mark(self):
+        sources = {
+            "spdx": self.manifest_location / "toml.spdx.json",
+            "cyclonedx": self.data / "cyclonedx" / "nested.cdx.json",
+        }
+        for package_type, source in sources.items():
+            expected = resolve.sbom_registry[package_type](source)
+            self.assertTrue(expected)
+
+            for encoding in ["utf-8-sig", "utf-16"]:
+                with self.subTest(package_type=package_type, encoding=encoding):
+                    with tempfile.TemporaryDirectory() as tmp_dir:
+                        input_location = Path(tmp_dir) / "input.json"
+                        input_location.write_text(source.read_text(), encoding=encoding)
+
+                        self.assertEqual(
+                            package_type,
+                            resolve.get_default_package_type(input_location),
+                        )
+                        packages = resolve.sbom_registry[package_type](input_location)
+                        self.assertEqual(len(expected), len(packages))
+
     def test_scanpipe_pipes_resolve_convert_spdx_expression(self):
         spdx = "MIT OR GPL-2.0-only WITH LicenseRef-scancode-generic-exception"
         scancode_expression = "mit OR gpl-2.0 WITH generic-exception"

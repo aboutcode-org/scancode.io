@@ -45,6 +45,7 @@ from scanpipe.pipes import flag
 from scanpipe.pipes import spdx
 from scanpipe.pipes import update_or_create_dependency
 from scanpipe.pipes import update_or_create_package
+from scanpipe.pipes.textfile import read_text
 
 """
 Resolve packages from manifest, lockfile, and SBOM.
@@ -475,9 +476,9 @@ def get_spdx_document_from_file(input_location):
 
     try:
         if input_path.suffix.lower() in (".yml", ".yaml"):
-            spdx_document = saneyaml.load(input_path.read_text())
+            spdx_document = saneyaml.load(read_text(input_path))
         else:
-            spdx_document = json.loads(input_path.read_text())
+            spdx_document = json.loads(read_text(input_path))
         spdx.validate_document(spdx_document)
     except Exception as e:
         raise Exception(f'SPDX document "{input_path.name}" is not valid: {e}')
@@ -525,7 +526,7 @@ def get_default_package_type(input_location):
     if input_location.endswith((".spdx.json", ".spdx.yml")):
         return "spdx"
 
-    if input_location.endswith(("bom.json", ".cdx.json", "bom.xml", ".cdx.xml")):
+    if input_location.endswith((".cdx.json", ".cdx.xml")):
         return "cyclonedx"
 
     if input_location.lower().endswith((".json", ".xml", ".yml", ".yaml", ".spdx")):
@@ -533,6 +534,11 @@ def get_default_package_type(input_location):
             return "cyclonedx"
         if spdx.is_spdx_document(input_location):
             return "spdx"
+
+    # Names like "sbom.json" are used for both formats, so the content is checked
+    # first. This keeps a broken BOM going to the resolver that reports the error.
+    if input_location.endswith(("bom.json", "bom.xml")):
+        return "cyclonedx"
 
 
 # Mapping between `default_package_type` its related resolver functions
@@ -601,7 +607,7 @@ def get_manifest_headers(resource):
 def extract_headers(input_location, extract_fields):
     """Read a file from the given location and extracts specified fields."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = read_text(input_path)
 
     if str(input_location).endswith(".json"):
         document = json.loads(document_data)
