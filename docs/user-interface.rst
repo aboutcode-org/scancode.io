@@ -136,7 +136,7 @@ configurable options:
 
 - **Target URL**: The destination where the webhook payload will be sent when triggered.
 - **Trigger on Each Run**: Choose whether to send notifications after each pipeline run
-  or only after all runs are completed.
+  or only after all runs are completed, or after a failed run.
 - **Include Summary**: Decide whether to include summary data in the webhook payload.
 - **Include Results**: Optionally include detailed scan results in the webhook payload.
 - **Active Status**: Enable or disable the webhook without deleting it.

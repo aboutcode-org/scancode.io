@@ -691,6 +691,42 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual(Run.Status.FAILURE, run2.status)
         self.assertEqual(Run.Status.NOT_STARTED, run3.status)
 
+    @mock.patch("scanpipe.pipes.fetch.send_safe_request")
+    @mock.patch("scanpipe.pipelines.Pipeline.execute")
+    def test_scanpipe_management_command_execute_project_function_subscriptions(
+        self, mock_execute, mock_post
+    ):
+        mock_post.return_value = mock.Mock(status_code=200, text="Ok")
+
+        project = make_project(name="success")
+        project.add_webhook_subscription(target_url="https://localhost")
+        project.add_pipeline("do_nothing")
+        run2 = project.add_pipeline("do_nothing")
+        mock_execute.return_value = 0, ""
+        commands.execute_project(project)
+        self.assertEqual(run2, project.webhookdeliveries.get().run)
+
+        project = make_project(name="failure")
+        project.add_webhook_subscription(target_url="https://localhost")
+        project.add_pipeline("do_nothing")
+        run2 = project.add_pipeline("do_nothing")
+        project.add_pipeline("do_nothing")
+        mock_execute.side_effect = [(0, ""), (1, "Error log")]
+        with self.assertRaises(CommandError):
+            commands.execute_project(project)
+        self.assertEqual(run2, project.webhookdeliveries.get().run)
+
+        project = make_project(name="exception")
+        project.add_webhook_subscription(target_url="https://localhost")
+        run1 = project.add_pipeline("do_nothing")
+        project.add_pipeline("do_nothing")
+        exception = ValueError("Error log")
+        with mock.patch("scanpipe.tasks.execute_pipeline_task", side_effect=exception):
+            with self.assertRaisesMessage(CommandError, "Error log"):
+                commands.execute_project(project)
+        self.assertEqual(run1, project.webhookdeliveries.get().run)
+        self.assertEqual(3, mock_post.call_count)
+
     @override_settings(SCANPIPE={"ASYNC": True})
     @mock.patch("django_rq.enqueue")
     @mock.patch("scanpipe.pipelines.Pipeline.execute")
