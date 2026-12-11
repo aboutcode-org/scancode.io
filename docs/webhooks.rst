@@ -36,7 +36,7 @@ When creating a webhook, the following options are available:
 
 - **Target URL**: The destination URL where the webhook payload is sent.
 - **Trigger on Each Run**: Choose whether to send notifications after every pipeline
-  run or only when all runs are complete.
+  run or only when all runs are complete, or after a failed run.
 - **Include Summary**: Include a high-level summary of the pipeline execution in the
   webhook payload.
 - **Include Results**: Optionally include the full scan results in the payload.
