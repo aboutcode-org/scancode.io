@@ -13,6 +13,7 @@ v38.5.1 (2026-12-11)
 * fix(d2d): return only binaries from executable_binaries by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2425
 * fix(d2d): do not fail when map_paths_resource has no logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2426
 * fix(pipes): skip dependencies without a purl instead of crashing by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2427
+* fix: do not fail when pipes run without a logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2428
 
 v38.5.0 (2026-12-10)
 --------------------
