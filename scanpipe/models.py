@@ -2536,7 +2536,7 @@ class CodebaseResourceQuerySet(ComplianceAlertQuerySetMixin, ProjectRelatedQuery
         """
         return self.filter(
             ~Q(extra_data__directory_content="")
-            and ~Q(extra_data__directory_content__in=IGNORED_DIRECTORY_FINGERPRINTS)
+            & ~Q(extra_data__directory_content__in=IGNORED_DIRECTORY_FINGERPRINTS)
         )
 
     def without_file_fingerprints(self):

@@ -3107,7 +3107,12 @@ class ScanPipeModelsTest(TestCase):
         # fingerprint
         make_resource_directory(self.project1, path="directory3")
 
-        self.assertEqual(3, self.project1.codebaseresources.count())
+        # This should not be returned because its directory fingerprint is empty
+        make_resource_directory(
+            self.project1, path="directory4", extra_data={"directory_content": ""}
+        )
+
+        self.assertEqual(4, self.project1.codebaseresources.count())
         expected = self.project1.codebaseresources.filter(path="directory1")
         results = self.project1.codebaseresources.has_directory_content_fingerprint()
         self.assertQuerySetEqual(expected, results, ordered=False)
