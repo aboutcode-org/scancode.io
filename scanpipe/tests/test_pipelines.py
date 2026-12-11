@@ -220,7 +220,7 @@ class ScanPipePipelinesTest(TestCase):
     ):
         mock_is_available.return_value = False
         self.assertEqual(
-            "yara-python is not installed.",
+            "yara-x is not installed.",
             ScanAndMatchWithYara.get_availability(),
         )
 
@@ -3003,7 +3003,7 @@ class PipelinesIntegrationTest(TestCase):
             warnings,
         )
 
-    @skipIf(not yara.is_available(), "yara-python is required to run YARA tests.")
+    @skipIf(not yara.is_available(), "yara-x is required to run YARA tests.")
     def test_scanpipe_scan_and_match_with_yara_pipeline_integration(self):
         project1 = make_project()
 
