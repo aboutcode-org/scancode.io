@@ -328,7 +328,7 @@ def commit_and_push_changes(
     Returns True if changes are successfully pushed, False otherwise.
     """
     try:
-        commit_changes(repo, files_to_commit, commit_message, purls, logger)
+        commit_changes(repo, files_to_commit, commit_message, purls, logger=logger)
         push_changes(repo, remote_name)
     except GitCommandError as e:
         if logger and "nothing to commit" in e.stdout.lower():

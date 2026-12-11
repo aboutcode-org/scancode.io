@@ -23,6 +23,7 @@
 import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import MagicMock
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -174,3 +175,20 @@ class ScanPipeFederatedCodeTest(TestCase):
                 repo=None, files_to_commit=["scancodeio.json"]
             )
             self.assertFalse(pushed)
+
+    @patch("scanpipe.pipes.federatedcode.push_changes")
+    def test_scanpipe_pipes_federatedcode_commit_and_push_changes_commit_message(
+        self, mock_push_changes
+    ):
+        repo = MagicMock()
+        pushed = federatedcode.commit_and_push_changes(
+            repo=repo,
+            files_to_commit=["scancodeio.json"],
+            purls=["pkg:npm/foobar@1.2.3"],
+            logger=MagicMock(),
+        )
+
+        self.assertTrue(pushed)
+        commit_message = repo.git.commit.call_args.kwargs["m"]
+        self.assertIn("Add packageURL results for:", commit_message)
+        self.assertIn("pkg:npm/foobar@1.2.3", commit_message)
