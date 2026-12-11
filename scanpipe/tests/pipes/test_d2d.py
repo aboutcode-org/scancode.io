@@ -2212,6 +2212,37 @@ class ScanPipeD2DPipesTest(TestCase):
         )
         self.assertIn("Created 1 mappings using", buffer.getvalue())
 
+    @mock.patch("scanpipe.pipes.d2d.get_elf_file_dwarf_paths")
+    def test_scanpipe_pipes_d2d_map_elfs_with_dwarf_paths_without_logger(
+        self, mock_get_dwarf_paths
+    ):
+        mock_get_dwarf_paths.return_value = {
+            "dwarf_included_paths": ["include/mapped.h", "include/missing.h"]
+        }
+        make_resource_file(self.project1, path="from/include/mapped.h")
+        to_resource = make_resource_file(
+            self.project1,
+            path="to/mapped_binary.elf",
+            file_type="ELF 64-bit LSB executable",
+        )
+
+        d2d.map_elfs_with_dwarf_paths(self.project1)
+
+        to_resource.refresh_from_db()
+        self.assertEqual(flag.REQUIRES_REVIEW, to_resource.status)
+        self.assertEqual(1, self.project1.codebaserelations.count())
+
+        mock_get_dwarf_paths.return_value = {}
+        make_resource_file(
+            self.project1,
+            path="to/unmapped_binary.elf",
+            file_type="ELF 64-bit LSB executable",
+        )
+
+        d2d.map_elfs_with_dwarf_paths(self.project1)
+
+        self.assertEqual(1, self.project1.codebaserelations.count())
+
     @skipIf(sys.platform == "darwin", "Test is failing on macOS")
     def test_scanpipe_pipes_d2d_map_go_paths(self):
         input_dir = self.project1.input_path
