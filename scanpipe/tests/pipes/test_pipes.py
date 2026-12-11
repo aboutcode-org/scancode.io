@@ -407,6 +407,18 @@ class ScanPipePipesTest(TestCase):
         dependency = pipes.update_or_create_dependency(p1, dependency_data)
         self.assertEqual("install", dependency.scope)
 
+    def test_scanpipe_pipes_update_or_create_dependency_without_purl(self):
+        # https://github.com/aboutcode-org/scancode.io/issues/2422
+        project1 = make_project()
+        dependency_data = {
+            "purl": None,
+            "extracted_requirement": "svn+http://example.com#egg",
+            "scope": "install",
+        }
+        dependency = pipes.update_or_create_dependency(project1, dependency_data)
+        self.assertIsNone(dependency)
+        self.assertEqual(0, project1.discovereddependencies.count())
+
     def test_scanpipe_pipes_update_or_create_dependency_ignored_dependency_scopes(self):
         p1 = Project.objects.create(name="Analysis")
         make_resource_file(p1, "daglib-0.3.2.tar.gz-extract/daglib-0.3.2/PKG-INFO")

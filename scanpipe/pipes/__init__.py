@@ -305,6 +305,11 @@ def update_or_create_dependency(
     If the dependency is resolved and a resolved package is created, we have the
     corresponding package_uid at `resolved_to`.
     """
+    # Same as scancode-toolkit assembly: a requirement without a resolvable
+    # purl (e.g. "svn+http://example.com#egg") is not a dependency.
+    if not dependency_data.get("purl"):
+        return
+
     if ignore_dependency_scope(project, dependency_data):
         return  # Do not create the DiscoveredDependency record.
 

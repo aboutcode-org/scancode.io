@@ -798,6 +798,34 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual(resolved_dep, dep_2)
         self.assertEqual(resolved_dep.resolved_to_package, pkg_1)
 
+    def test_scanpipe_scancode_resolve_dependencies_without_purl(self):
+        # https://github.com/aboutcode-org/scancode.io/issues/2422
+        project1 = make_project()
+        package_data = {
+            "type": "pypi",
+            "primary_language": "Python",
+            "datasource_id": "pip_requirements",
+            "dependencies": [
+                {
+                    "purl": "pkg:pypi/a",
+                    "extracted_requirement": "novcs+http://example.com#egg=a",
+                    "scope": "install",
+                },
+                {
+                    "purl": None,
+                    "extracted_requirement": "svn+http://example.com#egg",
+                    "scope": "install",
+                },
+            ],
+        }
+        make_resource_file(
+            project1, path="requirements.txt", package_data=[package_data]
+        )
+        scancode.resolve_dependencies(project1)
+
+        dependency = project1.discovereddependencies.get()
+        self.assertEqual("pkg:pypi/a", dependency.purl)
+
     def test_scanpipe_scancode_resolve_dependencies_complex_requirements(self):
         project1 = Project.objects.create(name="Analysis")
         pkg_1 = DiscoveredPackage.objects.create(
