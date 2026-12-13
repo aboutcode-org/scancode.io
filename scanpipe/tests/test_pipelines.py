@@ -1356,6 +1356,52 @@ class PipelinesIntegrationTest(TestCase):
         expected_file = self.data / "scancode" / "is-npm-1.0.0_scan_codebase.json"
         self.assertPipelineResultEqual(expected_file, result_file)
 
+    def test_scanpipe_scan_codebase_ignored_patterns_package_assembly(self):
+        project1 = make_project(settings={"ignored_patterns": ["*/readme.md"]})
+        input_location = self.data / "scancode" / "is-npm-1.0.0.tgz"
+        project1.copy_input_from(input_location)
+
+        run = project1.add_pipeline("scan_codebase")
+        pipeline = run.make_pipeline_instance()
+
+        exitcode, out = pipeline.execute()
+        self.assertEqual(0, exitcode, msg=out)
+
+        readme = project1.codebaseresources.get(name="readme.md")
+        self.assertEqual(flag.IGNORED_PATTERN, readme.status)
+        self.assertEqual([], readme.for_packages)
+
+        package = project1.discoveredpackages.get()
+        associated_resources = sorted(
+            package.codebase_resources.values_list("path", flat=True)
+        )
+        expected_resources = [
+            "is-npm-1.0.0.tgz-extract/package/index.js",
+            "is-npm-1.0.0.tgz-extract/package/package.json",
+        ]
+        self.assertEqual(expected_resources, associated_resources)
+
+    def test_scanpipe_inspect_packages_ignored_patterns_from_config_wheel(self):
+        project1 = make_project()
+        input_location = self.data / "scancode" / "daglib-0.6.0-py3-none-any.whl"
+        project1.copy_input_from(input_location)
+
+        config_file = project1.input_path / scanpipe_settings.CONFIG_FILE
+        config_file.write_text("ignored_patterns:\n  - '*/daglib/task.py'\n")
+
+        run = project1.add_pipeline("inspect_packages", selected_groups=[])
+        pipeline = run.make_pipeline_instance()
+
+        exitcode, out = pipeline.execute()
+        self.assertEqual(0, exitcode, msg=out)
+
+        ignored_task = project1.codebaseresources.get(name="task.py")
+        self.assertEqual(flag.IGNORED_PATTERN, ignored_task.status)
+        self.assertEqual([], ignored_task.for_packages)
+
+        for package in project1.discoveredpackages.all():
+            self.assertNotIn(ignored_task, package.codebase_resources.all())
+
     def test_scanpipe_scan_codebase_creates_top_level_paths(self):
         pipeline_name = "scan_codebase"
         project1 = make_project()

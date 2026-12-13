@@ -492,10 +492,14 @@ def add_resource_to_package(package_uid, resource, project):
     """
     Relate a DiscoveredPackage to `resource` from `project` using `package_uid`.
 
+    Skip resources flagged as ``ignored-pattern``.
     Add a ProjectMessage when the DiscoveredPackage could not be fetched using the
     provided `package_uid`.
     """
     if not package_uid:
+        return
+
+    if resource.status == flag.IGNORED_PATTERN:
         return
 
     resource_package = resource.discovered_packages.filter(package_uid=package_uid)
@@ -613,7 +617,9 @@ def assemble_packages(project, progress_logger):
     logger.info(f"Project {project} assemble_packages:")
     processed_paths = set()
 
-    resources_with_package = project.codebaseresources.has_package_data()
+    resources_with_package = project.codebaseresources.has_package_data().exclude(
+        status=flag.IGNORED_PATTERN
+    )
     progress = LoopProgress(resources_with_package.count(), logger=progress_logger)
 
     for resource in progress.iter(resources_with_package):
@@ -630,6 +636,9 @@ def assemble_package(resource, project, processed_paths):
     Process a single resource to assemble packages, dependencies, and related codebase
     resources.
     """
+    if resource.status == flag.IGNORED_PATTERN:
+        return
+
     logger.info(f"  Processing: {resource.path}")
 
     for mapping in resource.package_data:
