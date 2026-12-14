@@ -88,6 +88,7 @@ def get_queryset(project, model_name):
                 "namespace",
                 "name",
                 "version",
+                "pk",
             )
         ),
         "discovereddependency": (
