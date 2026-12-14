@@ -88,7 +88,7 @@ def get_queryset(project, model_name):
                 "namespace",
                 "name",
                 "version",
-                "uuid",
+                "pk",
             )
         ),
         "discovereddependency": (
@@ -98,7 +98,6 @@ def get_queryset(project, model_name):
                 "name",
                 "version",
                 "datasource_id",
-                "uuid",
             )
         ),
         "codebaseresource": (

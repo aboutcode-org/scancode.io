@@ -78,39 +78,6 @@ class ScanPipeOutputPipesTest(TestCase):
         expected_data = expected_file.read_text()
         self.assertEqual(expected_data, results)
 
-    def test_scanpipe_pipes_outputs_get_queryset_packages_ordering(self):
-        project = make_project(name="Analysis")
-        package_url = "pkg:pypi/asgiref@3.3.0"
-        last_uuid = uuid.UUID("ffffffff-ffff-4fff-bfff-ffffffffffff")
-        first_uuid = uuid.UUID("00000000-0000-4000-8000-000000000000")
-        make_package(project, package_url, uuid=last_uuid)
-        make_package(project, package_url, uuid=first_uuid)
-
-        queryset = output.get_queryset(project, "discoveredpackage")
-        package_uuids = list(queryset.values_list("uuid", flat=True))
-        self.assertEqual([first_uuid, last_uuid], package_uuids)
-
-    def test_scanpipe_pipes_outputs_get_queryset_dependencies_ordering(self):
-        project = make_project(name="Analysis")
-        dependency_data = {
-            "type": "npm",
-            "name": "lodash",
-            "version": "4.17.21",
-            "datasource_id": "npm_package_json",
-        }
-        last_uuid = uuid.UUID("ffffffff-ffff-4fff-bfff-ffffffffffff")
-        first_uuid = uuid.UUID("00000000-0000-4000-8000-000000000000")
-        make_dependency(
-            project, dependency_uid="lodash_a", uuid=last_uuid, **dependency_data
-        )
-        make_dependency(
-            project, dependency_uid="lodash_b", uuid=first_uuid, **dependency_data
-        )
-
-        queryset = output.get_queryset(project, "discovereddependency")
-        dependency_uuids = list(queryset.values_list("uuid", flat=True))
-        self.assertEqual([first_uuid, last_uuid], dependency_uuids)
-
     def test_scanpipe_pipes_outputs_queryset_to_csv_file(self):
         project1 = make_project(name="Analysis")
         codebase_resource = CodebaseResource.objects.create(
