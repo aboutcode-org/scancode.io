@@ -96,6 +96,63 @@ class ScanPipeResolvePipesTest(TestCase):
             upper_yml.write_text("SPDXID: SPDXRef-DOCUMENT\n")
             self.assertEqual("spdx", resolve.get_default_package_type(upper_yml))
 
+    def test_scanpipe_pipes_resolve_get_default_package_type_sbom_json(self):
+        spdx_json = self.manifest_location / "toml.spdx.json"
+        cyclonedx_json = self.data / "cyclonedx" / "nested.cdx.json"
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            input_location = Path(tmp_dir) / "sbom.json"
+            input_location.write_text(spdx_json.read_text())
+            self.assertEqual("spdx", resolve.get_default_package_type(input_location))
+
+            input_location.write_text(cyclonedx_json.read_text())
+            package_type = resolve.get_default_package_type(input_location)
+            self.assertEqual("cyclonedx", package_type)
+
+            # The CycloneDX resolver reports the error of an unreadable "bom.json"
+            input_location.write_text("{")
+            package_type = resolve.get_default_package_type(input_location)
+            self.assertEqual("cyclonedx", package_type)
+
+    def test_scanpipe_pipes_resolve_sbom_with_byte_order_mark(self):
+        sbom_files = [
+            self.manifest_location / "toml.spdx.json",
+            self.manifest_location / "curl-7.70.0-v2.2.spdx.yml",
+            self.data / "cyclonedx" / "nested.cdx.json",
+            self.data / "cyclonedx" / "metadata_component_children.cdx.xml",
+        ]
+        header_fields = ["spdxVersion", "specVersion"]
+
+        for sbom_file in sbom_files:
+            package_type = resolve.get_default_package_type(sbom_file)
+            packages = resolve.get_packages_from_manifest(
+                sbom_file, resolve.sbom_registry
+            )
+            headers = resolve.extract_headers(sbom_file, header_fields)
+            sbom_text = sbom_file.read_text()
+
+            # The XML declaration still says "UTF-8" in UTF-16, as PowerShell writes it
+            for encoding in ["utf-8-sig", "utf-16"]:
+                with self.subTest(sbom_file=sbom_file.name, encoding=encoding):
+                    with tempfile.TemporaryDirectory() as tmp_dir:
+                        input_location = Path(tmp_dir) / f"input{sbom_file.suffix}"
+                        input_location.write_text(sbom_text, encoding=encoding)
+
+                        self.assertEqual(
+                            package_type,
+                            resolve.get_default_package_type(input_location),
+                        )
+                        self.assertEqual(
+                            packages,
+                            resolve.get_packages_from_manifest(
+                                input_location, resolve.sbom_registry
+                            ),
+                        )
+                        self.assertEqual(
+                            headers,
+                            resolve.extract_headers(input_location, header_fields),
+                        )
+
     def test_scanpipe_pipes_resolve_set_license_expression(self):
         extracted_license_statement = {"license": "MIT"}
         data = resolve.set_license_expression(

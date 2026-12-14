@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import codecs
 import json
 from collections import defaultdict
 from contextlib import suppress
@@ -140,18 +141,26 @@ def validate_document(document):
     return json_validation_errors
 
 
+def decode_xml_document(document_data):
+    """Return the `document_data` bytes as text, decoded from its byte order mark."""
+    # Expat rejects UTF-16 bytes declaring "UTF-8", as PowerShell writes them.
+    if document_data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return document_data.decode("utf-16")
+    return document_data.decode("utf-8-sig")
+
+
 def is_cyclonedx_bom(input_location):
     """Return True if the file at `input_location` is a CycloneDX BOM."""
     if str(input_location).endswith(".json"):
         with suppress(Exception):
-            data = json.loads(Path(input_location).read_text())
+            data = json.loads(Path(input_location).read_bytes())
             if data.get("bomFormat") == "CycloneDX":
                 return True
 
     elif str(input_location).endswith(".xml"):
         with suppress(Exception):
-            et = SafeElementTree.parse(input_location)
-            if "cyclonedx" in et.getroot().tag:
+            xml_text = decode_xml_document(Path(input_location).read_bytes())
+            if "cyclonedx" in SafeElementTree.fromstring(xml_text).tag:
                 return True
 
     return False
@@ -329,10 +338,11 @@ def cleanup_components_properties(cyclonedx_document_json):
 def get_bom_instance_from_file(input_location):
     """Return a Bom instance from the `input_location` CycloneDX document file."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = input_path.read_bytes()
 
     if str(input_location).endswith(".xml"):
-        cyclonedx_document = SafeElementTree.fromstring(document_data)
+        xml_text = decode_xml_document(document_data)
+        cyclonedx_document = SafeElementTree.fromstring(xml_text)
         cyclonedx_bom = Bom.from_xml(cyclonedx_document)
         return cyclonedx_bom
 
