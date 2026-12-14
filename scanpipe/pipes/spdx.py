@@ -719,7 +719,7 @@ def is_spdx_tag_value_document(input_location):
         return False
 
     with suppress(Exception):
-        text = Path(input_location).read_text()
+        text = Path(input_location).read_text(encoding="utf-8-sig")
         return bool(re.search(r"^SPDXVersion:", text, re.MULTILINE))
 
     return False
