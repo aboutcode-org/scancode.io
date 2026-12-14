@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import codecs
 import json
 from pathlib import Path
 
@@ -60,6 +61,20 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         self.assertTrue(cyclonedx.is_cyclonedx_bom(input_location))
         input_location = self.data / "not_valid.xml"
         self.assertFalse(cyclonedx.is_cyclonedx_bom(input_location))
+
+    def test_scanpipe_cyclonedx_decode_xml_document(self):
+        xml_text = '<?xml version="1.0" encoding="UTF-8"?><bom/>'
+
+        encoded_documents = [
+            xml_text.encode("utf-8"),
+            codecs.BOM_UTF8 + xml_text.encode("utf-8"),
+            codecs.BOM_UTF16_LE + xml_text.encode("utf-16-le"),
+            codecs.BOM_UTF16_BE + xml_text.encode("utf-16-be"),
+        ]
+        for document_data in encoded_documents:
+            with self.subTest(document_data=document_data[:4]):
+                decoded_text = cyclonedx.decode_xml_document(document_data)
+                self.assertEqual(xml_text, decoded_text)
 
     def test_scanpipe_cyclonedx_get_components(self):
         empty_bom = Bom()

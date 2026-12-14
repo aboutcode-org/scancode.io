@@ -475,9 +475,9 @@ def get_spdx_document_from_file(input_location):
 
     try:
         if input_path.suffix.lower() in (".yml", ".yaml"):
-            spdx_document = saneyaml.load(input_path.read_text())
+            spdx_document = saneyaml.load(input_path.read_bytes())
         else:
-            spdx_document = json.loads(input_path.read_text())
+            spdx_document = json.loads(input_path.read_bytes())
         spdx.validate_document(spdx_document)
     except Exception as e:
         raise Exception(f'SPDX document "{input_path.name}" is not valid: {e}')
@@ -523,6 +523,10 @@ def get_default_package_type(input_location):
             return handler.default_package_type
 
     if input_location.endswith((".spdx.json", ".spdx.yml")):
+        return "spdx"
+
+    # "sbom.json" is also a common name for SPDX documents.
+    if input_location.endswith("bom.json") and spdx.is_spdx_document(input_location):
         return "spdx"
 
     if input_location.endswith(("bom.json", ".cdx.json", "bom.xml", ".cdx.xml")):
@@ -601,7 +605,7 @@ def get_manifest_headers(resource):
 def extract_headers(input_location, extract_fields):
     """Read a file from the given location and extracts specified fields."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = input_path.read_bytes()
 
     if str(input_location).endswith(".json"):
         document = json.loads(document_data)

@@ -436,6 +436,10 @@ class ScanPipeSPDXPipesTest(TestCase):
             for name in ("empty.spdx", "yaml.spdx", "json.spdx", "tag-value.txt"):
                 self.assertFalse(spdx.is_spdx_tag_value_document(tmp_path / name))
 
+            with_bom = tmp_path / "with_bom.spdx"
+            with_bom.write_text("SPDXVersion: SPDX-2.3\n", encoding="utf-8-sig")
+            self.assertTrue(spdx.is_spdx_tag_value_document(with_bom))
+
     def test_spdx_is_spdx_document(self):
         document_location = self.data / "spdx" / "example-2.3.1.json"
         self.assertTrue(spdx.is_spdx_document(document_location))
