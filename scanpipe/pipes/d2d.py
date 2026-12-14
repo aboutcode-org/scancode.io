@@ -365,9 +365,7 @@ def find_jvm_packages(project, jvm_lang: jvm.JvmLanguage, logger=None):
     )
 
 
-def save_jvm_package_scan_results(
-    codebase_resource, scan_results, scan_errors, **kwargs
-):
+def save_jvm_package_scan_results(codebase_resource, scan_results, scan_errors):
     """
     Save the resource Jvm package scan results in the database as Resource.extra_data.
     Create project errors if any occurred during the scan.
@@ -1762,10 +1760,6 @@ def scan_files_keeping_status(project, resource_qs, status, logger=None):
     emails, and urls, keeping their ``status`` instead of the "scanned" one.
     """
     scan_files = resource_qs.files().filter(status=status)
-
-    if not scan_files.exists():
-        return
-
     scancode.scan_for_files(
         project, scan_files, progress_logger=logger, scan_status=status
     )
@@ -1838,9 +1832,7 @@ def handle_dangling_deployed_legal_files(project, logger):
         )
 
 
-def save_scan_legal_file_results(
-    codebase_resource, scan_results, scan_errors, **kwargs
-):
+def save_scan_legal_file_results(codebase_resource, scan_results, scan_errors):
     """
     Save the legal resource scan results with `REVIEW_DANGLING_LEGAL_FILE`
     status in the database. Create project errors if any occurred

@@ -280,13 +280,10 @@ def save_scan_file_results(
     Save the resource scan file results in the database.
     Create project errors if any occurred during the scan.
 
-    If `scan_status` flag is set, then the scanned `codebase_resource` with have
+    If `scan_status` flag is set, then the scanned `codebase_resource` will have
     a status of `scan_status`, rather than the default flag.SCANNED.
     """
-    if scan_status:
-        status = scan_status
-    else:
-        status = flag.SCANNED
+    status = scan_status or flag.SCANNED
 
     if scan_errors:
         codebase_resource.add_errors(scan_errors)
@@ -295,7 +292,7 @@ def save_scan_file_results(
     codebase_resource.set_scan_results(scan_results, status)
 
 
-def save_scan_package_results(codebase_resource, scan_results, scan_errors, **kwargs):
+def save_scan_package_results(codebase_resource, scan_results, scan_errors):
     """
     Save the resource scan package results in the database.
     Create project errors if any occurred during the scan.
@@ -331,7 +328,6 @@ def scan_resources(
     scan_func_kwargs=None,
     progress_logger=None,
     file_size_limit=None,
-    scan_status=None,
 ):
     """
     Run the `scan_func` on the codebase resources of the provided `resource_qs`.
@@ -347,11 +343,6 @@ def scan_resources(
 
     Note that all database related actions are executed in this main process as the
     database connection does not always fork nicely in the pool processes.
-
-    If the `scan_status` flag is set, then the codebase resources of
-    `resource_qs` will have a status of `scan_status` when scanned, rather than
-    the status set by `save_func`. This requires that `save_func` also has a
-    `scan_status` argument.
     """
     if not scan_func_kwargs:
         scan_func_kwargs = {}
@@ -384,7 +375,7 @@ def scan_resources(
             scan_results, scan_errors = scan_func(
                 resource.location, with_threading, **scan_func_kwargs
             )
-            save_func(resource, scan_results, scan_errors, scan_status=scan_status)
+            save_func(resource, scan_results, scan_errors)
         return
 
     logger.info(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
@@ -412,7 +403,7 @@ def scan_resources(
                 )
                 raise broken_pool_error from InsufficientResourcesError(message)
 
-            save_func(resource, scan_results, scan_errors, scan_status=scan_status)
+            save_func(resource, scan_results, scan_errors)
 
 
 def scan_for_files(project, resource_qs=None, progress_logger=None, scan_status=None):
@@ -436,13 +427,14 @@ def scan_for_files(project, resource_qs=None, progress_logger=None, scan_status=
     if not file_size_limit:
         file_size_limit = scanpipe_settings.SCAN_MAX_FILE_SIZE
 
+    save_func = partial(save_scan_file_results, scan_status=scan_status)
+
     scan_resources(
         resource_qs=resource_qs,
         scan_func=scan_file,
-        save_func=save_scan_file_results,
+        save_func=save_func,
         progress_logger=progress_logger,
         file_size_limit=file_size_limit,
-        scan_status=scan_status,
     )
 
 
