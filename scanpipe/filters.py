@@ -281,7 +281,8 @@ class FilterSetUtilsMixin:
 
 def parse_query_string_to_lookups(query_string, default_lookup_expr, search_fields):
     """Parse a query string and convert it into queryset lookups using Q objects."""
-    lookups = Q()
+    search_lookups = Q()
+    field_lookups = Q()
     terms = shlex.split(query_string)
 
     lookup_types = {
@@ -308,16 +309,16 @@ def parse_query_string_to_lookups(query_string, default_lookup_expr, search_fiel
                 field_name = field_name[1:]
                 negated = True
 
-            lookups &= Q(
+            field_lookups &= Q(
                 **{f"{field_name}__{lookup_expr}": search_value}, _negated=negated
             )
 
         else:
             search_value = term
             for field_name in search_fields:
-                lookups |= Q(**{f"{field_name}__{lookup_expr}": search_value})
+                search_lookups |= Q(**{f"{field_name}__{lookup_expr}": search_value})
 
-    return lookups
+    return search_lookups & field_lookups
 
 
 class QuerySearchField(forms.CharField):
