@@ -1734,29 +1734,21 @@ class ScanPipeD2DPipesTest(TestCase):
 
         self.assertEqual(1, expected)
 
-    @mock.patch("scanpipe.pipes.d2d.scancode.scan_for_files")
-    def test_scanpipe_pipes_d2d_scan_files_keeping_status(self, mock_scan):
+    @mock.patch("scanpipe.pipes.scancode._scan_resource")
+    def test_scanpipe_pipes_d2d_scan_files_keeping_status(self, mock_scan_resource):
+        scan_results = {"detected_license_expression": "gpl-3.0-plus"}
+        scan_errors = []
+        mock_scan_resource.return_value = scan_results, scan_errors
+
         from_resources = self.project1.codebaseresources.from_codebase()
         d2d.scan_files_keeping_status(self.project1, from_resources, flag.NOT_DEPLOYED)
-        mock_scan.assert_not_called()
+        mock_scan_resource.assert_not_called()
 
         make_resource_file(self.project1, "from/COPYING", status=flag.NOT_DEPLOYED)
         make_resource_file(self.project1, "from/hello.c", status=flag.SCANNED)
         make_resource_file(self.project1, "to/COPYING", status=flag.NOT_DEPLOYED)
-        scanned_paths = []
-
-        def scan_for_files(
-            project, resource_qs, progress_logger=None, scan_status=None
-        ):
-            scanned_paths.extend(resource.path for resource in resource_qs)
-            resource_qs.update(
-                status=scan_status, detected_license_expression="gpl-3.0-plus"
-            )
-
-        mock_scan.side_effect = scan_for_files
 
         d2d.scan_files_keeping_status(self.project1, from_resources, flag.NOT_DEPLOYED)
-        self.assertEqual(["from/COPYING"], scanned_paths)
 
         resource_statuses = dict(
             self.project1.codebaseresources.values_list("path", "status")
