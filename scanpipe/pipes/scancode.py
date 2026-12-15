@@ -274,7 +274,7 @@ def scan_for_package_data(
 
 
 def save_scan_file_results(
-    codebase_resource, scan_results, scan_errors, scan_status=None, **kwargs
+    codebase_resource, scan_results, scan_errors, scan_status=None
 ):
     """
     Save the resource scan file results in the database.

@@ -248,6 +248,15 @@ class ScanPipeScancodePipesTest(TestCase):
         )
         self.assertEqual(expected, codebase_resource2.detected_license_expression)
 
+        scancode.save_scan_file_results(
+            codebase_resource2,
+            scan_results,
+            scan_errors,
+            scan_status=flag.REQUIRES_REVIEW,
+        )
+        codebase_resource2.refresh_from_db()
+        self.assertEqual("requires-review", codebase_resource2.status)
+
     def test_scanpipe_pipes_scancode_scan_file_and_save_results_timeout_error(self):
         project1 = Project.objects.create(name="Analysis")
         copy_input(self.data / "aboutcode" / "notice.NOTICE", project1.codebase_path)
@@ -346,6 +355,20 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual("scanned-with-error", resource3.status)
         self.assertEqual("", resource3.detected_license_expression)
         self.assertEqual(["copy"], resource3.copyrights)
+
+        resource4 = CodebaseResource.objects.create(
+            project=project1,
+            path="dir4/file.ext",
+            sha1=sha1,
+        )
+        scan_results = {"copyrights": ["copy"]}
+        scan_errors = []
+        mock_scan_resource.return_value = scan_results, scan_errors
+        scancode.scan_for_files(project1, scan_status=flag.REQUIRES_REVIEW)
+        resource4.refresh_from_db()
+        self.assertEqual("requires-review", resource4.status)
+        self.assertEqual("", resource4.detected_license_expression)
+        self.assertEqual(["copy"], resource4.copyrights)
 
     def test_scanpipe_pipes_scancode_scan_for_package_data_timeout(self):
         input_location = str(self.data / "aboutcode" / "notice.NOTICE")
