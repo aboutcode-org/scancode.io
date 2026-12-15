@@ -178,10 +178,11 @@ def normalize_score_and_model(score_data):
     if not score_meta:
         raise ValueError(f"Invalid score metadata: {score_data}")
 
+    value = score_data.get("value")
     try:
-        score = float(score_data.get("value"))
+        score = float(value)
     except (TypeError, ValueError):
-        score = 0.0
+        raise ValueError(f"Invalid score value: {value!r}")
 
     if not (0 <= score <= 1):
         raise ValueError(
