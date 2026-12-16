@@ -297,7 +297,8 @@ def delete_ignored_root_properties(cyclonedx_document_json):
 def get_minimal_metadata(cyclonedx_document_json):
     """
     Return the CycloneDX document ``metadata`` reduced to the root component
-    reference, as the full metadata may be unsupported by cyclonedx-python-lib.
+    reference and the tool names, as the full metadata may be unsupported by
+    cyclonedx-python-lib.
     """
     metadata = cyclonedx_document_json.get("metadata") or {}
     minimal_metadata = {}
@@ -309,6 +310,29 @@ def get_minimal_metadata(cyclonedx_document_json):
             "type": "application",
             "name": str(metadata_component.get("name") or ""),
             "bom-ref": str(bom_ref),
+        }
+
+    # The tools are an array before CycloneDX 1.5, and an object since.
+    tools = metadata.get("tools") or []
+    if isinstance(tools, dict):
+        tools = [
+            tool
+            for tool_list in [tools.get("components"), tools.get("services")]
+            if isinstance(tool_list, list)
+            for tool in tool_list
+        ]
+    if not isinstance(tools, list):
+        tools = []
+    tool_names = [
+        str(tool["name"])
+        for tool in tools
+        if isinstance(tool, dict) and tool.get("name")
+    ]
+    if tool_names:
+        minimal_metadata["tools"] = {
+            "components": [
+                {"type": "application", "name": tool_name} for tool_name in tool_names
+            ]
         }
 
     return minimal_metadata
@@ -420,11 +444,16 @@ def resolve_cyclonedx_packages(input_location):
 
     # The ScanCode.io and DejaCode exports used to list every component as a direct
     # dependency of the root, on top of the actual graph: such a root is ignored.
+    tools = cyclonedx_bom.metadata.tools
+    tool_names = {
+        tool.name for tool in [*tools.tools, *tools.components, *tools.services]
+    }
+    is_aboutcode_export = bool(tool_names & {"ScanCode.io", "DejaCode"})
     has_package_dependencies = any(
         bom_ref in component_bom_refs for bom_ref in dependencies
     )
     lists_every_component = component_bom_refs <= project_dependencies
-    if has_package_dependencies and lists_every_component:
+    if is_aboutcode_export and has_package_dependencies and lists_every_component:
         project_dependencies = set()
 
     vulnerabilities = defaultdict(list)

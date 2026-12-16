@@ -315,7 +315,8 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         )
 
     def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_flat_root(self):
-        # The root lists every component on top of the package dependencies.
+        # A ScanCode.io export: the root lists every component on top of the package
+        # dependencies.
         input_location = self.data / "flat-root-dependencies.cdx.json"
         packages = cyclonedx.resolve_cyclonedx_packages(input_location)
         expected = {
@@ -328,6 +329,14 @@ class ScanPipeCycloneDXPipesTest(TestCase):
                 package["package_uid"]: package.get("extra_data", {})
                 for package in packages
             },
+        )
+
+        # The same graph from another tool is kept.
+        input_location = self.data / "flat-root-dependencies-third-party.cdx.json"
+        packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+        self.assertEqual(2, len(packages))
+        self.assertTrue(
+            all(package["extra_data"]["is_project_dependency"] for package in packages)
         )
 
         # Without package dependencies, the root listing every component is kept.
@@ -465,6 +474,36 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         self.assertEqual(
             expected, cyclonedx.get_minimal_metadata({"metadata": metadata})
         )
+
+        metadata = {"tools": [{"vendor": "nexB", "name": "DejaCode"}, {"version": "1"}]}
+        expected = {
+            "tools": {"components": [{"type": "application", "name": "DejaCode"}]}
+        }
+        self.assertEqual(
+            expected, cyclonedx.get_minimal_metadata({"metadata": metadata})
+        )
+
+        metadata = {
+            "tools": {
+                "components": [{"type": "application", "name": "cdxgen"}],
+                "services": [{"name": "service"}],
+            }
+        }
+        expected = {
+            "tools": {
+                "components": [
+                    {"type": "application", "name": "cdxgen"},
+                    {"type": "application", "name": "service"},
+                ]
+            }
+        }
+        self.assertEqual(
+            expected, cyclonedx.get_minimal_metadata({"metadata": metadata})
+        )
+
+        for tools in [{"components": None}, {"components": 1, "services": "x"}, True]:
+            metadata = {"tools": tools}
+            self.assertEqual({}, cyclonedx.get_minimal_metadata({"metadata": metadata}))
 
     def test_scanpipe_cyclonedx_add_metadata_component_children(self):
         child = {"bom-ref": "pkg:type/child", "components": [{"bom-ref": "grandchild"}]}

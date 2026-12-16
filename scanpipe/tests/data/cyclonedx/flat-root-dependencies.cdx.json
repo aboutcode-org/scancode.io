@@ -7,7 +7,13 @@
       "type": "application",
       "name": "demo",
       "bom-ref": "pkg:npm/demo@1.0.0"
-    }
+    },
+    "tools": [
+      {
+        "name": "ScanCode.io",
+        "version": "36.0.0"
+      }
+    ]
   },
   "components": [
     {
