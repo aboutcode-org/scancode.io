@@ -74,6 +74,11 @@ DEPENDENCY_OF_RELATIONSHIPS = [
     "RUNTIME_DEPENDENCY_OF",
     "TEST_DEPENDENCY_OF",
 ]
+NON_RUNTIME_DEPENDENCY_RELATIONSHIPS = [
+    "BUILD_DEPENDENCY_OF",
+    "DEV_DEPENDENCY_OF",
+    "TEST_DEPENDENCY_OF",
+]
 
 """
 Generate SPDX Documents.
@@ -598,6 +603,16 @@ class Relationship:
         depends on related_spdx_id.
         """
         return self.relationship.upper() in DEPENDS_ON_RELATIONSHIPS
+
+    @property
+    def is_runtime_dependency(self):
+        """Return True unless this relationship type is a build, dev, or test one."""
+        return self.relationship.upper() not in NON_RUNTIME_DEPENDENCY_RELATIONSHIPS
+
+    @property
+    def is_optional_dependency(self):
+        """Return True if this relationship type is an optional dependency."""
+        return self.relationship.upper() == "OPTIONAL_DEPENDENCY_OF"
 
 
 @dataclass

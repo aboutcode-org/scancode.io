@@ -486,7 +486,8 @@ def spdx_relationship_to_dependency_data(spdx_relationship):
     dependency_data = {
         "for_package_uid": for_package_uid,
         "resolve_to_package_uid": resolve_to_package_uid,
-        "is_runtime": True,
+        "is_runtime": spdx_relationship.is_runtime_dependency,
+        "is_optional": spdx_relationship.is_optional_dependency,
         "is_resolved": True,
         "is_direct": True,
     }

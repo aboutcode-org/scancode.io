@@ -467,10 +467,30 @@ class ScanPipeResolvePipesTest(TestCase):
             "for_package_uid": "SPDXRef-package1",
             "resolve_to_package_uid": "SPDXRef-package2",
             "is_runtime": True,
+            "is_optional": False,
             "is_resolved": True,
             "is_direct": True,
         }
         self.assertEqual(expected, dependency_data)
+
+    def test_scanpipe_pipes_spdx_relationship_to_dependency_data_scope(self):
+        spdx_relationship = spdx.Relationship(
+            spdx_id="SPDXRef-package1",
+            related_spdx_id="SPDXRef-package2",
+            relationship="TEST_DEPENDENCY_OF",
+        )
+        dependency_data = resolve.spdx_relationship_to_dependency_data(
+            spdx_relationship
+        )
+        self.assertFalse(dependency_data["is_runtime"])
+        self.assertFalse(dependency_data["is_optional"])
+
+        spdx_relationship.relationship = "OPTIONAL_DEPENDENCY_OF"
+        dependency_data = resolve.spdx_relationship_to_dependency_data(
+            spdx_relationship
+        )
+        self.assertTrue(dependency_data["is_runtime"])
+        self.assertTrue(dependency_data["is_optional"])
 
     def test_scanpipe_pipes_resolve_spdx_packages(self):
         input_location = self.data / "spdx" / "SPDXJSONExample-v2.3.spdx.json"
@@ -496,7 +516,12 @@ class ScanPipeResolvePipesTest(TestCase):
     def test_scanpipe_pipes_resolve_spdx_dependencies(self):
         input_location = self.data / "spdx" / "SPDXJSONExample-v2.3.spdx.json"
         dependencies_data = resolve.resolve_spdx_dependencies(input_location)
-        dependency_flags = {"is_runtime": True, "is_resolved": True, "is_direct": True}
+        dependency_flags = {
+            "is_runtime": True,
+            "is_optional": False,
+            "is_resolved": True,
+            "is_direct": True,
+        }
         # COPY_OF, SPECIFICATION_FOR, and GENERATED_FROM are not dependencies.
         expected = [
             {
@@ -528,6 +553,7 @@ class ScanPipeResolvePipesTest(TestCase):
                 "for_package_uid": package_a,
                 "resolve_to_package_uid": package_b,
                 "is_runtime": True,
+                "is_optional": False,
                 "is_resolved": True,
                 "is_direct": True,
             }

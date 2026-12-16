@@ -402,6 +402,26 @@ class ScanPipeSPDXPipesTest(TestCase):
         self.assertFalse(relationship.is_dependency_relationship)
         self.assertFalse(relationship.is_depends_on_relationship)
 
+    def test_scanpipe_spdx_relationship_is_runtime_dependency_property(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        non_runtime_types = [
+            "BUILD_DEPENDENCY_OF",
+            "DEV_DEPENDENCY_OF",
+            "TEST_DEPENDENCY_OF",
+        ]
+        for relationship_type in non_runtime_types:
+            relationship.relationship = relationship_type
+            self.assertFalse(relationship.is_runtime_dependency)
+        relationship.relationship = "DEPENDS_ON"
+        self.assertTrue(relationship.is_runtime_dependency)
+
+    def test_scanpipe_spdx_relationship_is_optional_dependency_property(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        relationship.relationship = "OPTIONAL_DEPENDENCY_OF"
+        self.assertTrue(relationship.is_optional_dependency)
+        relationship.relationship = "DEPENDENCY_OF"
+        self.assertFalse(relationship.is_optional_dependency)
+
     def test_spdx_document_from_data(self):
         assert spdx.Document.from_data({})
         document = spdx.Document.from_data(self.document_spdx_data)
