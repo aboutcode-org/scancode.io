@@ -274,12 +274,17 @@ def scan_for_package_data(
     return _scan_resource(location, scanners, with_threading=with_threading)
 
 
-def save_scan_file_results(codebase_resource, scan_results, scan_errors):
+def save_scan_file_results(
+    codebase_resource, scan_results, scan_errors, scan_status=None
+):
     """
     Save the resource scan file results in the database.
     Create project errors if any occurred during the scan.
+
+    If `scan_status` flag is set, then the scanned `codebase_resource` will have
+    a status of `scan_status`, rather than the default flag.SCANNED.
     """
-    status = flag.SCANNED
+    status = scan_status or flag.SCANNED
 
     if scan_errors:
         codebase_resource.add_errors(scan_errors)
@@ -413,13 +418,16 @@ def scan_resources(
             save_func(resource, scan_results, scan_errors)
 
 
-def scan_for_files(project, resource_qs=None, progress_logger=None):
+def scan_for_files(project, resource_qs=None, progress_logger=None, scan_status=None):
     """
     Run a license, copyright, email, and url scan on files without a status for
     a `project`.
 
     Multiprocessing is enabled by default on this pipe, the number of processes can be
     controlled through the SCANCODEIO_PROCESSES setting.
+
+    If `scan_status` flag is set, then the codebase resources of `resource_qs`
+    will have a status of `scan_status` rather than flag.SCANNED.
     """
     # Checking for None to make the distinction with an empty resource_qs queryset
     if resource_qs is None:
@@ -434,7 +442,7 @@ def scan_for_files(project, resource_qs=None, progress_logger=None):
     scan_resources(
         resource_qs=resource_qs,
         scan_func=scan_file,
-        save_func=save_scan_file_results,
+        save_func=partial(save_scan_file_results, scan_status=scan_status),
         progress_logger=progress_logger,
         file_size_limit=file_size_limit,
     )
