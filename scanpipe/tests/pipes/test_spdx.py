@@ -388,6 +388,20 @@ class ScanPipeSPDXPipesTest(TestCase):
         relationship.relationship = "DEPENDENCY_OF"
         assert relationship.is_dependency_relationship
 
+    def test_scanpipe_spdx_relationship_is_depends_on_relationship_property(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        self.assertTrue(relationship.is_depends_on_relationship)
+        relationship.relationship = "DEPENDS_ON"
+        self.assertTrue(relationship.is_depends_on_relationship)
+        relationship.relationship = "DEPENDENCY_OF"
+        self.assertFalse(relationship.is_depends_on_relationship)
+
+    def test_scanpipe_spdx_relationship_not_a_dependency(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        relationship.relationship = "COPY_OF"
+        self.assertFalse(relationship.is_dependency_relationship)
+        self.assertFalse(relationship.is_depends_on_relationship)
+
     def test_spdx_document_from_data(self):
         assert spdx.Document.from_data({})
         document = spdx.Document.from_data(self.document_spdx_data)

@@ -531,7 +531,10 @@ def resolve_spdx_dependencies(input_location):
         for spdx_relationship in spdx_relationships
         if spdx_relationship.spdx_id != "NOASSERTION"
         and spdx_relationship.related_spdx_id != "NOASSERTION"
-        and spdx_relationship.relationship != "DESCRIBES"
+        and (
+            spdx_relationship.is_dependency_relationship
+            or spdx_relationship.is_depends_on_relationship
+        )
     ]
 
 

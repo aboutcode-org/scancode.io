@@ -496,7 +496,26 @@ class ScanPipeResolvePipesTest(TestCase):
     def test_scanpipe_pipes_resolve_spdx_dependencies(self):
         input_location = self.data / "spdx" / "SPDXJSONExample-v2.3.spdx.json"
         dependencies_data = resolve.resolve_spdx_dependencies(input_location)
-        self.assertEqual(6, len(dependencies_data))
+        dependency_flags = {"is_runtime": True, "is_resolved": True, "is_direct": True}
+        # COPY_OF, SPECIFICATION_FOR, and GENERATED_FROM are not dependencies.
+        expected = [
+            {
+                "for_package_uid": "SPDXRef-DOCUMENT",
+                "resolve_to_package_uid": "SPDXRef-Package",
+                **dependency_flags,
+            },
+            {
+                "for_package_uid": "SPDXRef-Package",
+                "resolve_to_package_uid": "SPDXRef-Saxon",
+                **dependency_flags,
+            },
+            {
+                "for_package_uid": "SPDXRef-JenaLib",
+                "resolve_to_package_uid": "SPDXRef-Package",
+                **dependency_flags,
+            },
+        ]
+        self.assertEqual(expected, dependencies_data)
 
     def test_scanpipe_pipes_resolve_spdx_dependencies_noassertion(self):
         input_location = self.data / "spdx" / "noassertion.spdx.json"

@@ -131,7 +131,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 12,
         "vulnerable_packages": 0,
-        "dependencies": 11,
+        "dependencies": 7,
         "vulnerabilities": 0,
         "purls": [
             "pkg:generic/proj1@0.0.1",
@@ -148,7 +148,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 12,
         "vulnerable_packages": 0,
-        "dependencies": 11,
+        "dependencies": 7,
         "vulnerabilities": 0,
         "purls": [
             "pkg:generic/proj1@0.0.1",
