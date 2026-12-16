@@ -434,13 +434,18 @@ def resolve_cyclonedx_packages(input_location):
         if depends_on := [str(dep.ref) for dep in entry.dependencies]:
             dependencies[str(entry.ref)].extend(depends_on)
 
+    component_bom_refs = {str(component.bom_ref) for component in components}
+
     # The root ``metadata.component`` is not loaded as a package: its dependencies
-    # are the dependencies of the project itself.
+    # are the dependencies of the project itself. A root also listed as a component
+    # is loaded, and is the project dependency.
     project_dependencies = set()
     if root_component := cyclonedx_bom.metadata.component:
-        project_dependencies = set(dependencies.get(str(root_component.bom_ref), []))
-
-    component_bom_refs = {str(component.bom_ref) for component in components}
+        root_bom_ref = str(root_component.bom_ref)
+        if root_bom_ref in component_bom_refs:
+            project_dependencies = {root_bom_ref}
+        else:
+            project_dependencies = set(dependencies.get(root_bom_ref, []))
 
     # The ScanCode.io and DejaCode exports used to list every component as a direct
     # dependency of the root, on top of the actual graph: such a root is ignored.

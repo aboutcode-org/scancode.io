@@ -314,6 +314,25 @@ class ScanPipeCycloneDXPipesTest(TestCase):
             )
         )
 
+    def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_repeated_root(self):
+        input_location = self.data / "repeated-root-dependencies.cdx.json"
+        packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+        expected = {
+            "pkg:npm/demo@1.0.0": {
+                "depends_on": ["pkg:npm/framework@2.0.0"],
+                "is_project_dependency": True,
+            },
+            "pkg:npm/framework@2.0.0": {"depends_on": ["pkg:npm/utils@3.0.0"]},
+            "pkg:npm/utils@3.0.0": {},
+        }
+        self.assertEqual(
+            expected,
+            {
+                package["package_uid"]: package.get("extra_data", {})
+                for package in packages
+            },
+        )
+
     def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_flat_root(self):
         # A ScanCode.io export: the root lists every component on top of the package
         # dependencies.
