@@ -1736,35 +1736,48 @@ class ScanPipeD2DPipesTest(TestCase):
 
     @mock.patch("scanpipe.pipes.scancode._scan_resource")
     def test_scanpipe_pipes_d2d_scan_files_keeping_status(self, mock_scan_resource):
-        mock_scan_resource.side_effect = [
-            ({"detected_license_expression": "gpl-3.0-plus"}, []),
-            ({}, ["error"]),
-        ]
+        # Results depend on the location, not on the call order, as the scans may
+        # run in worker processes.
+        def scan_resource(location, scanners, **kwargs):
+            if location.endswith("NOTICE"):
+                return {}, ["error"]
+            return {"detected_license_expression": "gpl-3.0-plus"}, []
+
+        mock_scan_resource.side_effect = scan_resource
 
         from_resources = self.project1.codebaseresources.from_codebase()
         d2d.scan_files_keeping_status(self.project1, from_resources, flag.NOT_DEPLOYED)
         mock_scan_resource.assert_not_called()
 
-        r1 = make_resource_file(self.project1, "from/COPYING", status=flag.NOT_DEPLOYED)
-        r2 = make_resource_file(self.project1, "from/NOTICE", status=flag.NOT_DEPLOYED)
-        r3 = make_resource_file(self.project1, "from/hello.c", status=flag.NOT_ANALYZED)
-        r4 = make_resource_file(self.project1, "to/COPYING", status=flag.NOT_DEPLOYED)
+        from_copying = make_resource_file(
+            self.project1, "from/COPYING", status=flag.NOT_DEPLOYED
+        )
+        from_notice = make_resource_file(
+            self.project1, "from/NOTICE", status=flag.NOT_DEPLOYED
+        )
+        from_hello = make_resource_file(
+            self.project1, "from/hello.c", status=flag.NOT_ANALYZED
+        )
+        to_copying = make_resource_file(
+            self.project1, "to/COPYING", status=flag.NOT_DEPLOYED
+        )
 
         d2d.scan_files_keeping_status(self.project1, from_resources, flag.NOT_DEPLOYED)
-        self.assertEqual(mock_scan_resource.call_count, 2)
 
-        r1.refresh_from_db()
-        self.assertEqual("gpl-3.0-plus", r1.detected_license_expression)
-        self.assertEqual("not-deployed", r1.status)
+        from_copying.refresh_from_db()
+        self.assertEqual("gpl-3.0-plus", from_copying.detected_license_expression)
+        self.assertEqual("not-deployed", from_copying.status)
 
-        r2.refresh_from_db()
-        self.assertEqual("scanned-with-error", r2.status)
+        from_notice.refresh_from_db()
+        self.assertEqual("scanned-with-error", from_notice.status)
 
-        r3.refresh_from_db()
-        self.assertEqual("not-analyzed", r3.status)
+        from_hello.refresh_from_db()
+        self.assertEqual("not-analyzed", from_hello.status)
+        self.assertEqual("", from_hello.detected_license_expression)
 
-        r4.refresh_from_db()
-        self.assertEqual("not-deployed", r4.status)
+        to_copying.refresh_from_db()
+        self.assertEqual("not-deployed", to_copying.status)
+        self.assertEqual("", to_copying.detected_license_expression)
 
     def test_scanpipe_pipes_d2d_scan_ignored_to_files(self):
         to_dir = (
