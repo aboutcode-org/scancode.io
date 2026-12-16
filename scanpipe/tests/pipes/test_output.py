@@ -498,7 +498,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(9):
+        with self.assertNumQueries(10):
             output_file = output.to_spdx(project=project, include_files=True)
         self.assertIn(output_file.name, project.output_root)
 
@@ -589,7 +589,7 @@ class ScanPipeOutputPipesTest(TestCase):
         output_file = output.to_spdx(project=project)
         results_json = json.loads(output_file.read_text())
         self.assertEqual(6, len(results_json["packages"]))
-        self.assertEqual(6, len(results_json["relationships"]))
+        self.assertEqual(5, len(results_json["relationships"]))
 
         # Patch the `created` date and tool version
         results_json["creationInfo"]["created"] = "2000-01-01T01:02:03Z"
@@ -600,6 +600,48 @@ class ScanPipeOutputPipesTest(TestCase):
 
         expected_file = self.data / "spdx" / "dependencies.spdx.json"
         self.assertResultsEqual(expected_file, results)
+
+    def get_spdx_relationships(self, project):
+        output_file = output.to_spdx(project=project)
+        results_json = json.loads(output_file.read_text())
+        relationships = [
+            (
+                relationship["spdxElementId"],
+                relationship["relationshipType"],
+                relationship["relatedSpdxElement"],
+            )
+            for relationship in results_json["relationships"]
+        ]
+        return sorted(relationships)
+
+    def test_scanpipe_pipes_outputs_to_spdx_project_dependencies(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+
+        # Project -> A -> B
+        # Project -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, resolved_to_package=b)
+
+        root_spdx_id = f"SPDXRef-scancodeio-project-{project.uuid}"
+        expected = [
+            (root_spdx_id, "DEPENDS_ON", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", root_spdx_id),
+        ]
+        self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
+
+        # A single input is the root
+        uploaded_file = SimpleUploadedFile("input.zip", content=b"content")
+        input_source = project.add_upload(uploaded_file=uploaded_file)
+        root_spdx_id = f"SPDXRef-scancodeio-input-{input_source.uuid}"
+        expected = [
+            (root_spdx_id, "DEPENDS_ON", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", root_spdx_id),
+        ]
+        self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
 
     @mock.patch("uuid.uuid4")
     def test_scanpipe_pipes_outputs_to_spdx_get_inputs_as_spdx_packages(
@@ -718,7 +760,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(36):
+        with self.assertNumQueries(37):
             output_file = output.to_all_formats(project=project)
 
         self.assertEqual("asgiref_outputs.zip", output_file.name)
