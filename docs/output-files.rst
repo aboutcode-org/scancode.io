@@ -299,6 +299,8 @@ The SPDX output includes:
 - **Files:** A list of scanned files with associated metadata, including licenses and
   copyright notices.
 - **Relationships:** Dependencies and associations between packages and files.
+  The described root depends on the packages that no other package depends on, and on
+  the targets of the project dependencies.
 - **Licenses:** License expressions for detected components.
 
 .. note::
