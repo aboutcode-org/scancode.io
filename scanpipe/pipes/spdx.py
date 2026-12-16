@@ -51,7 +51,7 @@ SPDX_SCHEMA_2_2_URL = (
 EMPTY = [None, "", "NOASSERTION"]
 
 # Relationship types imported as dependencies, other types (COPY_OF, VARIANT_OF,
-# GENERATED_FROM, ...) do not imply a dependency.
+# GENERATED_FROM, BUILD_TOOL_OF, ...) do not imply a dependency.
 # The spdx_id element depends on the related_spdx_id element.
 DEPENDS_ON_RELATIONSHIPS = [
     "CONTAINS",
