@@ -5,6 +5,17 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.6.0 (2026-12-16)
+--------------------
+
+* fix(sbom): load the dependencies of the CycloneDX root component by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2442
+* fix(sbom): export the project dependency graph in SPDX by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2444
+* fix(sbom): load SBOMs with a byte order mark and SPDX documents named sbom.json by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2437
+* fix(search): combine plain terms with field terms using AND by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2436
+* fix(output): sort packages with the same purl by creation order by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2435
+* fix(webhooks): deliver default subscriptions when a run fails by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2430
+* refactor(d2d): keep the resource status while scanning instead of restoring it after by @JonoYang in https://github.com/aboutcode-org/scancode.io/pull/2423
+
 v38.5.1 (2026-12-11)
 --------------------
 
