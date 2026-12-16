@@ -2458,6 +2458,8 @@ class PipelinesIntegrationTest(TestCase):
         mock_request.return_value = None
         pipeline_name = "map_deploy_to_develop"
         project1 = make_project(name="Analysis", uuid=forced_uuid)
+        # The forced uuid gives a work directory shared with other tests.
+        self.addCleanup(shutil.rmtree, project1.work_directory, True)
         selected_groups = ["Java"]
 
         jar_location = self.data / "d2d" / "jars"
