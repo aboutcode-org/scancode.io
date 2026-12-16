@@ -2815,9 +2815,16 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
         project_children = [self.get_node(package) for package in root_packages]
 
         # Dependencies with no assigned `for_packages`.
-        project_dependencies = project.discovereddependencies.project_dependencies()
+        project_dependencies = (
+            project.discovereddependencies.project_dependencies()
+            .select_related("resolved_to_package")
+            .order_by("name")
+        )
         for dependency in project_dependencies:
-            project_children.append({"name": dependency.package_url})
+            if dependency.resolved_to_package:
+                project_children.append(self.get_node(dependency.resolved_to_package))
+            else:
+                project_children.append({"name": dependency.package_url})
 
         dependency_tree = {
             "name": project.name,
