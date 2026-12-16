@@ -941,10 +941,15 @@ def get_cyclonedx_bom(project):
     package_qs = get_queryset(project, "discoveredpackage")
     package_qs = package_qs.prefetch_related("children_packages")
 
+    project_dependency_ids = set(
+        project.discoveredpackages.direct_packages().values_list("id", flat=True)
+    )
+
     for package in package_qs:
         component = package.as_cyclonedx()
         bom.components.add(component)
-        bom.register_dependency(project_as_root_component, [component])
+        if package.id in project_dependency_ids:
+            bom.register_dependency(project_as_root_component, [component])
 
         # Store the component dependencies to be added later since all components need
         # to be added on the BOM first.

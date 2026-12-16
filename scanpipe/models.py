@@ -3554,6 +3554,15 @@ class DiscoveredPackageQuerySet(
         """
         return self.filter(resolved_from_dependencies__isnull=True)
 
+    def direct_packages(self):
+        """
+        Return packages the Project depends on: the root packages, and the targets
+        of the Project's own dependencies (no ``for_package``).
+        """
+        return self.filter(
+            resolved_from_dependencies__for_package__isnull=True
+        ).distinct()
+
 
 class AbstractPackage(models.Model):
     """These fields should be kept in line with `packagedcode.models.PackageData`."""

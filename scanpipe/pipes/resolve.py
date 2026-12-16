@@ -145,6 +145,35 @@ def create_packages_and_dependencies(project, packages, resolved=False):
                 update_or_create_dependency(project, dependency_data)
 
 
+def get_datafile_resource(package):
+    """Return the only codebase resource of the ``package``, if it has only one."""
+    datafile_resource = None
+    codebase_resources = package.codebase_resources.all()
+    if len(codebase_resources) == 1:
+        datafile_resource = codebase_resources[0]
+    return datafile_resource
+
+
+def create_sbom_dependency(
+    project, for_package, resolved_to_package, datafile_resource
+):
+    """Create a DiscoveredDependency declared in an SBOM."""
+    DiscoveredDependency.objects.create(
+        project=project,
+        dependency_uid=str(uuid.uuid4()),
+        for_package=for_package,
+        resolved_to_package=resolved_to_package,
+        datafile_resource=datafile_resource,
+        is_runtime=True,
+        is_pinned=True,
+        is_direct=True,
+        **{
+            field_name: getattr(resolved_to_package, field_name)
+            for field_name in PACKAGE_URL_FIELDS
+        },
+    )
+
+
 def create_dependencies_from_packages_extra_data(project):
     """
     Create Dependency objects from the Package extra_data values.
@@ -161,10 +190,7 @@ def create_dependencies_from_packages_extra_data(project):
     ).prefetch_related("codebase_resources")
 
     for for_package in packages_with_depends_on:
-        datafile_resource = None
-        codebase_resources = for_package.codebase_resources.all()
-        if len(codebase_resources) == 1:
-            datafile_resource = codebase_resources[0]
+        datafile_resource = get_datafile_resource(for_package)
 
         for bom_ref in for_package.extra_data.get("depends_on", []):
             try:
@@ -176,21 +202,19 @@ def create_dependencies_from_packages_extra_data(project):
                 )
                 continue
 
-            DiscoveredDependency.objects.create(
-                project=project,
-                dependency_uid=str(uuid.uuid4()),
-                for_package=for_package,
-                resolved_to_package=resolved_to_package,
-                datafile_resource=datafile_resource,
-                is_runtime=True,
-                is_pinned=True,
-                is_direct=True,
-                **{
-                    field_name: getattr(resolved_to_package, field_name)
-                    for field_name in PACKAGE_URL_FIELDS
-                },
+            create_sbom_dependency(
+                project, for_package, resolved_to_package, datafile_resource
             )
             created_count += 1
+
+    project_dependency_packages = project_packages.filter(
+        extra_data__is_project_dependency=True
+    ).prefetch_related("codebase_resources")
+
+    for resolved_to_package in project_dependency_packages:
+        datafile_resource = get_datafile_resource(resolved_to_package)
+        create_sbom_dependency(project, None, resolved_to_package, datafile_resource)
+        created_count += 1
 
     return created_count
 

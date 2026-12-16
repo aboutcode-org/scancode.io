@@ -438,21 +438,51 @@ class ScanPipeOutputPipesTest(TestCase):
         make_dependency(project, for_package=a, resolved_to_package=b)
         make_dependency(project, for_package=b, resolved_to_package=c)
 
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             output_file = output.to_cyclonedx(project=project)
         results_json = json.loads(output_file.read_text())
 
         expected = [
-            {
-                "dependsOn": ["pkg:type/a", "pkg:type/b", "pkg:type/c", "pkg:type/z"],
-                "ref": str(project.uuid),
-            },
+            {"dependsOn": ["pkg:type/a", "pkg:type/z"], "ref": str(project.uuid)},
             {"dependsOn": ["pkg:type/b"], "ref": "pkg:type/a"},
             {"dependsOn": ["pkg:type/c"], "ref": "pkg:type/b"},
             {"ref": "pkg:type/c"},
             {"ref": "pkg:type/z"},
         ]
         self.assertEqual(expected, results_json["dependencies"])
+
+        # Project -> C, a project dependency also reached through B
+        make_dependency(project, resolved_to_package=c)
+        output_file = output.to_cyclonedx(project=project)
+        results_json = json.loads(output_file.read_text())
+        root_dependency = results_json["dependencies"][0]
+        self.assertEqual(str(project.uuid), root_dependency["ref"])
+        expected = ["pkg:type/a", "pkg:type/c", "pkg:type/z"]
+        self.assertEqual(expected, root_dependency["dependsOn"])
+
+    def test_scanpipe_pipes_outputs_to_cyclonedx_load_project_dependencies(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+
+        # Project -> A -> B
+        # Project -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, resolved_to_package=b)
+
+        output_file = output.to_cyclonedx(project=project)
+        packages = cyclonedx.resolve_cyclonedx_packages(output_file)
+        expected = {
+            "pkg:type/a": {"depends_on": ["pkg:type/b"], "is_project_dependency": True},
+            "pkg:type/b": {"is_project_dependency": True},
+        }
+        self.assertEqual(
+            expected,
+            {
+                package["package_uid"]: package.get("extra_data", {})
+                for package in packages
+            },
+        )
 
     def test_scanpipe_pipes_outputs_get_cyclonedx_bom_package_uid_instances(self):
         project = make_project(name="project")
@@ -688,7 +718,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(35):
+        with self.assertNumQueries(36):
             output_file = output.to_all_formats(project=project)
 
         self.assertEqual("asgiref_outputs.zip", output_file.name)

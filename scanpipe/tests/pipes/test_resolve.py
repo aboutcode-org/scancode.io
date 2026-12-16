@@ -607,6 +607,23 @@ class ScanPipeResolvePipesTest(TestCase):
         )
         self.assertEqual("create_dependencies", message.model)
 
+    def test_scanpipe_resolve_create_dependencies_from_packages_extra_data_project(
+        self,
+    ):
+        p1 = Project.objects.create(name="Analysis")
+        package = make_package(
+            p1, "pkg:type/direct", extra_data={"is_project_dependency": True}
+        )
+        make_package(p1, "pkg:type/other")
+
+        created_count = resolve.create_dependencies_from_packages_extra_data(p1)
+        self.assertEqual(1, created_count)
+        dependency = p1.discovereddependencies.get()
+        self.assertIsNone(dependency.for_package)
+        self.assertEqual(package, dependency.resolved_to_package)
+        self.assertEqual("pkg:type/direct", dependency.package_url)
+        self.assertTrue(dependency.is_direct)
+
     def test_scanpipe_resolve_get_manifest_headers(self):
         input_location = self.data / "manifests" / "toml.spdx.json"
         resource = mock.Mock(location=input_location)

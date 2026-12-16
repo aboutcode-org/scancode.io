@@ -233,6 +233,8 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         self.assertIsInstance(bom, Bom)
         self.assertEqual(62, len(bom.components))
         self.assertEqual(63, len(bom.dependencies))
+        root_bom_ref = "cyclonedx/cyclonedx-php-composer-demo-dev-master"
+        self.assertEqual(root_bom_ref, str(bom.metadata.component.bom_ref))
 
     def test_scanpipe_cyclonedx_resolve_cyclonedx_packages(self):
         packages = cyclonedx.resolve_cyclonedx_packages(self.bom_file)
@@ -271,6 +273,65 @@ class ScanPipeCycloneDXPipesTest(TestCase):
             "symfony/http-kernel-5.4.16.0",
         ]
         self.assertEqual(expected_depends_on, extra_data["depends_on"])
+
+    def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_project_dependencies(self):
+        input_location = self.data / "root-dependencies.cdx.json"
+        packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+        expected = {
+            "pkg:npm/framework@2.0.0": {
+                "depends_on": ["pkg:npm/utils@3.0.0"],
+                "is_project_dependency": True,
+            },
+            "pkg:npm/utils@3.0.0": {
+                "depends_on": ["pkg:npm/leftpad@1.0.0"],
+                "is_project_dependency": True,
+            },
+            "pkg:npm/leftpad@1.0.0": {},
+        }
+        self.assertEqual(
+            expected,
+            {
+                package["package_uid"]: package.get("extra_data", {})
+                for package in packages
+            },
+        )
+
+        for sbom_filename in ["bom.1.4.json", "bom.1.4.xml"]:
+            input_location = self.data / "laravel-7.12.0" / sbom_filename
+            packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+            project_dependencies = [
+                package["package_uid"]
+                for package in packages
+                if package.get("extra_data", {}).get("is_project_dependency")
+            ]
+            self.assertEqual(["laravel/laravel-7.12.0.0"], project_dependencies)
+
+        packages = cyclonedx.resolve_cyclonedx_packages(self.bom_file)
+        self.assertFalse(
+            any(
+                "is_project_dependency" in package.get("extra_data", {})
+                for package in packages
+            )
+        )
+
+    def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_repeated_root(self):
+        input_location = self.data / "repeated-root-dependencies.cdx.json"
+        packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+        expected = {
+            "pkg:npm/demo@1.0.0": {
+                "depends_on": ["pkg:npm/framework@2.0.0"],
+                "is_project_dependency": True,
+            },
+            "pkg:npm/framework@2.0.0": {"depends_on": ["pkg:npm/utils@3.0.0"]},
+            "pkg:npm/utils@3.0.0": {},
+        }
+        self.assertEqual(
+            expected,
+            {
+                package["package_uid"]: package.get("extra_data", {})
+                for package in packages
+            },
+        )
 
     def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_vulnerabilities(self):
         input_location = self.data / "python-3.13.0-vulnerabilities.cdx.json"
@@ -374,6 +435,31 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         results = cyclonedx.delete_ignored_root_properties(cyclonedx_document_json)
         self.assertIn("components", results)
         self.assertNotIn("metadata", results)
+
+    def test_scanpipe_cyclonedx_get_minimal_metadata(self):
+        self.assertEqual({}, cyclonedx.get_minimal_metadata({}))
+        metadata = {"component": {"name": "demo"}}
+        self.assertEqual({}, cyclonedx.get_minimal_metadata({"metadata": metadata}))
+
+        metadata = {
+            "timestamp": "2024-01-01T00:00:00Z",
+            "component": {
+                "type": "library",
+                "name": "demo",
+                "bom-ref": "pkg:npm/demo@1.0.0",
+                "licenses": [{}],
+            },
+        }
+        expected = {
+            "component": {
+                "type": "application",
+                "name": "demo",
+                "bom-ref": "pkg:npm/demo@1.0.0",
+            }
+        }
+        self.assertEqual(
+            expected, cyclonedx.get_minimal_metadata({"metadata": metadata})
+        )
 
     def test_scanpipe_cyclonedx_add_metadata_component_children(self):
         child = {"bom-ref": "pkg:type/child", "components": [{"bom-ref": "grandchild"}]}
