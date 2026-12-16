@@ -233,6 +233,8 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         self.assertIsInstance(bom, Bom)
         self.assertEqual(62, len(bom.components))
         self.assertEqual(63, len(bom.dependencies))
+        root_bom_ref = "cyclonedx/cyclonedx-php-composer-demo-dev-master"
+        self.assertEqual(root_bom_ref, str(bom.metadata.component.bom_ref))
 
     def test_scanpipe_cyclonedx_resolve_cyclonedx_packages(self):
         packages = cyclonedx.resolve_cyclonedx_packages(self.bom_file)
@@ -438,6 +440,31 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         results = cyclonedx.delete_ignored_root_properties(cyclonedx_document_json)
         self.assertIn("components", results)
         self.assertNotIn("metadata", results)
+
+    def test_scanpipe_cyclonedx_get_minimal_metadata(self):
+        self.assertEqual({}, cyclonedx.get_minimal_metadata({}))
+        metadata = {"component": {"name": "demo"}}
+        self.assertEqual({}, cyclonedx.get_minimal_metadata({"metadata": metadata}))
+
+        metadata = {
+            "timestamp": "2024-01-01T00:00:00Z",
+            "component": {
+                "type": "library",
+                "name": "demo",
+                "bom-ref": "pkg:npm/demo@1.0.0",
+                "licenses": [{}],
+            },
+        }
+        expected = {
+            "component": {
+                "type": "application",
+                "name": "demo",
+                "bom-ref": "pkg:npm/demo@1.0.0",
+            }
+        }
+        self.assertEqual(
+            expected, cyclonedx.get_minimal_metadata({"metadata": metadata})
+        )
 
     def test_scanpipe_cyclonedx_add_metadata_component_children(self):
         child = {"bom-ref": "pkg:type/child", "components": [{"bom-ref": "grandchild"}]}

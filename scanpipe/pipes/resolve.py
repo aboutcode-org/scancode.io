@@ -207,11 +207,11 @@ def create_dependencies_from_packages_extra_data(project):
             )
             created_count += 1
 
-    project_dependencies = project_packages.filter(
+    project_dependency_packages = project_packages.filter(
         extra_data__is_project_dependency=True
     ).prefetch_related("codebase_resources")
 
-    for resolved_to_package in project_dependencies:
+    for resolved_to_package in project_dependency_packages:
         datafile_resource = get_datafile_resource(resolved_to_package)
         create_sbom_dependency(project, None, resolved_to_package, datafile_resource)
         created_count += 1

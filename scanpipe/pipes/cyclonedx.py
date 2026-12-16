@@ -244,7 +244,8 @@ def get_components(bom):
 def add_metadata_component_children(cyclonedx_document_json):
     """
     Return the CycloneDX document with the components nested in the
-    metadata.component added to the root components, as the metadata is not loaded.
+    metadata.component added to the root components, as the loaded metadata is
+    reduced to the root reference.
     """
     metadata = cyclonedx_document_json.get("metadata") or {}
     metadata_component = metadata.get("component") or {}
@@ -291,6 +292,26 @@ def delete_ignored_root_properties(cyclonedx_document_json):
     }
 
     return cleaned_document
+
+
+def get_minimal_metadata(cyclonedx_document_json):
+    """
+    Return the CycloneDX document ``metadata`` reduced to the root component
+    reference, as the full metadata may be unsupported by cyclonedx-python-lib.
+    """
+    metadata = cyclonedx_document_json.get("metadata") or {}
+    minimal_metadata = {}
+
+    metadata_component = metadata.get("component") or {}
+    if bom_ref := metadata_component.get("bom-ref"):
+        # The type is required, and an unsupported source value fails the loading.
+        minimal_metadata["component"] = {
+            "type": "application",
+            "name": str(metadata_component.get("name") or ""),
+            "bom-ref": str(bom_ref),
+        }
+
+    return minimal_metadata
 
 
 def cleanup_components_properties(cyclonedx_document_json):
@@ -354,9 +375,12 @@ def get_bom_instance_from_file(input_location):
         cyclonedx_document = json.loads(document_data)
 
         # Apply a few fixes pre-validation for maximum compatibility
+        minimal_metadata = get_minimal_metadata(cyclonedx_document)
         cyclonedx_document = add_metadata_component_children(cyclonedx_document)
         cyclonedx_document = delete_ignored_root_properties(cyclonedx_document)
         cyclonedx_document = cleanup_components_properties(cyclonedx_document)
+        if minimal_metadata:
+            cyclonedx_document["metadata"] = minimal_metadata
 
         # Instead of validating and raising an error (which halts the entire loading
         # process), we proceed to load as much data as possible.
@@ -386,16 +410,13 @@ def resolve_cyclonedx_packages(input_location):
         if depends_on := [str(dep.ref) for dep in entry.dependencies]:
             dependencies[str(entry.ref)].extend(depends_on)
 
-    # The entries that are not components, such as the root ``metadata.component``
-    # which is not loaded, declare the dependencies of the project itself.
-    # Services and dangling refs are not components either, and are included.
+    # The root ``metadata.component`` is not loaded as a package: its dependencies
+    # are the dependencies of the project itself.
+    project_dependencies = set()
+    if root_component := cyclonedx_bom.metadata.component:
+        project_dependencies = set(dependencies.get(str(root_component.bom_ref), []))
+
     component_bom_refs = {str(component.bom_ref) for component in components}
-    project_dependencies = {
-        depends_on_ref
-        for bom_ref, depends_on in dependencies.items()
-        if bom_ref not in component_bom_refs
-        for depends_on_ref in depends_on
-    }
 
     # The ScanCode.io and DejaCode exports used to list every component as a direct
     # dependency of the root, on top of the actual graph: such a root is ignored.

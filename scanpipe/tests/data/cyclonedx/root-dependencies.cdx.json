@@ -55,6 +55,12 @@
     },
     {
       "ref": "pkg:npm/leftpad@1.0.0"
+    },
+    {
+      "ref": "urn:service:api",
+      "dependsOn": [
+        "pkg:npm/leftpad@1.0.0"
+      ]
     }
   ]
 }
