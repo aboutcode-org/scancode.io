@@ -312,6 +312,30 @@ class ScanPipeCycloneDXPipesTest(TestCase):
             )
         )
 
+    def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_flat_root(self):
+        # The root lists every component on top of the package dependencies.
+        input_location = self.data / "flat-root-dependencies.cdx.json"
+        packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+        expected = {
+            "pkg:npm/framework@2.0.0": {"depends_on": ["pkg:npm/utils@3.0.0"]},
+            "pkg:npm/utils@3.0.0": {},
+        }
+        self.assertEqual(
+            expected,
+            {
+                package["package_uid"]: package.get("extra_data", {})
+                for package in packages
+            },
+        )
+
+        # Without package dependencies, the root listing every component is kept.
+        input_location = self.data / "asgiref-3.3.0.cdx.json"
+        packages = cyclonedx.resolve_cyclonedx_packages(input_location)
+        self.assertEqual(2, len(packages))
+        self.assertTrue(
+            all(package["extra_data"]["is_project_dependency"] for package in packages)
+        )
+
     def test_scanpipe_cyclonedx_resolve_cyclonedx_packages_vulnerabilities(self):
         input_location = self.data / "python-3.13.0-vulnerabilities.cdx.json"
         packages = cyclonedx.resolve_cyclonedx_packages(input_location)

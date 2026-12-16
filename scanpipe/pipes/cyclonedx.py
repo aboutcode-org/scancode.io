@@ -397,6 +397,15 @@ def resolve_cyclonedx_packages(input_location):
         for depends_on_ref in depends_on
     }
 
+    # The ScanCode.io and DejaCode exports used to list every component as a direct
+    # dependency of the root, on top of the actual graph: such a root is ignored.
+    has_package_dependencies = any(
+        bom_ref in component_bom_refs for bom_ref in dependencies
+    )
+    lists_every_component = component_bom_refs <= project_dependencies
+    if has_package_dependencies and lists_every_component:
+        project_dependencies = set()
+
     vulnerabilities = defaultdict(list)
     for vulnerability in cyclonedx_bom.vulnerabilities:
         for affected_target in vulnerability.affects:
