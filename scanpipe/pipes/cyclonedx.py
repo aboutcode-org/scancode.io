@@ -167,16 +167,20 @@ def is_cyclonedx_bom(input_location):
 
 
 def cyclonedx_component_to_package_data(
-    cdx_component, dependencies=None, vulnerabilities=None
+    cdx_component, dependencies=None, vulnerabilities=None, project_dependencies=None
 ):
     """Return package_data from CycloneDX component."""
     dependencies = dependencies or {}
     vulnerabilities = vulnerabilities or {}
+    project_dependencies = project_dependencies or set()
     extra_data = {}
 
     bom_ref = str(cdx_component.bom_ref)
     if depends_on := dependencies.get(bom_ref):
         extra_data["depends_on"] = depends_on
+
+    if bom_ref in project_dependencies:
+        extra_data["is_project_dependency"] = True
 
     package_url_dict = {}
     if cdx_component.purl:
@@ -373,7 +377,7 @@ def resolve_cyclonedx_packages(input_location):
     if not cyclonedx_bom:
         return []
 
-    components = get_components(cyclonedx_bom)
+    components = list(get_components(cyclonedx_bom))
 
     # Store the ``bom_ref`` and the ``depends_on`` values on the extra_data field for
     # the dependency resolution that take place after the package creation.
@@ -381,6 +385,17 @@ def resolve_cyclonedx_packages(input_location):
     for entry in cyclonedx_bom.dependencies:
         if depends_on := [str(dep.ref) for dep in entry.dependencies]:
             dependencies[str(entry.ref)].extend(depends_on)
+
+    # The entries that are not components, such as the root ``metadata.component``
+    # which is not loaded, declare the dependencies of the project itself.
+    # Services and dangling refs are not components either, and are included.
+    component_bom_refs = {str(component.bom_ref) for component in components}
+    project_dependencies = {
+        depends_on_ref
+        for bom_ref, depends_on in dependencies.items()
+        if bom_ref not in component_bom_refs
+        for depends_on_ref in depends_on
+    }
 
     vulnerabilities = defaultdict(list)
     for vulnerability in cyclonedx_bom.vulnerabilities:
@@ -391,6 +406,8 @@ def resolve_cyclonedx_packages(input_location):
             vulnerabilities[bom_ref].append(vulnerability)
 
     return [
-        cyclonedx_component_to_package_data(component, dependencies, vulnerabilities)
+        cyclonedx_component_to_package_data(
+            component, dependencies, vulnerabilities, project_dependencies
+        )
         for component in components
     ]

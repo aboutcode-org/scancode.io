@@ -2407,9 +2407,42 @@ class PipelinesIntegrationTest(TestCase):
         self.assertEqual(0, exitcode, msg=out)
 
         self.assertEqual(62, project1.discoveredpackages.count())
-        self.assertEqual(112, project1.discovereddependencies.count())
+        self.assertEqual(113, project1.discovereddependencies.count())
         dependency = project1.discovereddependencies.all()[0]
         self.assertEqual("bom.1.4.json", str(dependency.datafile_resource))
+
+        project_dependency = project1.discovereddependencies.get(for_package=None)
+        self.assertEqual("bom.1.4.json", str(project_dependency.datafile_resource))
+        self.assertEqual(
+            "laravel/laravel-7.12.0.0",
+            project_dependency.resolved_to_package.package_uid,
+        )
+
+    def test_scanpipe_load_sbom_pipeline_cyclonedx_root_dependencies(self):
+        pipeline_name = "load_sbom"
+        project1 = make_project()
+
+        input_location = self.data / "cyclonedx" / "root-dependencies.cdx.json"
+        project1.copy_input_from(input_location)
+
+        run = project1.add_pipeline(pipeline_name)
+        pipeline = run.make_pipeline_instance()
+
+        exitcode, out = pipeline.execute()
+        self.assertEqual(0, exitcode, msg=out)
+
+        dependencies = project1.discovereddependencies.values_list(
+            "for_package__package_uid", "resolved_to_package__package_uid"
+        )
+        expected = {
+            (None, "pkg:npm/framework@2.0.0"),
+            (None, "pkg:npm/utils@3.0.0"),
+            ("pkg:npm/framework@2.0.0", "pkg:npm/utils@3.0.0"),
+            ("pkg:npm/utils@3.0.0", "pkg:npm/leftpad@1.0.0"),
+        }
+        self.assertEqual(expected, set(dependencies))
+        # The root dependency missing from the components is ignored.
+        self.assertEqual(0, project1.projectmessages.count())
 
     def test_scanpipe_load_sbom_pipeline_cyclonedx_with_vulnerabilities(self):
         pipeline_name = "load_sbom"
