@@ -941,12 +941,8 @@ def get_cyclonedx_bom(project):
     package_qs = get_queryset(project, "discoveredpackage")
     package_qs = package_qs.prefetch_related("children_packages")
 
-    # The project depends on the packages that no other package depends on, and on
-    # the targets of its own dependencies (no ``for_package``).
     project_dependency_ids = set(
-        project.discoveredpackages.filter(
-            resolved_from_dependencies__for_package__isnull=True
-        ).values_list("id", flat=True)
+        project.discoveredpackages.direct_packages().values_list("id", flat=True)
     )
 
     for package in package_qs:

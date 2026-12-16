@@ -2402,6 +2402,12 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual([a_to_b, b_to_c], list(dependency_qs.resolved()))
         self.assertEqual([unresolved_dependency], list(dependency_qs.unresolved()))
 
+        # Project -> C, a project dependency also reached through B
+        make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c")
+        make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c2")
+        direct_packages = project_packages_qs.direct_packages()
+        self.assertEqual([a, c, z], list(direct_packages))
+
     @skipIf(sys.platform != "linux", "Ordering differs on macOS.")
     def test_scanpipe_codebase_resource_model_walk_method(self):
         fixtures = self.data / "asgiref" / "asgiref-3.3.0_walk_test_fixtures.json"
