@@ -486,7 +486,8 @@ def spdx_relationship_to_dependency_data(spdx_relationship):
     dependency_data = {
         "for_package_uid": for_package_uid,
         "resolve_to_package_uid": resolve_to_package_uid,
-        "is_runtime": True,
+        "is_runtime": spdx_relationship.is_runtime_dependency,
+        "is_optional": spdx_relationship.is_optional_dependency,
         "is_resolved": True,
         "is_direct": True,
     }
@@ -529,9 +530,12 @@ def resolve_spdx_dependencies(input_location):
     return [
         spdx_relationship_to_dependency_data(spdx_relationship)
         for spdx_relationship in spdx_relationships
-        if spdx_relationship.spdx_id != "NOASSERTION"
-        and spdx_relationship.related_spdx_id != "NOASSERTION"
-        and spdx_relationship.relationship != "DESCRIBES"
+        if spdx_relationship.spdx_id not in ["NOASSERTION", "NONE"]
+        and spdx_relationship.related_spdx_id not in ["NOASSERTION", "NONE"]
+        and (
+            spdx_relationship.is_dependency_relationship
+            or spdx_relationship.is_depends_on_relationship
+        )
     ]
 
 
