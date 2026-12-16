@@ -427,12 +427,10 @@ def scan_for_files(project, resource_qs=None, progress_logger=None, scan_status=
     if not file_size_limit:
         file_size_limit = scanpipe_settings.SCAN_MAX_FILE_SIZE
 
-    save_func = partial(save_scan_file_results, scan_status=scan_status)
-
     scan_resources(
         resource_qs=resource_qs,
         scan_func=scan_file,
-        save_func=save_func,
+        save_func=partial(save_scan_file_results, scan_status=scan_status),
         progress_logger=progress_logger,
         file_size_limit=file_size_limit,
     )
