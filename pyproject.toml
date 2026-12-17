@@ -33,7 +33,7 @@ classifiers = [
 ]
 
 dependencies = [
-  "uv==0.13.13",
+  "uv==0.13.15",
   "setuptools==84.2.1",
   # Django related
   "django==6.1.4",
@@ -43,15 +43,15 @@ dependencies = [
   "django-filter==26.2",
   "djangorestframework==3.18.3",
   "django-htmx==1.29.0",
-  "django-debug-toolbar==8.0.0",
+  "django-debug-toolbar==9.0.0",
   # Database
-  "psycopg[binary]==3.3.9",
+  "psycopg[binary]==3.3.10",
   # wait_for_database Django management command
   # Not used in this repo: keep for external Kubernetes/OpenShift deployments
   "django-probes==1.9.0",
   # Task queue
-  "rq==3.0.1",
-  "django-rq==4.2.0",
+  "rq==3.1.0",
+  "django-rq==4.3.0",
   "redis==8.2.0",
   # WSGI server
   "gunicorn==27.0.1",
@@ -76,17 +76,17 @@ dependencies = [
   "go-inspector==0.6.0",
   "rust-inspector==0.2.2",
   "binary-inspector==0.2.1",
-  "python-inspector==0.15.4",
+  "python-inspector==0.15.6",
   "source-inspector==0.7.2; sys_platform != 'darwin' and platform_machine != 'arm64'",
   "aboutcode-toolkit==11.1.1",
   # Utilities
-  "XlsxWriter==3.3.5",
+  "XlsxWriter==3.3.6",
   "openpyxl==3.1.5",
   "requests==2.34.2",
   "charset-normalizer==3.5.3",
   "chardet==7.7.0",
   "urllib3==2.8.0",
-  "idna==3.21",
+  "idna==3.22",
   "GitPython==3.2.1",
   "lxml==6.2.1",
   "certifi==2026.11.20",
