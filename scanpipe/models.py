@@ -4981,8 +4981,13 @@ class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
                 timeout=timeout,
             )
         except requests.exceptions.RequestException as exception:
-            logger.error(exception)
-            delivery.delivery_error = str(exception)
+            # The exception message can include the secret path and query of the URL.
+            delivery_error = (
+                f"Delivery to {fetch.redact_url(self.target_url)} failed: "
+                f"{exception.__class__.__name__}"
+            )
+            logger.error(f"Webhook {self.uuid}: {delivery_error}")
+            delivery.delivery_error = delivery_error
             delivery.save()
             return delivery
 

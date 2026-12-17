@@ -592,7 +592,7 @@ class ScanPipeFetchPipesTest(TestCase):
             with self.assertRaises(ValueError) as cm:
                 fetch.fetch_git_repo(url)
 
-        self.assertEqual(f"Unsafe URL: {url}", str(cm.exception))
+        self.assertEqual("Unsafe URL: https://internal.host", str(cm.exception))
         mock_mkdtemp.assert_not_called()
         mock_clone_from.assert_not_called()
 
@@ -1110,6 +1110,44 @@ class ScanPipeFetchPipesTest(TestCase):
             fetch.send_safe_request(url, "post")
         mock_post.assert_not_called()
 
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    def test_scanpipe_pipes_fetch_unsafe_url_errors_redact_secrets(
+        self, mock_getaddrinfo
+    ):
+        webhook_url = (
+            "https://user:PASSWORD@hooks.slack.com/services/T0/B0/PATHSECRET"
+            "?token=QUERYSECRET"
+        )
+        expected = "Unsafe URL: https://hooks.slack.com"
+
+        mock_getaddrinfo.side_effect = socket.gaierror("Name or service not known")
+        with self.assertRaises(requests.RequestException) as cm:
+            fetch.send_safe_request(webhook_url, "post")
+        self.assertEqual(expected, str(cm.exception))
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.get_git_environment(webhook_url)
+        self.assertEqual(expected, str(cm.exception))
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.get_curl_resolve_entry(webhook_url)
+        self.assertEqual(expected, str(cm.exception))
+
+    def test_scanpipe_pipes_fetch_redact_url(self):
+        url_to_redacted = {
+            "https://user:password@hooks.slack.com/services/T0/B0/X?token=Y#Z": (
+                "https://hooks.slack.com"
+            ),
+            "http://example.com:8080/path": "http://example.com:8080",
+            "http://[2606:4700:4700::1111]/path": "http://[2606:4700:4700::1111]",
+            "file:///srv/repository.git": "[redacted]",
+            "hooks.slack.com/services/T0/B0/X": "[redacted]",
+            "http://[::1/path": "[redacted]",
+            "https://host:99999/path": "[redacted]",
+        }
+        for url, expected in url_to_redacted.items():
+            self.assertEqual(expected, fetch.redact_url(url))
+
     @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
     @mock.patch("requests.sessions.Session.get", autospec=True)
     def test_scanpipe_pipes_fetch_request_with_safe_redirects_scopes_credentials(
@@ -1197,7 +1235,7 @@ class ScanPipeFetchPipesTest(TestCase):
 
         mock_getaddrinfo.return_value = self.make_addrinfo("10.0.0.5")
         url = "https://git.internal/repository.git"
-        with self.assertRaisesMessage(ValueError, f"Unsafe URL: {url}"):
+        with self.assertRaisesMessage(ValueError, "Unsafe URL: https://git.internal"):
             fetch.get_git_environment(url)
 
         with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": ["git.internal"]}):
@@ -1219,7 +1257,8 @@ class ScanPipeFetchPipesTest(TestCase):
             self.make_addrinfo("127.0.0.1"),
         ]
         url = "https://rebinding.example/repository.git"
-        with self.assertRaisesMessage(ValueError, f"Unsafe URL: {url}"):
+        expected = "Unsafe URL: https://rebinding.example"
+        with self.assertRaisesMessage(ValueError, expected):
             fetch.get_git_environment(url)
 
     @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
