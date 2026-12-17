@@ -202,6 +202,7 @@ exclude-newer = "3 days"
 "aboutcode.pipeline" = false
 "go-inspector" = false
 "python-inspector" = false
+"typecode" = false
 
 [tool.ruff]
 line-length = 88

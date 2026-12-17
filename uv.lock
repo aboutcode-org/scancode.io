@@ -12,6 +12,7 @@ aboutcode-hashid = false
 aboutcode-pipeline = false
 go-inspector = false
 python-inspector = false
+typecode = false
 
 [[package]]
 name = "aboutcode-api-auth"
@@ -347,15 +348,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5b/a8/2a58a2531229b506e41a710f64f5c54694cb5d2e740cd2261fe99de103aa/binary_inspector-0.2.1.tar.gz", hash = "sha256:87089b8a84e0e489899d3d537c207bab7c885fb540d31067315580488fa0d550", size = 1952677, upload-time = "2026-07-14T11:07:47.856Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4a/45/6e9b018990dba929ebbda4c0409b3116f926bbc7c79409123d067cb0fc81/binary_inspector-0.2.1-py3-none-any.whl", hash = "sha256:e2f59e3cd5811c98a24535433c2d6dd5e95d6a64ae9077120d0b46579ac69582", size = 28003, upload-time = "2026-07-14T11:07:46.693Z" },
-]
-
-[[package]]
-name = "binaryornot"
-version = "0.6.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/86/72/4755b85101f37707c71526a301c1203e413c715a0016ecb592de3d2dcfff/binaryornot-0.6.0.tar.gz", hash = "sha256:cc8d57cfa71d74ff8c28a7726734d53a851d02fad9e3a5581fb807f989f702f0", size = 478718, upload-time = "2026-03-08T16:26:28.804Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/0c/31cfaa6b56fe23488ecb993bc9fc526c0d84d89607decdf2a10776426c2e/binaryornot-0.6.0-py3-none-any.whl", hash = "sha256:900adfd5e1b821255ba7e63139b0396b14c88b9286e74e03b6f51e0200331337", size = 14185, upload-time = "2026-03-08T16:26:27.466Z" },
 ]
 
 [[package]]
@@ -3783,18 +3775,18 @@ wheels = [
 
 [[package]]
 name = "typecode"
-version = "30.2.0"
+version = "31.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
-    { name = "binaryornot" },
     { name = "commoncode" },
     { name = "pdfminer-six" },
+    { name = "pluggy" },
     { name = "plugincode" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/af/40/ab6f2871f78ddaff5bdd3f0baf3abbdbbce262425c4e4836a672bbffadc1/typecode-30.2.0.tar.gz", hash = "sha256:42b9477d7d05ba5668768dae46c2d2700d503b6e3791d2cd8003b5d10d0ea330", size = 949125, upload-time = "2026-03-23T15:12:03.573Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/be/b3cf24bbc9bc6d5791b98471dc26b651ebdb93e50abd6a0735e3d61cd812/typecode-31.0.0.tar.gz", hash = "sha256:88a17a04ee3ae8b6c1f7e754de797e2b801ff080436c2a33342f98a2dcdc2316", size = 950889, upload-time = "2026-12-17T11:56:03.597Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/e7/597a7a5701ec77c20ad878d353781bc711fd343eee36d180252d0fbf87ad/typecode-30.2.0-py3-none-any.whl", hash = "sha256:5e59d65ea899b30926f66c32f43d811aa200e8ce1aa84f95b109cdabb4af2acd", size = 1029335, upload-time = "2026-03-23T15:12:02.057Z" },
+    { url = "https://files.pythonhosted.org/packages/75/b9/b2bb6de695e7a871022721f0fa6d86968f2c26415bf196764ac683756283/typecode-31.0.0-py3-none-any.whl", hash = "sha256:cf31beb55c0a8e817ca3e21fb8279103646aae862ed8043c48c7d2a89a444435", size = 1032286, upload-time = "2026-12-17T11:56:02.075Z" },
 ]
 
 [package.optional-dependencies]
