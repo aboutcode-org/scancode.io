@@ -20,35 +20,14 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
-from urllib.parse import urlsplit
-
 from scorecode import ossf_scorecard
 
 from scanpipe.models import DiscoveredPackageScore
-
-# The repository hosts scored by the OpenSSF Scorecard API.
-SCORECARD_REPOSITORY_HOSTS = (
-    "github.com",
-    "www.github.com",
-    "gitlab.com",
-    "www.gitlab.com",
-)
-
-
-def is_scorecard_repository_url(vcs_url):
-    """Return True if the host of the ``vcs_url`` is a scored repository host."""
-    # ScoreCode maps any host containing a scored host, such as
-    # "github.com.example.org", to the scores of the same repository path on the
-    # scored host: only the exact hosts are looked up.
-    return urlsplit(vcs_url).hostname in SCORECARD_REPOSITORY_HOSTS
 
 
 def fetch_packages_scores(project):
     """Fetch and store the OpenSSF Scorecard scores of the ``project`` packages."""
     for package in project.discoveredpackages.all():
-        if not is_scorecard_repository_url(package.vcs_url):
-            continue
-
         if scorecard_data := ossf_scorecard.fetch_scorecard_info(package=package):
             DiscoveredPackageScore.create_from_package_and_scorecard(
                 scorecard_data=scorecard_data,

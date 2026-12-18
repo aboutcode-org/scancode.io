@@ -32,29 +32,7 @@ from scanpipe.tests import make_project
 
 
 class ScanPipeScorecardPipesTest(TestCase):
-    def test_scanpipe_pipes_scorecard_is_scorecard_repository_url(self):
-        scored_urls = [
-            "https://github.com/ossf/scorecard",
-            "git+https://github.com/ossf/scorecard.git",
-            "https://www.github.com/ossf/scorecard",
-            "https://gitlab.com/gitlab-org/gitlab",
-            "https://www.gitlab.com/gitlab-org/gitlab",
-        ]
-        for vcs_url in scored_urls:
-            self.assertTrue(scorecard.is_scorecard_repository_url(vcs_url), vcs_url)
-
-        not_scored_urls = [
-            "",
-            "https://github.com.example.org/ossf/scorecard",
-            "https://example-github.com/ossf/scorecard",
-            "https://gist.github.com/ossf/scorecard",
-            "https://gitlab.com.example.org/gitlab-org/gitlab",
-            "https://example.org/github.com/ossf/scorecard",
-        ]
-        for vcs_url in not_scored_urls:
-            self.assertFalse(scorecard.is_scorecard_repository_url(vcs_url), vcs_url)
-
-    @mock.patch("scorecode.ossf_scorecard.fetch_scorecard_info")
+    @mock.patch("scorecode.ossf_scorecard.fetch_scorecard")
     def test_scanpipe_pipes_scorecard_fetch_packages_scores(self, mock_fetch):
         project = make_project()
         scored_package = make_package(
@@ -64,6 +42,11 @@ class ScanPipeScorecardPipesTest(TestCase):
             project,
             "pkg:npm/lookalike@1.0",
             vcs_url="https://github.com.example.org/ossf/scorecard",
+        )
+        invalid_url_package = make_package(
+            project,
+            "pkg:npm/invalid-url@1.0",
+            vcs_url="https://[github.com/ossf/scorecard",
         )
         mock_fetch.return_value = PackageScore(
             scoring_tool="ossf_scorecard",
@@ -75,8 +58,11 @@ class ScanPipeScorecardPipesTest(TestCase):
 
         scorecard.fetch_packages_scores(project)
 
-        mock_fetch.assert_called_once_with(package=scored_package)
+        mock_fetch.assert_called_once_with(
+            platform="github.com", org="ossf", repo="scorecard"
+        )
         self.assertEqual(
             ["8.3"], [score.score for score in scored_package.scores.all()]
         )
         self.assertFalse(lookalike_package.scores.exists())
+        self.assertFalse(invalid_url_package.scores.exists())
