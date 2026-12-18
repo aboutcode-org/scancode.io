@@ -652,7 +652,7 @@ def get_curl_resolve_entry(url):
 
     ip_addresses = get_public_ip_addresses(parsed_url.host)
     if not ip_addresses:
-        raise ValueError(f"Unsafe URL: {url}")
+        raise ValueError(f"Unsafe URL: {redact_url(url)}")
 
     bracketed_addresses = [
         f"[{ip_address}]" if ":" in ip_address else ip_address
@@ -669,7 +669,7 @@ def get_git_environment(url):
     """
     # Same SSRF protection as ``fetch_http``: no private or internal address.
     if not is_safe_url(url):
-        raise ValueError(f"Unsafe URL: {url}")
+        raise ValueError(f"Unsafe URL: {redact_url(url)}")
 
     git_config = {
         # Do not follow the redirects: their target is not checked by ``is_safe_url``
@@ -889,6 +889,22 @@ def validate_safe_url(url):
         )
 
 
+def redact_url(url):
+    """
+    Return the scheme, host, and port of ``url``: its credentials, path, and query
+    can hold secrets, such as the key of a Slack webhook URL.
+    """
+    try:
+        parsed_url = urllib3.util.parse_url(url)
+    except urllib3.exceptions.LocationParseError:
+        return "[redacted]"
+
+    if not parsed_url.scheme or not parsed_url.host:
+        return "[redacted]"
+
+    return f"{parsed_url.scheme}://{parsed_url.netloc}"
+
+
 def send_safe_request(url, method_name, include_credentials=True, **request_kwargs):
     """
     Send a single ``method_name`` request to ``url``, connecting only to public
@@ -896,7 +912,7 @@ def send_safe_request(url, method_name, include_credentials=True, **request_kwar
     Raise `requests.RequestException` if the URL is unsafe.
     """
     if not is_safe_url(url):
-        raise requests.RequestException(f"Unsafe URL: {url}")
+        raise requests.RequestException(f"Unsafe URL: {redact_url(url)}")
 
     with get_request_session(url, include_credentials) as request_session:
         session_method = getattr(request_session, method_name)

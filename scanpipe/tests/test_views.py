@@ -44,6 +44,7 @@ from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredPackage
 from scanpipe.models import Project
+from scanpipe.models import WebhookDelivery
 from scanpipe.pipes import make_relation
 from scanpipe.pipes import update_or_create_dependency
 from scanpipe.pipes.input import copy_input
@@ -1193,6 +1194,30 @@ class ScanPipeViewsTest(TestCase):
         response = self.client.get(url)
         self.assertContains(response, "View pipeline results")
         self.assertContains(response, run.results_url)
+
+    def test_scanpipe_views_webhook_target_url_redacted(self):
+        # Short enough for the credentials and query to fit in the truncated URL.
+        target_urls = [
+            "https://user:PASSWORD@h.io/hook",
+            "https://h.io/?t=QUERYSECRET",
+        ]
+        run = self.project1.add_pipeline("do_nothing")
+        for target_url in target_urls:
+            webhook = self.project1.add_webhook_subscription(target_url=target_url)
+            WebhookDelivery.objects.create(
+                project=self.project1,
+                webhook_subscription=webhook,
+                run=run,
+                target_url=target_url,
+            )
+
+        settings_url = reverse("project_settings", args=[self.project1.slug])
+        run_detail_url = reverse("run_detail", args=[run.uuid])
+        for url in [settings_url, run_detail_url]:
+            response = self.client.get(url)
+            self.assertContains(response, "https://h.io", count=len(target_urls))
+            self.assertNotContains(response, "PASSWORD")
+            self.assertNotContains(response, "QUERYSECRET")
 
     def test_scanpipe_views_project_run_step_selection_view(self):
         run = self.project1.add_pipeline("do_nothing")

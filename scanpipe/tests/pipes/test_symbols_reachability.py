@@ -740,14 +740,14 @@ class FleetManagement:
     def test_scanpipe_pipes_reachability_collect_patch_symbols_unsafe_url(
         self, mock_repo
     ):
-        unsafe_vcs_urls = [
-            "file:///srv/repository",
-            "ssh://git.example/repository.git",
-            "http://127.0.0.1/repository.git",
-        ]
-        for vcs_url in unsafe_vcs_urls:
+        unsafe_vcs_urls = {
+            "file:///srv/repository": "[redacted]",
+            "ssh://git.example/repository.git": "ssh://git.example",
+            "http://127.0.0.1/repository.git": "http://127.0.0.1",
+        }
+        for vcs_url, redacted_url in unsafe_vcs_urls.items():
             patches = [{"vcs_url": vcs_url, "commit_hash": "07ec0de1"}]
-            with self.assertRaisesMessage(Exception, f"Unsafe URL: {vcs_url}"):
+            with self.assertRaisesMessage(Exception, f"Unsafe URL: {redacted_url}"):
                 collect_patch_symbols(patches)
 
         mock_repo.clone_from.assert_not_called()
