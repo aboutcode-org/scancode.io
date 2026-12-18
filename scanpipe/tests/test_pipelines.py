@@ -1907,7 +1907,7 @@ class PipelinesIntegrationTest(TestCase):
         mock_is_available.return_value = True
 
         package_score_data = {
-            "scoring_tool": "ossf_scorecard",
+            "scoring_tool": "ossf-scorecard",
             "scoring_tool_version": "v5.2.1",
             "score": "9.7",
             "scoring_tool_documentation_url": "https://github.com/[trunc...]",

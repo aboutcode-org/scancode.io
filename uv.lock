@@ -12,6 +12,7 @@ aboutcode-hashid = false
 aboutcode-pipeline = false
 go-inspector = false
 python-inspector = false
+scorecode = false
 typecode = false
 
 [[package]]
@@ -3163,7 +3164,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.6" },
     { name = "rust-inspector", specifier = "==0.2.2" },
     { name = "scancode-toolkit", extras = ["packages"], specifier = "==33.0.0" },
-    { name = "scorecode", specifier = "==0.0.4" },
+    { name = "scorecode", specifier = "==0.1.0" },
     { name = "setuptools", specifier = "==84.2.1" },
     { name = "source-inspector", marker = "platform_machine != 'arm64' and sys_platform != 'darwin'", specifier = "==0.7.2" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = "==8.1.3" },
@@ -3182,17 +3183,14 @@ provides-extras = ["dev", "android-analysis", "mining"]
 
 [[package]]
 name = "scorecode"
-version = "0.0.4"
+version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "attrs" },
-    { name = "commoncode" },
     { name = "requests" },
-    { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/76/f5/a02d0c9fb01e0fa358aefcb0e7c8876d32af60f067844cf3474872cf2123/scorecode-0.0.4.tar.gz", hash = "sha256:4a7b3bc4fa600ed2f26f0737e4a5b6fc445dfce8b61a4bee894495794f6cad4b", size = 67896, upload-time = "2025-07-13T03:36:57.437Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/74/1915e06d4a8a51b29332bda7b875db22f1ef5012935f71fc3ea4c04f5dfb/scorecode-0.1.0.tar.gz", hash = "sha256:c257b6fb41598e99a765693a3be0bee963ce3886204def4330dd1b05f4fec67c", size = 18190, upload-time = "2026-12-18T11:42:14.346Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4d/7d/5ff7b97ec64920984cd8d9ed0c0f219e735b02a9d98e65b4b27811cb0fed/scorecode-0.0.4-py3-none-any.whl", hash = "sha256:5aa015ced4f3a5cf89d631c43b385114ab6634dc555553f48f2a26a4679a5135", size = 12151, upload-time = "2025-07-13T03:36:56.199Z" },
+    { url = "https://files.pythonhosted.org/packages/21/c1/80d434c97ab190f45313edab28a327b0acfde973c2d1cfbdcabd953576ba/scorecode-0.1.0-py3-none-any.whl", hash = "sha256:f350650b8fcc769bf4344adbfd87df737ebc71c34d39fa7034e84bb28474566c", size = 13492, upload-time = "2026-12-18T11:42:13.34Z" },
 ]
 
 [[package]]
