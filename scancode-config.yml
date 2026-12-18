@@ -1,0 +1,18 @@
+ignored_patterns:
+  # ScanCode.io / Python
+  - '*licensedcode/data/*'
+  - '*/tests/*'
+  - 'docs/*'
+  - 'etc/*'
+  - '*/__pycache__/*'
+  - '*.pyc'
+  - '*/tzdata/*'
+  - '*/pytz/zoneinfo/*'
+  - '*/locale/*'
+
+  # Debian OS base image
+  - '*/usr/share/*'
+  - '*/usr/lib/*'
+  - '*/usr/include/*'
+  - '*/usr/local/include/*'
+  - '*/etc/ssl/certs/*'
