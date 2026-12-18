@@ -1422,6 +1422,28 @@ class ScanPipeViewsTest(TestCase):
         expected = "Cannot diff files larger than 100 bytes"
         self.assertContains(response, expected, status_code=400)
 
+    def test_scanpipe_views_codebase_relation_diff_view_non_utf8_files(self):
+        url = reverse("resource_diff", args=[self.project1.slug])
+        # Latin-1 "\x85" decodes to U+0085, a line break for str.splitlines().
+        header = "Copyright (c) 2009 Jürgen\x85Müller\n"
+        codebase_path = self.project1.codebase_path
+        (codebase_path / "from.txt").write_text(
+            f"{header}version 1\n", encoding="latin-1"
+        )
+        (codebase_path / "to.txt").write_text(
+            f"{header}version 2\n", encoding="latin-1"
+        )
+        make_resource_file(self.project1, path="from.txt")
+        make_resource_file(self.project1, path="to.txt")
+        data = {"from_path": "from.txt", "to_path": "to.txt"}
+
+        response = self.client.get(url, data=data)
+        self.assertContains(
+            response, "Copyright&nbsp;(c)&nbsp;2009&nbsp;Jürgen\x85Müller"
+        )
+        self.assertContains(response, '<span class="diff_chg">1</span>')
+        self.assertContains(response, '<span class="diff_chg">2</span>')
+
     def test_scanpipe_views_codebase_relation_diff_view_path_traversal(self):
         url = reverse("resource_diff", args=[self.project1.slug])
         (self.project1.codebase_path / "a.txt").write_text("content")
