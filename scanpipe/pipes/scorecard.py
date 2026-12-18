@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import requests
 from scorecode import ossf_scorecard
 
 from scanpipe.models import DiscoveredPackageScore
@@ -28,7 +29,18 @@ from scanpipe.models import DiscoveredPackageScore
 def fetch_packages_scores(project):
     """Fetch and store the OpenSSF Scorecard scores of the ``project`` packages."""
     for package in project.discoveredpackages.all():
-        if scorecard_data := ossf_scorecard.fetch_scorecard_info(package=package):
+        try:
+            scorecard_data = ossf_scorecard.fetch_scorecard_info(package=package)
+        except requests.HTTPError as exception:
+            project.add_error(
+                description=f"Cannot fetch the OpenSSF Scorecard data: {exception}",
+                model="fetch_packages_scores",
+                exception=exception,
+                object_instance=package,
+            )
+            continue
+
+        if scorecard_data:
             DiscoveredPackageScore.create_from_package_and_scorecard(
                 scorecard_data=scorecard_data,
                 package=package,
