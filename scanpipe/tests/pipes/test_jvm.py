@@ -79,6 +79,11 @@ class ScanPipeJvmTest(TestCase):
         package = jvm.JavaLanguage.get_source_package(str(input_location))
         self.assertEqual({"java_package": "org.apache.logging.log4j.core"}, package)
 
+    def test_scanpipe_pipes_jvm_get_java_package_not_utf8(self):
+        input_location = self.data / "jvm" / "latin1-header.java"
+        package = jvm.JavaLanguage.get_source_package(input_location)
+        self.assertEqual({"java_package": "org.example.latin1"}, package)
+
     def test_scanpipe_pipes_jvm_get_java_package_too_far_down(self):
         input_location = self.data / "jvm" / "no-package.java"
         package = jvm.JavaLanguage.get_source_package(input_location)

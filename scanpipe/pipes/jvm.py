@@ -66,7 +66,7 @@ class JvmLanguage:
         if location.suffix not in cls.source_extensions:
             return
 
-        with open(location) as lines:
+        with open(location, encoding="utf-8", errors="replace") as lines:
             return cls.find_source_package(lines)
 
     @classmethod
