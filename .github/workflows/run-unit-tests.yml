@@ -1,4 +1,4 @@
-name: Run unit tests
+name: Tests on Linux
 
 on:
   workflow_dispatch:
@@ -23,6 +23,7 @@ env:
 
 jobs:
   validate:
+    name: Lint and docs
     runs-on: ubuntu-24.04
 
     steps:
@@ -52,6 +53,7 @@ jobs:
         run: .venv/bin/sphinx-build docs/ docs/_build/
 
   run-unit-tests:
+    name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-24.04
 
     services:

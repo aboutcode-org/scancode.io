@@ -1,4 +1,4 @@
-name: Run unit tests on Docker container
+name: Tests on Docker
 
 on:
   workflow_dispatch:
@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   run-unit-tests:
+    name: Full image
     runs-on: ubuntu-24.04
 
     steps:

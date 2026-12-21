@@ -1,4 +1,4 @@
-name: Run unit tests on macOS
+name: Tests on macOS
 
 on:
   workflow_dispatch:
@@ -22,6 +22,7 @@ env:
 
 jobs:
   run-unit-tests:
+    name: Python ${{ matrix.python-version }}
     runs-on: macos-15
 
     # The latest supported Python is enough on macOS: all versions run on Linux
