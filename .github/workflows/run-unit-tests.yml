@@ -104,14 +104,8 @@ jobs:
           uv sync --frozen
           make envfile
 
-      # The slow integration tests run alongside the others, in their own test database
       - name: Run tests
-        run: |
-          .venv/bin/python manage.py test --verbosity=2 --noinput --tag slow > slow-tests.log 2>&1 &
-          SCANCODEIO_DB_NAME=scancodeio_fast .venv/bin/python manage.py test --verbosity=2 --noinput --exclude-tag slow || status=$?
-          wait $! || status=$?
-          cat slow-tests.log
-          exit "${status:-0}"
+        run: .venv/bin/python manage.py test --verbosity=2 --noinput
         env:
           SCANCODEIO_DB_NAME: ${{ env.POSTGRES_DB }}
           SCANCODEIO_DB_USER: ${{ env.POSTGRES_USER }}

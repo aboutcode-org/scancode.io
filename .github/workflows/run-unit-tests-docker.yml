@@ -48,15 +48,8 @@ jobs:
       - name: Run the image with a non-owner UID
         run: docker run --rm --user 1001:1001 --env HOME=/tmp scancodeio:full scanpipe --version
 
-      # The slow integration tests run alongside the others, in their own test database
       - name: Run tests
         run: |
-          docker compose --file docker-compose.yml --file docker-compose.build.yml \
-            run --env FROM_DOCKER_IMAGE=1 web \
-            python ./manage.py test --verbosity=2 --noinput --tag slow > slow-tests.log 2>&1 &
-          docker compose --file docker-compose.yml --file docker-compose.build.yml \
-            run --env FROM_DOCKER_IMAGE=1 --env SCANCODEIO_DB_NAME=scancodeio_fast web \
-            python ./manage.py test --verbosity=2 --noinput --exclude-tag slow || status=$?
-          wait $! || status=$?
-          cat slow-tests.log
-          exit "${status:-0}"
+          docker compose -f docker-compose.yml -f docker-compose.build.yml \
+            run -e FROM_DOCKER_IMAGE=1 web \
+            python ./manage.py test --verbosity=2 --noinput
