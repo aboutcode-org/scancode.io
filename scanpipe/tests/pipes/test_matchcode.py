@@ -321,6 +321,38 @@ class MatchCodePipesTest(TestCase):
         # This resource should not have a Package match
         self.assertFalse(0, len(r2.for_packages))
 
+    def test_scanpipe_pipes_matchcode_create_packages_from_match_results_line_by_pos(
+        self,
+    ):
+        snippet_file = make_resource_file(self.project1, "words.txt")
+        snippet_file.location_path.write_text("alpha beta\ngamma\n")
+        binary_file = make_resource_file(self.project1, "lib.so")
+        binary_file.location_path.write_bytes(b"\x7fELF\xff\xfe")
+
+        matched_snippets = [{"package": "pkg:npm/ms@2.1.3", "resource": "index.js"}]
+        match_results = {
+            "files": [
+                {
+                    "path": "words.txt",
+                    "type": "file",
+                    "extra_data": {"matched_snippets": matched_snippets},
+                },
+                {
+                    "path": "lib.so",
+                    "type": "file",
+                    "extra_data": {"dwarf_compiled_paths": ["lib.c"]},
+                },
+            ]
+        }
+        matchcode.create_packages_from_match_results(self.project1, match_results)
+
+        snippet_file.refresh_from_db()
+        expected = {"0": 1, "1": 1, "2": 2}
+        self.assertEqual(expected, snippet_file.extra_data["line_by_pos"])
+        binary_file.refresh_from_db()
+        expected = {"dwarf_compiled_paths": ["lib.c"]}
+        self.assertEqual(expected, binary_file.extra_data)
+
     def test_scanpipe_pipes_matchcode_create_match_results_url(self):
         match_url = (
             "http://192.168.1.12/api/matching/65bf1e6d-6bff-4841-9c9b-db5cf25edfa7/"
@@ -515,6 +547,13 @@ class MatchCodePipesTest(TestCase):
         resource.location_path.write_text("alpha beta\ngamma\n\ndelta\n")
 
         expected = {0: 1, 1: 1, 2: 2, 3: 4}
+        self.assertEqual(expected, matchcode.get_resource_line_by_pos(resource))
+
+    def test_scanpipe_pipes_matchcode_get_resource_line_by_pos_non_utf8(self):
+        resource = make_resource_file(self.project1, "latin1.c")
+        resource.location_path.write_bytes("Jürgen Müller\nadd\n".encode("latin-1"))
+
+        expected = {0: 1, 1: 1, 2: 1, 3: 1, 4: 2}
         self.assertEqual(expected, matchcode.get_resource_line_by_pos(resource))
 
     def test_scanpipe_pipes_matchcode_get_snippet_line_ranges(self):
