@@ -191,8 +191,10 @@ def cyclonedx_component_to_package_data(
     if external_references := get_external_references(cdx_component):
         extra_data["externalReferences"] = external_references
 
-    if nested_components := cdx_component.get_all_nested_components(include_self=False):
-        nested_purls = [component.bom_ref.value for component in nested_components]
+    nested_components = cdx_component.get_all_nested_components(include_self=False)
+    if nested_purls := [
+        component.bom_ref.value for component in nested_components if component.bom_ref
+    ]:
         extra_data["nestedComponents"] = sorted(nested_purls)
 
     affected_by_vulnerabilities = []
