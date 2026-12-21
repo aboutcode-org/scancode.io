@@ -2079,7 +2079,8 @@ class InputSource(UUIDPKModel, ProjectRelatedModel):
         if self.download_url.startswith("http"):
             is_safe_and_available = fetch.check_url(self.download_url)
             if not is_safe_and_available:
-                raise ValidationError(f"Could not fetch: {self.download_url}")
+                url_without_secrets = fetch.remove_url_secrets(self.download_url)
+                raise ValidationError(f"Could not fetch: {url_without_secrets}")
 
         downloaded = fetch.fetch_url(url=self.download_url)
         destination = self.project.move_input_from(downloaded.path)

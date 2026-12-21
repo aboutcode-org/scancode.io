@@ -819,7 +819,7 @@ def get_fetcher(url):
 def fetch_url(url, to=None):
     """Fetch provided `url` and return the result as a `Download` object."""
     fetcher = get_fetcher(url)
-    logger.info(f'Fetching "{url}" using {fetcher.__name__}')
+    logger.info(f'Fetching "{remove_url_secrets(url)}" using {fetcher.__name__}')
     downloaded = fetcher(url, to=to)
     return downloaded
 
@@ -903,6 +903,22 @@ def redact_url(url):
         return "[redacted]"
 
     return f"{parsed_url.scheme}://{parsed_url.netloc}"
+
+
+def remove_url_secrets(url):
+    """Return the http(s) ``url`` without its credentials, query, and fragment."""
+    if not url.lower().startswith(("http://", "https://")):
+        return url
+
+    try:
+        parsed_url = urllib3.util.parse_url(url)
+    except urllib3.exceptions.LocationParseError:
+        return "[redacted]"
+
+    if not parsed_url.host:
+        return "[redacted]"
+
+    return f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path or ''}"
 
 
 def send_safe_request(url, method_name, include_credentials=True, **request_kwargs):
