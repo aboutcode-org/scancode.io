@@ -1148,6 +1148,46 @@ class ScanPipeFetchPipesTest(TestCase):
         for url, expected in url_to_redacted.items():
             self.assertEqual(expected, fetch.redact_url(url))
 
+    def test_scanpipe_pipes_fetch_remove_url_secrets(self):
+        url_to_expected = {
+            "https://user:password@example.com/archive.zip?token=Y#Z": (
+                "https://example.com/archive.zip"
+            ),
+            "http://example.com:8080/path/file.zip": (
+                "http://example.com:8080/path/file.zip"
+            ),
+            "https://example.com": "https://example.com",
+            "HTTPS://user:password@example.com/archive.zip?token=Y": (
+                "https://example.com/archive.zip"
+            ),
+            "pkg:pypi/django@5.0?file_name=Django.whl": (
+                "pkg:pypi/django@5.0?file_name=Django.whl"
+            ),
+            "docker://library/nginx:1.27": "docker://library/nginx:1.27",
+            "http://[::1/path": "[redacted]",
+            "http:///path": "[redacted]",
+        }
+        for url, expected in url_to_expected.items():
+            self.assertEqual(expected, fetch.remove_url_secrets(url))
+
+    @mock.patch("scanpipe.pipes.fetch.get_fetcher")
+    def test_scanpipe_pipes_fetch_fetch_url_log_removes_url_secrets(
+        self, mock_get_fetcher
+    ):
+        fetcher = mock.Mock()
+        fetcher.__name__ = "fetch_http"
+        mock_get_fetcher.return_value = fetcher
+        url = "https://user:PASSWORD@example.com/archive.zip?token=QUERYSECRET"
+
+        with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
+            fetch.fetch_url(url)
+
+        expected = [
+            "INFO:scanpipe.pipes:"
+            'Fetching "https://example.com/archive.zip" using fetch_http'
+        ]
+        self.assertEqual(expected, logs.output)
+
     @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
     @mock.patch("requests.sessions.Session.get", autospec=True)
     def test_scanpipe_pipes_fetch_request_with_safe_redirects_scopes_credentials(
