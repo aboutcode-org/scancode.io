@@ -446,8 +446,9 @@ def create_packages_from_match_results(project, match_results):
         if match_resource_extra_data:
             resource = project.codebaseresources.get(path=match_resource["path"])
             # compute line_by_pos for displaying matches in CodebaseResource detail view
-            line_by_pos = get_resource_line_by_pos(resource)
-            match_resource_extra_data["line_by_pos"] = line_by_pos
+            if match_resource_extra_data.get("matched_snippets"):
+                line_by_pos = get_resource_line_by_pos(resource)
+                match_resource_extra_data["line_by_pos"] = line_by_pos
             resource.update_extra_data(match_resource_extra_data)
 
 
@@ -480,7 +481,9 @@ def save_match_results(project, match_results):
 
 def get_resource_line_by_pos(resource):
     """Return the mapping of token positions to line numbers of a ``resource``."""
-    return get_line_by_pos(resource.location_path.read_text())
+    # Must decode as the matchcode-toolkit fingerprinting, or token positions shift
+    content = resource.location_path.read_text(encoding="utf-8", errors="replace")
+    return get_line_by_pos(content)
 
 
 def get_snippet_line_ranges(match_detections, line_by_pos):
