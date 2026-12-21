@@ -467,10 +467,30 @@ class ScanPipeResolvePipesTest(TestCase):
             "for_package_uid": "SPDXRef-package1",
             "resolve_to_package_uid": "SPDXRef-package2",
             "is_runtime": True,
+            "is_optional": False,
             "is_resolved": True,
             "is_direct": True,
         }
         self.assertEqual(expected, dependency_data)
+
+    def test_scanpipe_pipes_spdx_relationship_to_dependency_data_scope(self):
+        spdx_relationship = spdx.Relationship(
+            spdx_id="SPDXRef-package1",
+            related_spdx_id="SPDXRef-package2",
+            relationship="TEST_DEPENDENCY_OF",
+        )
+        dependency_data = resolve.spdx_relationship_to_dependency_data(
+            spdx_relationship
+        )
+        self.assertFalse(dependency_data["is_runtime"])
+        self.assertFalse(dependency_data["is_optional"])
+
+        spdx_relationship.relationship = "OPTIONAL_DEPENDENCY_OF"
+        dependency_data = resolve.spdx_relationship_to_dependency_data(
+            spdx_relationship
+        )
+        self.assertTrue(dependency_data["is_runtime"])
+        self.assertTrue(dependency_data["is_optional"])
 
     def test_scanpipe_pipes_resolve_spdx_packages(self):
         input_location = self.data / "spdx" / "SPDXJSONExample-v2.3.spdx.json"
@@ -496,12 +516,49 @@ class ScanPipeResolvePipesTest(TestCase):
     def test_scanpipe_pipes_resolve_spdx_dependencies(self):
         input_location = self.data / "spdx" / "SPDXJSONExample-v2.3.spdx.json"
         dependencies_data = resolve.resolve_spdx_dependencies(input_location)
-        self.assertEqual(6, len(dependencies_data))
+        dependency_flags = {
+            "is_runtime": True,
+            "is_optional": False,
+            "is_resolved": True,
+            "is_direct": True,
+        }
+        # COPY_OF, SPECIFICATION_FOR, and GENERATED_FROM are not dependencies.
+        expected = [
+            {
+                "for_package_uid": "SPDXRef-DOCUMENT",
+                "resolve_to_package_uid": "SPDXRef-Package",
+                **dependency_flags,
+            },
+            {
+                "for_package_uid": "SPDXRef-Package",
+                "resolve_to_package_uid": "SPDXRef-Saxon",
+                **dependency_flags,
+            },
+            {
+                "for_package_uid": "SPDXRef-JenaLib",
+                "resolve_to_package_uid": "SPDXRef-Package",
+                **dependency_flags,
+            },
+        ]
+        self.assertEqual(expected, dependencies_data)
 
     def test_scanpipe_pipes_resolve_spdx_dependencies_noassertion(self):
         input_location = self.data / "spdx" / "noassertion.spdx.json"
         dependencies_data = resolve.resolve_spdx_dependencies(input_location)
-        self.assertEqual(1, len(dependencies_data))
+        package_prefix = "SPDXRef-scancodeio-discoveredpackage"
+        package_a = f"{package_prefix}-a83a60de-81bc-4bf4-b48c-dc78e0e658a9"
+        package_b = f"{package_prefix}-81147701-285f-485c-ba36-9cd3742790b1"
+        expected = [
+            {
+                "for_package_uid": package_a,
+                "resolve_to_package_uid": package_b,
+                "is_runtime": True,
+                "is_optional": False,
+                "is_resolved": True,
+                "is_direct": True,
+            }
+        ]
+        self.assertEqual(expected, dependencies_data)
 
     def test_scanpipe_resolve_get_manifest_resources(self):
         project1 = Project.objects.create(name="Analysis")
@@ -606,6 +663,23 @@ class ScanPipeResolvePipesTest(TestCase):
             "Could not find resolved_to package entry: unknown.", message.description
         )
         self.assertEqual("create_dependencies", message.model)
+
+    def test_scanpipe_resolve_create_dependencies_from_packages_extra_data_project(
+        self,
+    ):
+        p1 = Project.objects.create(name="Analysis")
+        package = make_package(
+            p1, "pkg:type/direct", extra_data={"is_project_dependency": True}
+        )
+        make_package(p1, "pkg:type/other")
+
+        created_count = resolve.create_dependencies_from_packages_extra_data(p1)
+        self.assertEqual(1, created_count)
+        dependency = p1.discovereddependencies.get()
+        self.assertIsNone(dependency.for_package)
+        self.assertEqual(package, dependency.resolved_to_package)
+        self.assertEqual("pkg:type/direct", dependency.package_url)
+        self.assertTrue(dependency.is_direct)
 
     def test_scanpipe_resolve_get_manifest_headers(self):
         input_location = self.data / "manifests" / "toml.spdx.json"

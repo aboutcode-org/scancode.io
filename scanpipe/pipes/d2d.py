@@ -1773,14 +1773,8 @@ def scan_files_keeping_status(project, resource_qs, status, logger=None):
     emails, and urls, keeping their ``status`` instead of the "scanned" one.
     """
     scan_files = resource_qs.files().filter(status=status)
-    scan_file_ids = list(scan_files.values_list("id", flat=True))
-
-    if not scan_file_ids:
-        return
-
-    scancode.scan_for_files(project, scan_files, progress_logger=logger)
-    project.codebaseresources.filter(id__in=scan_file_ids, status=flag.SCANNED).update(
-        status=status
+    scancode.scan_for_files(
+        project, scan_files, progress_logger=logger, scan_status=status
     )
 
 

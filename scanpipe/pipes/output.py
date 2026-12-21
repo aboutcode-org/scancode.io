@@ -710,12 +710,12 @@ def _get_spdx_extracted_licenses(license_expressions):
     return extracted_licenses
 
 
-def get_dependency_as_spdx_relationship(dependency, document_spdx_id, packages_as_spdx):
+def get_dependency_as_spdx_relationship(dependency, root_spdx_id, packages_as_spdx):
     """Return a spdx.Relationship crafted from the provided ``dependency`` instance."""
     if dependency.for_package:  # Package dependency
         parent_id = dependency.for_package.spdx_id
     else:  # Project dependency
-        parent_id = document_spdx_id
+        parent_id = root_spdx_id
 
     if dependency.is_resolved_to_package:  # Resolved to a Package
         child_id = dependency.resolved_to_package.spdx_id
@@ -795,6 +795,12 @@ def to_spdx(project, version=spdx.SPDX_SPEC_VERSION_2_3, include_files=False):
         packages_as_spdx.append(project_as_root_package)
         describe_spdx_id = project_as_root_package.spdx_id
 
+    # The root depends on the packages that no dependency targets. The targets of the
+    # project dependencies are attached to the root by their own relationships.
+    root_package_ids = set(
+        project.discoveredpackages.root_packages().values_list("id", flat=True)
+    )
+
     for package in discoveredpackage_qs:
         spdx_package = package.as_spdx()
         packages_as_spdx.append(spdx_package)
@@ -802,17 +808,18 @@ def to_spdx(project, version=spdx.SPDX_SPEC_VERSION_2_3, include_files=False):
         if license_expression := package.declared_license_expression:
             license_expressions.append(license_expression)
 
-        spdx_relationship = spdx.Relationship(
-            spdx_id=describe_spdx_id,
-            related_spdx_id=spdx_package.spdx_id,
-            relationship="DEPENDS_ON",
-        )
-        relationships.append(spdx_relationship)
+        if package.id in root_package_ids:
+            spdx_relationship = spdx.Relationship(
+                spdx_id=describe_spdx_id,
+                related_spdx_id=spdx_package.spdx_id,
+                relationship="DEPENDS_ON",
+            )
+            relationships.append(spdx_relationship)
 
     for dependency in discovereddependency_qs:
         spdx_relationship = get_dependency_as_spdx_relationship(
             dependency,
-            document_spdx_id,
+            describe_spdx_id,
             packages_as_spdx,
         )
         relationships.append(spdx_relationship)
@@ -941,10 +948,15 @@ def get_cyclonedx_bom(project):
     package_qs = get_queryset(project, "discoveredpackage")
     package_qs = package_qs.prefetch_related("children_packages")
 
+    project_dependency_ids = set(
+        project.discoveredpackages.direct_packages().values_list("id", flat=True)
+    )
+
     for package in package_qs:
         component = package.as_cyclonedx()
         bom.components.add(component)
-        bom.register_dependency(project_as_root_component, [component])
+        if package.id in project_dependency_ids:
+            bom.register_dependency(project_as_root_component, [component])
 
         # Store the component dependencies to be added later since all components need
         # to be added on the BOM first.

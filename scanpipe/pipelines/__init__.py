@@ -133,6 +133,8 @@ class CommonStepsMixin:
         Download any InputSource missing on disk.
         Raise an error if any of the uploaded files is not available or not reachable.
         """
+        from scanpipe.pipes.fetch import remove_url_secrets
+
         error_tracebacks = []
 
         for input_source in self.project.inputsources.all():
@@ -145,13 +147,14 @@ class CommonStepsMixin:
                 error_tracebacks.append((msg, "No traceback available."))
                 continue
 
-            self.log(f"Fetching input from {input_source.download_url}")
+            url_without_secrets = remove_url_secrets(input_source.download_url)
+            self.log(f"Fetching input from {url_without_secrets}")
             try:
                 input_source.fetch()
             except Exception as error:
                 traceback_str = traceback.format_exc()
                 logger.error(traceback_str)
-                self.log(f"{input_source.download_url} could not be fetched.")
+                self.log(f"{url_without_secrets} could not be fetched.")
                 error_tracebacks.append((str(error), traceback_str))
 
         if error_tracebacks:

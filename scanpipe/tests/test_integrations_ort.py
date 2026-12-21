@@ -81,7 +81,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 5,
         "vulnerable_packages": 1,
-        "dependencies": 1,
+        "dependencies": 5,
         "vulnerabilities": 10,
         "purls": [
             "pkg:pypi/amqp@5.1.1",
@@ -95,7 +95,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 5,
         "vulnerable_packages": 1,
-        "dependencies": 0,
+        "dependencies": 5,
         "vulnerabilities": 1,
         "purls": [
             "pkg:npm/%40ort/concluded-license@1.0?classifier=sources",
@@ -109,7 +109,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 5,
         "vulnerable_packages": 0,
-        "dependencies": 0,
+        "dependencies": 5,
         "vulnerabilities": 0,
         "purls": [
             "pkg:npm/%40ort/concluded-license@1.0?classifier=sources",
@@ -131,7 +131,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 12,
         "vulnerable_packages": 0,
-        "dependencies": 11,
+        "dependencies": 7,
         "vulnerabilities": 0,
         "purls": [
             "pkg:generic/proj1@0.0.1",
@@ -148,7 +148,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 12,
         "vulnerable_packages": 0,
-        "dependencies": 11,
+        "dependencies": 7,
         "vulnerabilities": 0,
         "purls": [
             "pkg:generic/proj1@0.0.1",

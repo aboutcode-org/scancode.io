@@ -50,6 +50,36 @@ SPDX_SCHEMA_2_2_URL = (
 
 EMPTY = [None, "", "NOASSERTION"]
 
+# Relationship types imported as dependencies, other types (COPY_OF, VARIANT_OF,
+# GENERATED_FROM, BUILD_TOOL_OF, ...) do not imply a dependency.
+# The spdx_id element depends on the related_spdx_id element.
+DEPENDS_ON_RELATIONSHIPS = [
+    "CONTAINS",
+    "DEPENDS_ON",
+    "DYNAMIC_LINK",
+    "HAS_PREREQUISITE",
+    "STATIC_LINK",
+]
+# The spdx_id element is a dependency of the related_spdx_id element.
+DEPENDENCY_OF_RELATIONSHIPS = [
+    "BUILD_DEPENDENCY_OF",
+    "CONTAINED_BY",
+    "DEPENDENCY_OF",
+    "DEV_DEPENDENCY_OF",
+    "OPTIONAL_COMPONENT_OF",
+    "OPTIONAL_DEPENDENCY_OF",
+    "PACKAGE_OF",
+    "PREREQUISITE_FOR",
+    "PROVIDED_DEPENDENCY_OF",
+    "RUNTIME_DEPENDENCY_OF",
+    "TEST_DEPENDENCY_OF",
+]
+NON_RUNTIME_DEPENDENCY_RELATIONSHIPS = [
+    "BUILD_DEPENDENCY_OF",
+    "DEV_DEPENDENCY_OF",
+    "TEST_DEPENDENCY_OF",
+]
+
 """
 Generate SPDX Documents.
 Spec documentation: https://spdx.github.io/spdx-spec/v2.3/
@@ -564,11 +594,25 @@ class Relationship:
         Return True if this relationship type implies that the spdx_id element
         is a dependency of related_spdx_id.
         """
-        reverse_dependency_types = ["ANCESTOR_OF", "CONTAINS", "DEPENDS_ON"]
-        # Every others types implies that the spdx_id element is a dependency of
-        # related_spdx_id. Such as:
-        # "DEPENDENCY_OF", "DESCENDANT_OF", "PACKAGE_OF", "CONTAINED_BY", ...
-        return self.relationship.upper() not in reverse_dependency_types
+        return self.relationship.upper() in DEPENDENCY_OF_RELATIONSHIPS
+
+    @property
+    def is_depends_on_relationship(self):
+        """
+        Return True if this relationship type implies that the spdx_id element
+        depends on related_spdx_id.
+        """
+        return self.relationship.upper() in DEPENDS_ON_RELATIONSHIPS
+
+    @property
+    def is_runtime_dependency(self):
+        """Return True unless this relationship type is a build, dev, or test one."""
+        return self.relationship.upper() not in NON_RUNTIME_DEPENDENCY_RELATIONSHIPS
+
+    @property
+    def is_optional_dependency(self):
+        """Return True if this relationship type is an optional dependency."""
+        return self.relationship.upper() == "OPTIONAL_DEPENDENCY_OF"
 
 
 @dataclass
