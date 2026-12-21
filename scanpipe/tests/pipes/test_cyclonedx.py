@@ -219,6 +219,19 @@ class ScanPipeCycloneDXPipesTest(TestCase):
         package_data = cyclonedx.cyclonedx_component_to_package_data(self.component1)
         self.assertEqual(expected, package_data)
 
+    def test_scanpipe_cyclonedx_component_to_package_data_nested_without_bom_ref(self):
+        child_a = Component(name="child-a")
+        child_b = Component(name="child-b")
+        component = Component(name="parent", components=[child_a, child_b])
+        package_data = cyclonedx.cyclonedx_component_to_package_data(component)
+        self.assertEqual({"name": "parent"}, package_data)
+
+        child_c = Component(name="child-c", bom_ref="pkg:npm/child-c@1.0")
+        component = Component(name="parent", components=[child_a, child_b, child_c])
+        package_data = cyclonedx.cyclonedx_component_to_package_data(component)
+        expected = {"nestedComponents": ["pkg:npm/child-c@1.0"]}
+        self.assertEqual(expected, package_data["extra_data"])
+
     def test_scanpipe_cyclonedx_component_to_package_data_encoded_purl_name(self):
         # The purl contains encoded special chars
         purl = PackageURL.from_string("pkg:type/a%3A%2Fb%3Aname@1.0")
