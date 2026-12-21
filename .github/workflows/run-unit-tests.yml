@@ -110,3 +110,7 @@ jobs:
           SCANCODEIO_DB_NAME: ${{ env.POSTGRES_DB }}
           SCANCODEIO_DB_USER: ${{ env.POSTGRES_USER }}
           SCANCODEIO_DB_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          # Use the libmagic bundled with typecode: two packages install typecode_libmagic,
+          # and uv installs them in parallel, so either one can end up in place.
+          TYPECODE_LIBMAGIC_PATH: ${{ github.workspace }}/.venv/lib/python${{ matrix.python-version }}/site-packages/typecode_libmagic/lib/libmagic.so
+          TYPECODE_LIBMAGIC_DB_PATH: ${{ github.workspace }}/.venv/lib/python${{ matrix.python-version }}/site-packages/typecode_libmagic/data/magic.mgc
