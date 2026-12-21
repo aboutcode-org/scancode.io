@@ -29,21 +29,8 @@ jobs:
       - name: Generate the .env file and the SECRET_KEY
         run: make envfile
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5  # v4.1.0
-
-      # Reuse the layers cached by main, written only from main to stay within the cache quota
-      - name: Build the Docker image
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
-        with:
-          context: .
-          load: true
-          tags: scancodeio:full
-          cache-from: type=gha
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
-
-      - name: Run the Docker Compose stack
-        run: docker compose --file docker-compose.yml --file docker-compose.build.yml up --detach
+      - name: Build and run the Docker Compose stack
+        run: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
       - name: Run the image with a non-owner UID
         run: docker run --rm --user 1001:1001 --env HOME=/tmp scancodeio:full scanpipe --version
