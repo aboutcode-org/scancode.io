@@ -5,6 +5,14 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.6.2 (2026-12-22)
+--------------------
+
+* fix(sbom): skip CycloneDX nested components without a bom-ref by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2459
+* fix(pipes): remove secrets from input URLs in logs and fetch errors by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2460
+* fix(matchcode): load match results with non-UTF-8 or binary files by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2464
+* fix(pipes): skip resources outside the codebase in the file readers by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2465
+
 v38.6.1 (2026-12-18)
 --------------------
 
