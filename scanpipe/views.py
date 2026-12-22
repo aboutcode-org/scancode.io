@@ -2204,7 +2204,7 @@ class CodebaseResourceDetailsView(
     def get_matched_snippet_annotations(resource):
         matched_snippets = resource.extra_data.get("matched_snippets")
         line_by_pos = resource.extra_data.get("line_by_pos")
-        if not matched_snippets:
+        if not (matched_snippets and line_by_pos):
             return []
 
         # line_by_pos is stored as JSON and keys in JSON are always strings

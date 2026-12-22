@@ -480,7 +480,13 @@ def save_match_results(project, match_results):
 
 
 def get_resource_line_by_pos(resource):
-    """Return the mapping of token positions to line numbers of a ``resource``."""
+    """
+    Return the mapping of token positions to line numbers of a ``resource``.
+    Empty when the resource is outside the codebase, such as through a symlink.
+    """
+    if not resource.is_in_codebase:
+        return {}
+
     # Must decode as the matchcode-toolkit fingerprinting, or token positions shift
     content = resource.location_path.read_text(encoding="utf-8", errors="replace")
     return get_line_by_pos(content)
@@ -572,6 +578,8 @@ def make_snippet_origin_matches(
     not comparable with the other tools.
     """
     line_by_pos = get_resource_line_by_pos(resource)
+    if not line_by_pos:
+        return
 
     for matched_snippet in merge_matched_snippets(matched_snippets):
         origin_path = matched_snippet["resource"]

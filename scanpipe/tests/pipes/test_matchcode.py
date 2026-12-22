@@ -556,6 +556,28 @@ class MatchCodePipesTest(TestCase):
         expected = {0: 1, 1: 1, 2: 1, 3: 1, 4: 2}
         self.assertEqual(expected, matchcode.get_resource_line_by_pos(resource))
 
+    def test_scanpipe_pipes_matchcode_get_resource_line_by_pos_outside_codebase(self):
+        (self.project1.codebase_path / "outside_dir_link").symlink_to(
+            Path(__file__).parent
+        )
+        resource = make_resource_file(
+            self.project1, f"outside_dir_link/{Path(__file__).name}"
+        )
+        self.assertEqual({}, matchcode.get_resource_line_by_pos(resource))
+
+        matched_snippets = [
+            {
+                "package": "pkg:npm/lodash@4.17.21",
+                "resource": "package/debounce.js",
+                "similarity": 0.005,
+                "match_detections": [0, 1, 2],
+            }
+        ]
+        origin_matches = matchcode.make_snippet_origin_matches(
+            resource, matched_snippets, {}, "38.1.0"
+        )
+        self.assertEqual([], list(origin_matches))
+
     def test_scanpipe_pipes_matchcode_get_snippet_line_ranges(self):
         line_by_pos = {0: 1, 1: 1, 2: 2, 3: 2, 4: 3, 5: 4, 6: 5}
         line_ranges = matchcode.get_snippet_line_ranges([0, 1, 2, 5, 6], line_by_pos)
