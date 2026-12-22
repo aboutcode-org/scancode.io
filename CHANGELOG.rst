@@ -12,7 +12,6 @@ v38.6.2 (2026-12-22)
 * fix(pipes): remove secrets from input URLs in logs and fetch errors by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2460
 * fix(matchcode): load match results with non-UTF-8 or binary files by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2464
 * fix(pipes): skip resources outside the codebase in the file readers by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2465
-* chore(deps): upgrade matchcode-toolkit to 7.3.0, go-inspector to 0.7.0 and other dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2466
 
 v38.6.1 (2026-12-18)
 --------------------
