@@ -196,15 +196,22 @@ COPY --from=app-core --chown=$APP_USER:$APP_USER $APP_DIR $APP_DIR
 FROM base AS full
 
 USER root
+# On arm64, the libguestfs appliance boots with the UEFI firmware of qemu-efi-aarch64,
+# a recommended package that is not installed by default.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
        libguestfs-tools \
-       linux-image-amd64 \
+       linux-image-$(dpkg --print-architecture) \
+       $(test "$(dpkg --print-architecture)" = arm64 && echo qemu-efi-aarch64) \
        openjdk-21-jre-headless \
        nix-bin \
        zstd \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+# Without /dev/kvm in the container, libguestfs on arm64 still requests KVM-only qemu
+# options and the appliance does not start: force the qemu emulation.
+ENV LIBGUESTFS_BACKEND_SETTINGS=force_tcg
 
 # Single-user Nix for the "scan_nix_package" pipeline: the store is owned by the
 # app user, and the build sandbox is not available in an unprivileged container.
