@@ -21,6 +21,7 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from aboutcode.pipeline import LoopProgress
+from scanpipe.pipes import scancode
 
 
 class XgettextNotFound(Exception):
@@ -49,7 +50,9 @@ def collect_and_store_resource_strings(project, logger=None):
 
     resources_count = resources.count()
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):

@@ -28,6 +28,7 @@ from functools import cache
 from django.db.models import Q
 
 from aboutcode.pipeline import LoopProgress
+from scanpipe.pipes import scancode
 
 
 class UniversalCtagsNotFound(Exception):
@@ -57,7 +58,9 @@ def collect_and_store_resource_symbols_ctags(project, logger=None):
 
     resources_count = resources.count()
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):
@@ -91,7 +94,9 @@ def collect_and_store_pygments_symbols_and_strings(project, logger=None):
 
     resources_count = resources.count()
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):
@@ -147,7 +152,9 @@ def collect_and_store_tree_sitter_symbols_and_strings(
             " resources using tree-sitter."
         )
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):

@@ -1868,6 +1868,18 @@ class ScanPipeViewsTest(TestCase):
         ]
         self.assertEqual(expected_results, results)
 
+        # No line_by_pos for a resource outside the codebase.
+        resource2 = make_resource_file(
+            self.project1,
+            "outside.js",
+            extra_data={"matched_snippets": extra_data["matched_snippets"]},
+        )
+        results = CodebaseResourceDetailsView.get_matched_snippet_annotations(resource2)
+        self.assertEqual([], results)
+        resource2.update_extra_data({"line_by_pos": {}})
+        results = CodebaseResourceDetailsView.get_matched_snippet_annotations(resource2)
+        self.assertEqual([], results)
+
     def test_project_packages_export_json(self):
         make_package(self.project1, package_url="pkg:type/a")
 

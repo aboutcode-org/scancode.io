@@ -235,6 +235,25 @@ class ScanPipePipelinesTest(TestCase):
         self.assertIn(ScanNixPackage.map_macho, steps)
         self.assertNotIn(ScanNixPackage.map_elf, steps)
 
+    @mock.patch(
+        "scanpipe.pipelines.inspect_elf_binaries.collect_dwarf_source_path_references"
+    )
+    def test_scanpipe_inspect_elf_binaries_outside_codebase(self, mock_collect):
+        project1 = make_project()
+        (project1.codebase_path / "outside_dir_link").symlink_to(Path(__file__).parent)
+        file_type = "ELF 64-bit LSB shared object, x86-64"
+        elf_resource = make_resource_file(project1, "lib.so", file_type=file_type)
+        outside_resource = make_resource_file(
+            project1, f"outside_dir_link/{Path(__file__).name}", file_type=file_type
+        )
+
+        run = project1.add_pipeline("inspect_elf_binaries")
+        run.make_pipeline_instance().collect_dwarf_source_path_references()
+
+        mock_collect.assert_called_once_with(elf_resource)
+        outside_resource.refresh_from_db()
+        self.assertEqual("ignored-outside-codebase", outside_resource.status)
+
     @mock.patch("scanpipe.pipes.nix.collect_garbage")
     @mock.patch("scanpipe.pipes.nix.get_nix_purl")
     def test_scanpipe_scan_nix_package_collect_garbage_after_failure(

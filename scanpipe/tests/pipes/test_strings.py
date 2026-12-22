@@ -30,6 +30,7 @@ from scanpipe import pipes
 from scanpipe.models import Project
 from scanpipe.pipes import strings
 from scanpipe.pipes.input import copy_input
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeSourceStringsPipesTest(TestCase):
@@ -61,3 +62,18 @@ class ScanPipeSourceStringsPipesTest(TestCase):
             "Enter the desired length of your password:",
         ]
         self.assertCountEqual(expected_extra_data_strings, result_extra_data_strings)
+
+    @skipIf(sys.platform != "linux", "Only supported on Linux")
+    def test_scanpipe_pipes_strings_outside_codebase(self):
+        (self.project1.codebase_path / "outside_dir_link").symlink_to(
+            Path(__file__).parent
+        )
+        resource = make_resource_file(
+            self.project1, f"outside_dir_link/{Path(__file__).name}"
+        )
+
+        strings.collect_and_store_resource_strings(self.project1)
+
+        resource.refresh_from_db()
+        self.assertEqual({}, resource.extra_data)
+        self.assertEqual("ignored-outside-codebase", resource.status)
