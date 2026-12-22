@@ -1237,7 +1237,10 @@ def make_results_summary(project, scan_results_location):
 
     for resource in key_files_qs:
         resource_data = CodebaseResourceSerializer(resource).data
-        resource_data["content"] = resource.file_content
+        try:
+            resource_data["content"] = resource.file_content
+        except OSError:
+            continue
         key_files.append(resource_data)
 
     summary["key_files"] = key_files
