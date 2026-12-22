@@ -650,6 +650,25 @@ class ScanPipeScancodePipesTest(TestCase):
 
         self.assertJSONEqual(expected_location.read_text(), summary)
 
+    def test_scanpipe_pipes_scancode_make_results_summary_unreadable_key_file(self):
+        project1 = Project.objects.create(name="Analysis")
+        (project1.codebase_path / "outside_dir_link").symlink_to(Path(__file__).parent)
+        make_resource_file(
+            project1,
+            f"outside_dir_link/{Path(__file__).name}",
+            is_key_file=True,
+        )
+        notice_file = make_resource_file(project1, "NOTICE", is_key_file=True)
+        notice_file.location_path.write_text("Notice text\n")
+
+        scan_output_location = self.data / "scancode" / "is-npm-1.0.0_scan_package.json"
+        summary = scancode.make_results_summary(project1, scan_output_location)
+
+        key_files = [
+            (key_file["path"], key_file["content"]) for key_file in summary["key_files"]
+        ]
+        self.assertEqual([("NOTICE", "Notice text\n")], key_files)
+
     def test_scanpipe_pipes_scancode_assemble_package_function(self):
         project = Project.objects.create(name="Analysis")
         filename = "package_assembly_codebase.json"
