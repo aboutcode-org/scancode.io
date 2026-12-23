@@ -188,7 +188,7 @@ docs:
 	rm -rf docs/_build/
 	${COMPOSE} run --rm --no-deps --volume ./docs:/opt/scancodeio/docs \
 		--volume ./CHANGELOG.rst:/opt/scancodeio/CHANGELOG.rst:ro web \
-		sh -c "uv sync --frozen --extra dev --inexact && sphinx-build docs/ docs/_build/"
+		sh -c "uv sync --frozen --extra docs --inexact && sphinx-build docs/ docs/_build/"
 
 clean:
 	@echo "-> Clean the Python env"
@@ -231,7 +231,7 @@ conf: virtualenv
 
 dev: virtualenv
 	@echo "-> Configure and install development dependencies"
-	@${ACTIVATE} pip install ${PIP_ARGS} --editable .[dev]
+	@${ACTIVATE} pip install ${PIP_ARGS} --editable .[docs]
 
 dev-mining: virtualenv
 	@echo "-> Configure and install development dependencies"

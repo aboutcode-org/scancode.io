@@ -40,7 +40,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv sync --frozen --extra dev
+          uv sync --frozen --extra docs
           make envfile
 
       - name: Validate code format
