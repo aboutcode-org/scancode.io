@@ -95,7 +95,7 @@ GIT_SUBMODULE_MAX_DEPTH = 5
 
 # Git config entries restricting the transports available when fetching using Git
 SUBMODULE_GIT_CONFIG = {
-    "protocol.http.allow": "never",
+    "protocol.http.allow": "always",
     "protocol.https.allow": "always",
     "protocol.git.allow": "never",
     "protocol.ssh.allow": "never",

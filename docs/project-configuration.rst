@@ -195,7 +195,7 @@ Fetch the Git submodules, as declared in the ``.gitmodules`` file.
 Default is ``False``, in which case only the main repository is fetched.
 
 When enabled, each resolved submodule URL is validated with the same safety
-checks as the main repository URL: HTTPS URLs only, resolving to public
+checks as the main repository URL: HTTP(S) URLs only, resolving to public
 addresses only, and without following redirects. The number of submodules and
 the nesting levels are limited, and each submodule is fetched as a shallow
 clone.
