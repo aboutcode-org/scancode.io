@@ -681,7 +681,8 @@ def get_curl_resolve_entry(url):
 def get_git_environment(url, extra_config=None):
     """
     Return the environment variables to clone the git ``url`` without prompt nor
-    redirect, connecting only to the validated addresses of its host, and any extra_config
+    redirect, connecting only to the validated addresses of its host, and any
+    extra_config
     are added to the git configuration.
     Raise a ValueError if the URL is not an HTTP URL to a public or allowed host.
     """
@@ -712,11 +713,13 @@ def get_git_environment(url, extra_config=None):
 
     return git_environment
 
+
 def get_resolved_submodules(repo):
     """
     Return the [(submodule, url), ...] of the submodules of repo,
     as GitPython Submodule objects read from the .gitmodules file,
-    and the URLs resolved in the local config by git submodule init, including the relative ones.
+    and the URLs resolved in the local config by git submodule init,
+    including the relative ones.
     Raise a ValueError when a submodule path escapes the repository or when a
     submodule URL was not resolved.
     """
@@ -741,6 +744,7 @@ def get_resolved_submodules(repo):
 
         submodules.append((submodule, url))
     return submodules
+
 
 def fetch_git_submodules(repo, depth, remaining):
     """
@@ -788,8 +792,11 @@ def fetch_git_submodules(repo, depth, remaining):
             )
 
         submodule_repo = git.Repo(working_tree_dir / submodule.path)
-        remaining = fetch_git_submodules(repo=submodule_repo, depth=depth + 1, remaining=remaining)
+        remaining = fetch_git_submodules(
+            repo=submodule_repo, depth=depth + 1, remaining=remaining
+        )
     return remaining
+
 
 def fetch_git_repo(url, to=None, fetch_submodules=False):
     """Fetch provided git `url` as a clone and return a `Download` object."""

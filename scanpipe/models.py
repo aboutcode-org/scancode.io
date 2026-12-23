@@ -2084,8 +2084,7 @@ class InputSource(UUIDPKModel, ProjectRelatedModel):
 
         fetch_submodules = bool(self.project.get_env(field_name="fetch_git_submodules"))
         downloaded = fetch.fetch_url(
-            url=self.download_url,
-            fetch_submodules=fetch_submodules
+            url=self.download_url, fetch_submodules=fetch_submodules
         )
         destination = self.project.move_input_from(downloaded.path)
 

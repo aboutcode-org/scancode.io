@@ -188,6 +188,7 @@ class ScanPipeFormsTest(TestCase):
         project = form.save()
 
         expected = {
+            "fetch_git_submodules": False,
             "ignored_patterns": ["*.ext", "dir/*"],
             "ignored_vulnerabilities": None,
             "policies": "",
@@ -199,6 +200,7 @@ class ScanPipeFormsTest(TestCase):
         }
         self.assertEqual(expected, project.settings)
         expected = {
+            "fetch_git_submodules": False,
             "ignored_patterns": ["*.ext", "dir/*"],
         }
         self.assertEqual(expected, project.get_env())
@@ -239,6 +241,7 @@ class ScanPipeFormsTest(TestCase):
 
         project = form.save()
         expected = {
+            "fetch_git_submodules": False,
             "ignored_patterns": None,
             "ignored_vulnerabilities": None,
             "ignored_dependency_scopes": [
@@ -253,10 +256,11 @@ class ScanPipeFormsTest(TestCase):
         }
         self.assertEqual(expected, project.settings)
         expected = {
+            "fetch_git_submodules": False,
             "ignored_dependency_scopes": [
                 {"package_type": "npm", "scope": "devDependencies"},
                 {"package_type": "pypi", "scope": "tests"},
-            ]
+            ],
         }
         self.assertEqual(expected, project.get_env())
 
