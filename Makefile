@@ -29,12 +29,13 @@ COMPOSE=docker compose -f docker-compose.yml -f docker-compose.dev.yml
 MANAGE=${COMPOSE} exec web ./manage.py
 # Fresh container from the latest scancodeio:dev build, independent of the running stack
 RUN_MANAGE=${COMPOSE} run --rm web ./manage.py
+UV_IMAGE=$(shell sed -n 's/^ARG UV_IMAGE=//p' Dockerfile)
 UV_DOCKER=docker run --rm \
 	--user "$$(id -u):$$(id -g)" \
 	--env UV_CACHE_DIR=/tmp/uv-cache \
 	--volume "$(CURDIR)":/opt/scancodeio \
 	--workdir /opt/scancodeio \
-	ghcr.io/astral-sh/uv:0.13.9-python3.14-trixie-slim
+	${UV_IMAGE}
 # Do not depend on Python to generate the SECRET_KEY
 GET_SECRET_KEY=`head -c50 /dev/urandom | base64 | head -c50`
 # Customize with `$ make envfile ENV_FILE=/etc/scancodeio/.env`
@@ -187,7 +188,7 @@ docs:
 	rm -rf docs/_build/
 	${COMPOSE} run --rm --no-deps --volume ./docs:/opt/scancodeio/docs \
 		--volume ./CHANGELOG.rst:/opt/scancodeio/CHANGELOG.rst:ro web \
-		sh -c "uv sync --frozen --extra dev --inexact && sphinx-build docs/ docs/_build/"
+		sh -c "uv sync --frozen --extra docs --inexact && sphinx-build docs/ docs/_build/"
 
 clean:
 	@echo "-> Clean the Python env"
@@ -230,7 +231,7 @@ conf: virtualenv
 
 dev: virtualenv
 	@echo "-> Configure and install development dependencies"
-	@${ACTIVATE} pip install ${PIP_ARGS} --editable .[dev]
+	@${ACTIVATE} pip install ${PIP_ARGS} --editable .[docs]
 
 dev-mining: virtualenv
 	@echo "-> Configure and install development dependencies"

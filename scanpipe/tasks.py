@@ -50,6 +50,7 @@ def report_failure(job, connection, type, value, traceback):
         return
 
     run.set_task_ended(exitcode=1, output=f"value={value} trace={traceback}")
+    run.deliver_project_subscriptions()
 
 
 def execute_pipeline_task(run_pk, start_next_run=True):
@@ -75,7 +76,8 @@ def execute_pipeline_task(run_pk, start_next_run=True):
     run.set_task_ended(exitcode, output)
 
     next_run = project.get_next_run()
-    run.deliver_project_subscriptions(has_next_run=bool(next_run))
+    next_run_starts = bool(next_run) and run.task_succeeded
+    run.deliver_project_subscriptions(has_next_run=next_run_starts)
 
     if run.task_succeeded:
         # We keep the temporary files available for debugging in case of error

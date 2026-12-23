@@ -1,3 +1,4 @@
+{% load scanpipe_tags %}
 <form method="post" action="{% url 'project_settings' project.slug %}">{% csrf_token %}
   <div class="panel is-dark">
     <p id="general" class="panel-heading">General</p>
@@ -61,7 +62,7 @@
         {% for webhook in webhook_subscriptions %}
           <tr>
             <td class="pr-5">
-              {{ webhook.target_url|truncatechars:30 }}
+              {{ webhook.target_url|redact_url|truncatechars:30 }}
             </td>
             <td>
               <i class="fa-solid {% if webhook.is_active %}fa-check{% else %}fa-xmark{% endif %}"></i>

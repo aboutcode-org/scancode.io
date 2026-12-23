@@ -24,7 +24,9 @@
 # Stage app-core: app code and Python dependencies
 # ======================================================================================
 
-FROM ghcr.io/astral-sh/uv:0.13.9-python3.14-trixie-slim AS app-core
+# uv image, pinned by digest, with the uv version of pyproject.toml
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.15-python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6
+FROM ${UV_IMAGE} AS app-core
 
 # Compile bytecode for faster startup
 ENV UV_COMPILE_BYTECODE=1

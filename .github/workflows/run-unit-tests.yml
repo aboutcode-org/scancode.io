@@ -1,4 +1,4 @@
-name: Run unit tests
+name: Tests on Linux
 
 on:
   workflow_dispatch:
@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Cancel the run of a previous push to the same pull request, never on main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   POSTGRES_DB: scancodeio
   POSTGRES_USER: scancodeio
@@ -17,7 +22,38 @@ env:
   POSTGRES_INITDB_ARGS: --encoding=UTF-8 --lc-collate=en_US.UTF-8 --lc-ctype=en_US.UTF-8
 
 jobs:
+  validate:
+    name: Lint and docs
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false  # do not keep the token around
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version-file: uv.lock
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen --extra docs
+          make envfile
+
+      - name: Validate code format
+        run: make check
+
+      - name: Check Django deployment settings
+        run: make check-deploy
+
+      - name: Build the documentation
+        run: .venv/bin/sphinx-build docs/ docs/_build/
+
   run-unit-tests:
+    name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-24.04
 
     services:
@@ -52,25 +88,21 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version-file: uv.lock
+          python-version: ${{ matrix.python-version }}
+
       - name: Install universal ctags and xgettext
         run: |
           sudo apt-get update
           sudo apt-get install -y universal-ctags gettext
 
       - name: Install dependencies
-        run: make dev envfile
-
-      - name: Use the uv version pinned in pyproject.toml
-        run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-
-      - name: Validate code format
-        run: make check
-
-      - name: Check Django deployment settings
-        run: make check-deploy
-
-      - name: Build the documentation
-        run: .venv/bin/sphinx-build docs/ docs/_build/
+        run: |
+          uv sync --frozen
+          make envfile
 
       - name: Run tests
         run: .venv/bin/python manage.py test --verbosity=2 --noinput
@@ -78,3 +110,7 @@ jobs:
           SCANCODEIO_DB_NAME: ${{ env.POSTGRES_DB }}
           SCANCODEIO_DB_USER: ${{ env.POSTGRES_USER }}
           SCANCODEIO_DB_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          # Use the libmagic bundled with typecode: two packages install typecode_libmagic,
+          # and uv installs them in parallel, so either one can end up in place.
+          TYPECODE_LIBMAGIC_PATH: ${{ github.workspace }}/.venv/lib/python${{ matrix.python-version }}/site-packages/typecode_libmagic/lib/libmagic.so
+          TYPECODE_LIBMAGIC_DB_PATH: ${{ github.workspace }}/.venv/lib/python${{ matrix.python-version }}/site-packages/typecode_libmagic/data/magic.mgc

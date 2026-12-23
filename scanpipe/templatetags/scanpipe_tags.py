@@ -28,10 +28,12 @@ from scancode_config import __version__ as scancode_toolkit_version
 
 from scancodeio import __version__ as scancodeio_version
 from scancodeio.auth import is_authenticated_when_required
+from scanpipe.pipes.fetch import redact_url
 
 register = template.Library()
 
 register.filter(is_authenticated_when_required)
+register.filter(redact_url)
 
 
 @register.simple_tag

@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import multiprocessing
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -71,6 +72,28 @@ class ScanPipeAppsTest(TestCase):
         with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": allowed_hosts}):
             with self.assertRaises(ImproperlyConfigured):
                 scanpipe_app.check_allowed_private_hosts()
+
+    def test_scanpipe_apps_multiprocessing_start_method_on_ready(self):
+        default_start_method = multiprocessing.get_all_start_methods()[0]
+        expected = (
+            "fork" if default_start_method == "forkserver" else default_start_method
+        )
+        self.assertEqual(expected, multiprocessing.get_start_method())
+
+    @patch("multiprocessing.set_start_method")
+    @patch("multiprocessing.get_all_start_methods")
+    def test_scanpipe_apps_set_multiprocessing_start_method(
+        self, mock_get_all_start_methods, mock_set_start_method
+    ):
+        mock_get_all_start_methods.return_value = ["forkserver", "spawn", "fork"]
+        scanpipe_app.set_multiprocessing_start_method()
+        mock_set_start_method.assert_called_once_with("fork", force=True)
+
+        for start_methods in [["fork", "spawn", "forkserver"], ["spawn", "fork"]]:
+            mock_set_start_method.reset_mock()
+            mock_get_all_start_methods.return_value = start_methods
+            scanpipe_app.set_multiprocessing_start_method()
+            mock_set_start_method.assert_not_called()
 
     def test_scanpipe_apps_register_pipeline_from_file(self):
         path = self.pipelines_location / "do_nothing.py"

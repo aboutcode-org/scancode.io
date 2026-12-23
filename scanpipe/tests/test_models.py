@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import importlib
 import io
 import json
 import shutil
@@ -73,6 +74,7 @@ from scanpipe.models import RunInProgressError
 from scanpipe.models import RunNotAllowedToStart
 from scanpipe.models import RunNotStoppable
 from scanpipe.models import ScorecardCheck
+from scanpipe.models import WebhookDelivery
 from scanpipe.models import WebhookSubscription
 from scanpipe.models import convert_glob_to_django_regex
 from scanpipe.models import get_project_work_directory
@@ -2402,6 +2404,12 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual([a_to_b, b_to_c], list(dependency_qs.resolved()))
         self.assertEqual([unresolved_dependency], list(dependency_qs.unresolved()))
 
+        # Project -> C, a project dependency also reached through B
+        make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c")
+        make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c2")
+        direct_packages = project_packages_qs.direct_packages()
+        self.assertEqual([a, c, z], list(direct_packages))
+
     @skipIf(sys.platform != "linux", "Ordering differs on macOS.")
     def test_scanpipe_codebase_resource_model_walk_method(self):
         fixtures = self.data / "asgiref" / "asgiref-3.3.0_walk_test_fixtures.json"
@@ -2525,7 +2533,8 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual(run1, webhook_delivery.run)
         self.assertEqual("", webhook_delivery.response_text)
         self.assertIsNone(webhook_delivery.response_status_code)
-        self.assertEqual("Error from exception", webhook_delivery.delivery_error)
+        expected = "Delivery to https://url failed: RequestException"
+        self.assertEqual(expected, webhook_delivery.delivery_error)
         self.assertFalse(webhook_delivery.delivered)
         self.assertFalse(webhook_delivery.success)
 
@@ -2562,7 +2571,8 @@ class ScanPipeModelsTest(TestCase):
         run1 = self.create_run()
 
         webhook_delivery = webhook.deliver(pipeline_run=run1)
-        self.assertEqual(f"Unsafe URL: {target_url}", webhook_delivery.delivery_error)
+        expected = "Delivery to http://169.254.169.254 failed: RequestException"
+        self.assertEqual(expected, webhook_delivery.delivery_error)
         self.assertFalse(webhook_delivery.delivered)
         mock_request.assert_not_called()
 
@@ -2583,12 +2593,71 @@ class ScanPipeModelsTest(TestCase):
         run1 = self.create_run()
 
         webhook_delivery = webhook.deliver(pipeline_run=run1)
-        self.assertIn(
-            "does not resolve to public addresses only",
-            webhook_delivery.delivery_error,
-        )
+        expected = "Delivery to http://rebinding.example failed: ConnectionError"
+        self.assertEqual(expected, webhook_delivery.delivery_error)
         self.assertFalse(webhook_delivery.delivered)
         mock_create_connection.assert_not_called()
+
+    @mock.patch("urllib3.util.connection.create_connection")
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_webhook_subscription_model_deliver_redacts_secret_url(
+        self, mock_getaddrinfo, mock_create_connection
+    ):
+        target_url = (
+            "https://user:PASSWORD@hooks.slack.com/services/T0/B0/PATHSECRET"
+            "?token=QUERYSECRET"
+        )
+        webhook = self.project1.add_webhook_subscription(target_url=target_url)
+        run1 = self.create_run()
+        secrets = ["PASSWORD", "PATHSECRET", "QUERYSECRET"]
+
+        # A DNS failure makes the URL unsafe, and the connection error message
+        # includes the request path and query.
+        mock_getaddrinfo.side_effect = [
+            socket.gaierror("Temporary failure in name resolution"),
+            self.make_addrinfo("93.184.216.34"),
+            self.make_addrinfo("93.184.216.34"),
+        ]
+        mock_create_connection.side_effect = ConnectionRefusedError("refused")
+        expected_errors = [
+            "Delivery to https://hooks.slack.com failed: RequestException",
+            "Delivery to https://hooks.slack.com failed: ConnectionError",
+        ]
+        for expected_error in expected_errors:
+            with self.assertLogs("scanpipe.models", level="ERROR") as logs:
+                webhook_delivery = webhook.deliver(pipeline_run=run1)
+
+            self.assertEqual(expected_error, webhook_delivery.delivery_error)
+            expected_log = f"ERROR:scanpipe.models:Webhook {webhook.uuid}: "
+            self.assertEqual([expected_log + expected_error], logs.output)
+            for secret in secrets:
+                self.assertNotIn(secret, webhook_delivery.delivery_error)
+                self.assertNotIn(secret, logs.output[0])
+
+        mock_create_connection.assert_called_once()
+
+    def test_scanpipe_webhook_delivery_redact_delivery_errors_migration(self):
+        migration = importlib.import_module(
+            "scanpipe.migrations.0089_redact_webhook_delivery_errors"
+        )
+        target_url = "https://hooks.slack.com/services/T0/B0/PATHSECRET"
+        failed_delivery = WebhookDelivery.objects.create(
+            project=self.project1,
+            target_url=target_url,
+            delivery_error="Max retries exceeded with url: /services/T0/B0/PATHSECRET",
+        )
+        delivered = WebhookDelivery.objects.create(
+            project=self.project1,
+            target_url=target_url,
+            response_status_code=200,
+        )
+
+        migration.redact_delivery_errors(apps, schema_editor=None)
+        failed_delivery.refresh_from_db()
+        delivered.refresh_from_db()
+        expected = "Delivery failed: the error details were removed."
+        self.assertEqual(expected, failed_delivery.delivery_error)
+        self.assertEqual("", delivered.delivery_error)
 
     @mock.patch("socket.getaddrinfo")
     @mock.patch("requests.sessions.Session.request")
@@ -3107,7 +3176,12 @@ class ScanPipeModelsTest(TestCase):
         # fingerprint
         make_resource_directory(self.project1, path="directory3")
 
-        self.assertEqual(3, self.project1.codebaseresources.count())
+        # This should not be returned because its directory fingerprint is empty
+        make_resource_directory(
+            self.project1, path="directory4", extra_data={"directory_content": ""}
+        )
+
+        self.assertEqual(4, self.project1.codebaseresources.count())
         expected = self.project1.codebaseresources.filter(path="directory1")
         results = self.project1.codebaseresources.has_directory_content_fingerprint()
         self.assertQuerySetEqual(expected, results, ordered=False)
@@ -3166,6 +3240,24 @@ class ScanPipeModelsTest(TestCase):
         paths = [str(resource.path) for resource in project.codebaseresources.elfs()]
         self.assertTrue("e" in paths)
         self.assertTrue("a" in paths)
+
+    def test_scanpipe_codebase_resource_queryset_executable_binaries(self):
+        project = make_project("Test")
+        make_resource_directory(project, "to")
+        make_resource_file(project, "to/a.txt", file_type="ASCII text")
+        make_resource_file(project, "to/elf", file_type="ELF 64-bit LSB executable")
+        make_resource_file(project, "to/a.exe", file_type="PE32+ executable")
+        make_resource_file(project, "to/macho", file_type="Mach-O 64-bit executable")
+        make_resource_file(project, "from/elf", file_type="ELF 64-bit LSB executable")
+
+        to_binaries = project.codebaseresources.filter(
+            path__startswith="to/"
+        ).executable_binaries()
+
+        self.assertEqual(
+            ["to/a.exe", "to/elf", "to/macho"],
+            sorted(to_binaries.values_list("path", flat=True)),
+        )
 
     def test_scanpipe_scorecard_models(self):
         with open(self.data / "scorecode/scorecard_response.json") as file:
@@ -3713,6 +3805,17 @@ class ScanPipeModelsTransactionTest(TransactionTestCase):
         self.assertTrue(dependency2.is_project_dependency)
         self.assertFalse(dependency2.is_package_dependency)
         self.assertTrue(dependency2.is_resolved_to_package)
+
+    def test_scanpipe_discovered_dependency_model_create_from_data_qualifiers(self):
+        project1 = make_project("Analysis")
+        purl = "pkg:pypi/zipp@4.1.2?file_name=zipp-4.1.2.tar.gz"
+
+        dependency = DiscoveredDependency.create_from_data(
+            project1, dependency_data={"purl": purl}
+        )
+        dependency.refresh_from_db()
+        self.assertEqual("file_name=zipp-4.1.2.tar.gz", dependency.qualifiers)
+        self.assertEqual(purl, dependency.purl)
 
     def test_scanpipe_discovered_package_model_unique_package_uid_in_project(self):
         project1 = make_project("Analysis")

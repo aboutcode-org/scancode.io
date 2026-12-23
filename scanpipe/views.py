@@ -66,6 +66,7 @@ from aboutcode.api_auth.views import BaseRevokeAPIKeyView
 from django_filters.views import FilterView
 from django_htmx.http import HttpResponseClientRedirect
 from packageurl.contrib.django.models import PACKAGE_URL_FIELDS
+from textcode.analysis import unicode_text_lines
 
 from scancodeio.auth import ConditionalLoginRequired
 from scancodeio.auth import conditional_login_required
@@ -2203,7 +2204,7 @@ class CodebaseResourceDetailsView(
     def get_matched_snippet_annotations(resource):
         matched_snippets = resource.extra_data.get("matched_snippets")
         line_by_pos = resource.extra_data.get("line_by_pos")
-        if not matched_snippets:
+        if not (matched_snippets and line_by_pos):
             return []
 
         # line_by_pos is stored as JSON and keys in JSON are always strings
@@ -2296,8 +2297,10 @@ def codebase_resource_diff_view(request, slug):
             f"Cannot diff files larger than {RESOURCE_DIFF_MAX_FILE_SIZE:,} bytes"
         )
 
-    from_lines = from_resource.location_path.read_text().splitlines()
-    to_lines = to_resource.location_path.read_text().splitlines()
+    from_lines, to_lines = (
+        [line.rstrip("\r\n") for line in unicode_text_lines(resource.location)]
+        for resource in (from_resource, to_resource)
+    )
     replaced_line_pairs_count = get_replaced_line_pairs_count(from_lines, to_lines)
     if replaced_line_pairs_count > RESOURCE_DIFF_MAX_REPLACED_LINE_PAIRS:
         return HttpResponseBadRequest("Cannot diff files with that many changed lines")
@@ -2815,9 +2818,16 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
         project_children = [self.get_node(package) for package in root_packages]
 
         # Dependencies with no assigned `for_packages`.
-        project_dependencies = project.discovereddependencies.project_dependencies()
+        project_dependencies = (
+            project.discovereddependencies.project_dependencies()
+            .select_related("resolved_to_package")
+            .order_by("name")
+        )
         for dependency in project_dependencies:
-            project_children.append({"name": dependency.package_url})
+            if dependency.resolved_to_package:
+                project_children.append(self.get_node(dependency.resolved_to_package))
+            else:
+                project_children.append({"name": dependency.package_url})
 
         dependency_tree = {
             "name": project.name,

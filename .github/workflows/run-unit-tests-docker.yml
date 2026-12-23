@@ -1,4 +1,4 @@
-name: Run unit tests on Docker container
+name: Tests on Docker
 
 on:
   workflow_dispatch:
@@ -10,8 +10,14 @@ on:
 permissions:
   contents: read
 
+# Cancel the run of a previous push to the same pull request, never on main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   run-unit-tests:
+    name: Full image
     runs-on: ubuntu-24.04
 
     steps:

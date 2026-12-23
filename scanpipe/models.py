@@ -2079,7 +2079,8 @@ class InputSource(UUIDPKModel, ProjectRelatedModel):
         if self.download_url.startswith("http"):
             is_safe_and_available = fetch.check_url(self.download_url)
             if not is_safe_and_available:
-                raise ValidationError(f"Could not fetch: {self.download_url}")
+                url_without_secrets = fetch.remove_url_secrets(self.download_url)
+                raise ValidationError(f"Could not fetch: {url_without_secrets}")
 
         downloaded = fetch.fetch_url(url=self.download_url)
         destination = self.project.move_input_from(downloaded.path)
@@ -2536,7 +2537,7 @@ class CodebaseResourceQuerySet(ComplianceAlertQuerySetMixin, ProjectRelatedQuery
         """
         return self.filter(
             ~Q(extra_data__directory_content="")
-            and ~Q(extra_data__directory_content__in=IGNORED_DIRECTORY_FINGERPRINTS)
+            & ~Q(extra_data__directory_content__in=IGNORED_DIRECTORY_FINGERPRINTS)
         )
 
     def without_file_fingerprints(self):
@@ -2580,7 +2581,7 @@ class CodebaseResourceQuerySet(ComplianceAlertQuerySetMixin, ProjectRelatedQuery
         )
 
     def executable_binaries(self):
-        return self.union(self.win_exes(), self.macho_binaries(), self.elfs())
+        return self.win_exes() | self.macho_binaries() | self.elfs()
 
     def with_has_children(self):
         """
@@ -3554,6 +3555,15 @@ class DiscoveredPackageQuerySet(
         """
         return self.filter(resolved_from_dependencies__isnull=True)
 
+    def direct_packages(self):
+        """
+        Return packages the Project depends on: the root packages, and the targets
+        of the Project's own dependencies (no ``for_package``).
+        """
+        return self.filter(
+            resolved_from_dependencies__for_package__isnull=True
+        ).distinct()
+
 
 class AbstractPackage(models.Model):
     """These fields should be kept in line with `packagedcode.models.PackageData`."""
@@ -4477,7 +4487,7 @@ class DiscoveredDependency(
         # Set package_url fields from the ``purl`` string.
         purl = dependency_data.get("purl")
         if purl:
-            purl_data_dict = PackageURL.from_string(purl).to_dict()
+            purl_data_dict = PackageURL.from_string(purl).to_dict(encode=True)
             dependency_data.update(**purl_data_dict)
 
         cleaned_data = {
@@ -4972,8 +4982,13 @@ class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
                 timeout=timeout,
             )
         except requests.exceptions.RequestException as exception:
-            logger.error(exception)
-            delivery.delivery_error = str(exception)
+            # The exception message can include the secret path and query of the URL.
+            delivery_error = (
+                f"Delivery to {fetch.redact_url(self.target_url)} failed: "
+                f"{exception.__class__.__name__}"
+            )
+            logger.error(f"Webhook {self.uuid}: {delivery_error}")
+            delivery.delivery_error = delivery_error
             delivery.save()
             return delivery
 

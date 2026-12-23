@@ -38,6 +38,7 @@ from django.db.models import Q
 from commoncode import fileutils
 from commoncode.resource import VirtualCodebase
 from extractcode import api as extractcode_api
+from licensedcode.cache import populate_cache
 from licensedcode.detection import DetectionCategory
 from licensedcode.detection import FileRegion
 from licensedcode.detection import LicenseDetectionFromResult
@@ -273,12 +274,17 @@ def scan_for_package_data(
     return _scan_resource(location, scanners, with_threading=with_threading)
 
 
-def save_scan_file_results(codebase_resource, scan_results, scan_errors):
+def save_scan_file_results(
+    codebase_resource, scan_results, scan_errors, scan_status=None
+):
     """
     Save the resource scan file results in the database.
     Create project errors if any occurred during the scan.
+
+    If `scan_status` flag is set, then the scanned `codebase_resource` will have
+    a status of `scan_status`, rather than the default flag.SCANNED.
     """
-    status = flag.SCANNED
+    status = scan_status or flag.SCANNED
 
     if scan_errors:
         codebase_resource.add_errors(scan_errors)
@@ -356,6 +362,10 @@ def scan_resources(
 
     resource_count = scan_resource_qs.count()
     logger.info(f"Scan {resource_count} codebase resources with {scan_func.__name__}")
+
+    if not resource_count:
+        return
+
     resource_iterator = get_resources_in_codebase(
         scan_resource_qs.iterator(chunk_size=2000)
     )
@@ -374,6 +384,13 @@ def scan_resources(
         return
 
     logger.info(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
+
+    package_only = scan_func_kwargs.get("package_only", False)
+    uses_license_index = scan_func in [scan_file, scan_for_package_data]
+    if uses_license_index and not package_only:
+        # Loaded once before forking, the workers share it instead of each loading
+        # its own copy.
+        populate_cache()
 
     with futures.ProcessPoolExecutor(max_workers) as executor:
         future_to_resource = {
@@ -401,13 +418,16 @@ def scan_resources(
             save_func(resource, scan_results, scan_errors)
 
 
-def scan_for_files(project, resource_qs=None, progress_logger=None):
+def scan_for_files(project, resource_qs=None, progress_logger=None, scan_status=None):
     """
     Run a license, copyright, email, and url scan on files without a status for
     a `project`.
 
     Multiprocessing is enabled by default on this pipe, the number of processes can be
     controlled through the SCANCODEIO_PROCESSES setting.
+
+    If `scan_status` flag is set, then the codebase resources of `resource_qs`
+    will have a status of `scan_status` rather than flag.SCANNED.
     """
     # Checking for None to make the distinction with an empty resource_qs queryset
     if resource_qs is None:
@@ -422,7 +442,7 @@ def scan_for_files(project, resource_qs=None, progress_logger=None):
     scan_resources(
         resource_qs=resource_qs,
         scan_func=scan_file,
-        save_func=save_scan_file_results,
+        save_func=partial(save_scan_file_results, scan_status=scan_status),
         progress_logger=progress_logger,
         file_size_limit=file_size_limit,
     )
@@ -1217,7 +1237,10 @@ def make_results_summary(project, scan_results_location):
 
     for resource in key_files_qs:
         resource_data = CodebaseResourceSerializer(resource).data
-        resource_data["content"] = resource.file_content
+        try:
+            resource_data["content"] = resource.file_content
+        except OSError:
+            continue
         key_files.append(resource_data)
 
     summary["key_files"] = key_files

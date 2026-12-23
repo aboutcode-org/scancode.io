@@ -44,6 +44,7 @@ from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredPackage
 from scanpipe.models import Project
+from scanpipe.models import WebhookDelivery
 from scanpipe.pipes import make_relation
 from scanpipe.pipes import update_or_create_dependency
 from scanpipe.pipes.input import copy_input
@@ -1194,6 +1195,30 @@ class ScanPipeViewsTest(TestCase):
         self.assertContains(response, "View pipeline results")
         self.assertContains(response, run.results_url)
 
+    def test_scanpipe_views_webhook_target_url_redacted(self):
+        # Short enough for the credentials and query to fit in the truncated URL.
+        target_urls = [
+            "https://user:PASSWORD@h.io/hook",
+            "https://h.io/?t=QUERYSECRET",
+        ]
+        run = self.project1.add_pipeline("do_nothing")
+        for target_url in target_urls:
+            webhook = self.project1.add_webhook_subscription(target_url=target_url)
+            WebhookDelivery.objects.create(
+                project=self.project1,
+                webhook_subscription=webhook,
+                run=run,
+                target_url=target_url,
+            )
+
+        settings_url = reverse("project_settings", args=[self.project1.slug])
+        run_detail_url = reverse("run_detail", args=[run.uuid])
+        for url in [settings_url, run_detail_url]:
+            response = self.client.get(url)
+            self.assertContains(response, "https://h.io", count=len(target_urls))
+            self.assertNotContains(response, "PASSWORD")
+            self.assertNotContains(response, "QUERYSECRET")
+
     def test_scanpipe_views_project_run_step_selection_view(self):
         run = self.project1.add_pipeline("do_nothing")
         url = reverse("project_run_step_selection", args=[run.uuid])
@@ -1421,6 +1446,28 @@ class ScanPipeViewsTest(TestCase):
             response = self.client.get(url, data=data)
         expected = "Cannot diff files larger than 100 bytes"
         self.assertContains(response, expected, status_code=400)
+
+    def test_scanpipe_views_codebase_relation_diff_view_non_utf8_files(self):
+        url = reverse("resource_diff", args=[self.project1.slug])
+        # Latin-1 "\x85" decodes to U+0085, a line break for str.splitlines().
+        header = "Copyright (c) 2009 Jürgen\x85Müller\n"
+        codebase_path = self.project1.codebase_path
+        (codebase_path / "from.txt").write_text(
+            f"{header}version 1\n", encoding="latin-1"
+        )
+        (codebase_path / "to.txt").write_text(
+            f"{header}version 2\n", encoding="latin-1"
+        )
+        make_resource_file(self.project1, path="from.txt")
+        make_resource_file(self.project1, path="to.txt")
+        data = {"from_path": "from.txt", "to_path": "to.txt"}
+
+        response = self.client.get(url, data=data)
+        self.assertContains(
+            response, "Copyright&nbsp;(c)&nbsp;2009&nbsp;Jürgen\x85Müller"
+        )
+        self.assertContains(response, '<span class="diff_chg">1</span>')
+        self.assertContains(response, '<span class="diff_chg">2</span>')
 
     def test_scanpipe_views_codebase_relation_diff_view_path_traversal(self):
         url = reverse("resource_diff", args=[self.project1.slug])
@@ -1707,6 +1754,32 @@ class ScanPipeViewsTest(TestCase):
         self.assertTrue(c_node["children"][0]["is_repeated"])
 
     @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
+    def test_scanpipe_views_project_dependency_tree_project_dependencies(
+        self, mock_get_url
+    ):
+        mock_get_url.return_value = "mocked-url"
+        project = Project.objects.create(name="project")
+        package_a = make_package(project, "pkg:type/a")
+        package_b = make_package(project, "pkg:type/b")
+        # Project -> B
+        # Project -> A -> B
+        make_dependency(project, resolved_to_package=package_b, type="type", name="b")
+        make_dependency(project, resolved_to_package=package_a, type="type", name="a")
+        make_dependency(project, for_package=package_a, resolved_to_package=package_b)
+        # Project -> C, unresolved
+        make_dependency(project, type="type", name="c")
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        node_a, node_b, node_c = response.context["dependency_tree"]["children"]
+        self.assertEqual({"name": "pkg:type/c"}, node_c)
+        self.assertEqual("pkg:type/a", node_a["name"])
+        self.assertEqual("mocked-url", node_a["url"])
+        self.assertEqual(["pkg:type/b"], [node["name"] for node in node_a["children"]])
+        self.assertEqual("pkg:type/b", node_b["name"])
+        self.assertTrue(node_b["is_repeated"])
+
+    @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
     def test_scanpipe_views_project_dependency_tree_shared_dependencies(
         self, mock_get_url
     ):
@@ -1794,6 +1867,18 @@ class ScanPipeViewsTest(TestCase):
             }
         ]
         self.assertEqual(expected_results, results)
+
+        # No line_by_pos for a resource outside the codebase.
+        resource2 = make_resource_file(
+            self.project1,
+            "outside.js",
+            extra_data={"matched_snippets": extra_data["matched_snippets"]},
+        )
+        results = CodebaseResourceDetailsView.get_matched_snippet_annotations(resource2)
+        self.assertEqual([], results)
+        resource2.update_extra_data({"line_by_pos": {}})
+        results = CodebaseResourceDetailsView.get_matched_snippet_annotations(resource2)
+        self.assertEqual([], results)
 
     def test_project_packages_export_json(self):
         make_package(self.project1, package_url="pkg:type/a")

@@ -42,10 +42,12 @@ from scanpipe.pipes.reachability import ResourceAnalyzer
 from scanpipe.pipes.reachability import ResourcePatchMatcher
 from scanpipe.pipes.reachability import classify_reachability
 from scanpipe.pipes.reachability import collect_patch_symbols
+from scanpipe.pipes.reachability import collect_resource_index
 from scanpipe.pipes.reachability import generate_advisory_reachability_report
 from scanpipe.pipes.reachability import set_advisories_reachability
 from scanpipe.pipes.symbols import TS_QUERIES
 from scanpipe.pipes.symbols import SymbolExtractor
+from scanpipe.tests import make_resource_file
 
 
 @skipIf(sys.platform == "darwin", "Not supported on macOS")
@@ -303,6 +305,20 @@ class SymbolReachabilityPipesTest(TestCase):
             }
 
             self.assertEqual(report, expected_report)
+
+    def test_scanpipe_pipes_reachability_collect_resource_index_outside_codebase(
+        self,
+    ):
+        (self.project1.codebase_path / "outside_dir_link").symlink_to(
+            Path(__file__).parent
+        )
+        resource = make_resource_file(
+            self.project1,
+            f"outside_dir_link/{Path(__file__).name}",
+            programming_language="Python",
+        )
+
+        self.assertEqual({}, collect_resource_index([resource]))
 
     def test_scanpipe_pipes_reachability_set_advisories_reachability(self):
         status_priority = {"yes": 3, "unknown": 2, "no": 1}
@@ -740,14 +756,14 @@ class FleetManagement:
     def test_scanpipe_pipes_reachability_collect_patch_symbols_unsafe_url(
         self, mock_repo
     ):
-        unsafe_vcs_urls = [
-            "file:///srv/repository",
-            "ssh://git.example/repository.git",
-            "http://127.0.0.1/repository.git",
-        ]
-        for vcs_url in unsafe_vcs_urls:
+        unsafe_vcs_urls = {
+            "file:///srv/repository": "[redacted]",
+            "ssh://git.example/repository.git": "ssh://git.example",
+            "http://127.0.0.1/repository.git": "http://127.0.0.1",
+        }
+        for vcs_url, redacted_url in unsafe_vcs_urls.items():
             patches = [{"vcs_url": vcs_url, "commit_hash": "07ec0de1"}]
-            with self.assertRaisesMessage(Exception, f"Unsafe URL: {vcs_url}"):
+            with self.assertRaisesMessage(Exception, f"Unsafe URL: {redacted_url}"):
                 collect_patch_symbols(patches)
 
         mock_repo.clone_from.assert_not_called()

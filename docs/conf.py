@@ -103,12 +103,13 @@ def autodoc_process_docstring(app, what, name, obj, options, lines):
     Sphinx autodoc extension hook to insert `@optional_step` groups
     into the generated documentation.
 
-    If a function or method has been decorated with ``@optional_step``,
+    If a method has been decorated with ``@optional_step``,
     the decorator attaches a ``.groups`` attribute to the object.
     This hook inspects that attribute during autodoc processing and prepends
     a short note at the top of the function's docstring.
     """
-    if hasattr(obj, "groups"):
+    # Other objects can have an unrelated "groups" attribute, such as re.Pattern
+    if what == "method" and hasattr(obj, "groups"):
         groups_str = " ".join(f":guilabel:`{group}`" for group in sorted(obj.groups))
         lines[:0] = [f"**Optional step:** {groups_str}", ""]
 

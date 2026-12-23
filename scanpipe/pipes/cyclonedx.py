@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import codecs
 import json
 from collections import defaultdict
 from contextlib import suppress
@@ -140,34 +141,46 @@ def validate_document(document):
     return json_validation_errors
 
 
+def decode_xml_document(document_data):
+    """Return the `document_data` bytes as text, decoded from its byte order mark."""
+    # Expat rejects UTF-16 bytes declaring "UTF-8", as PowerShell writes them.
+    if document_data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return document_data.decode("utf-16")
+    return document_data.decode("utf-8-sig")
+
+
 def is_cyclonedx_bom(input_location):
     """Return True if the file at `input_location` is a CycloneDX BOM."""
     if str(input_location).endswith(".json"):
         with suppress(Exception):
-            data = json.loads(Path(input_location).read_text())
+            data = json.loads(Path(input_location).read_bytes())
             if data.get("bomFormat") == "CycloneDX":
                 return True
 
     elif str(input_location).endswith(".xml"):
         with suppress(Exception):
-            et = SafeElementTree.parse(input_location)
-            if "cyclonedx" in et.getroot().tag:
+            xml_text = decode_xml_document(Path(input_location).read_bytes())
+            if "cyclonedx" in SafeElementTree.fromstring(xml_text).tag:
                 return True
 
     return False
 
 
 def cyclonedx_component_to_package_data(
-    cdx_component, dependencies=None, vulnerabilities=None
+    cdx_component, dependencies=None, vulnerabilities=None, project_dependencies=None
 ):
     """Return package_data from CycloneDX component."""
     dependencies = dependencies or {}
     vulnerabilities = vulnerabilities or {}
+    project_dependencies = project_dependencies or set()
     extra_data = {}
 
     bom_ref = str(cdx_component.bom_ref)
     if depends_on := dependencies.get(bom_ref):
         extra_data["depends_on"] = depends_on
+
+    if bom_ref in project_dependencies:
+        extra_data["is_project_dependency"] = True
 
     package_url_dict = {}
     if cdx_component.purl:
@@ -178,8 +191,10 @@ def cyclonedx_component_to_package_data(
     if external_references := get_external_references(cdx_component):
         extra_data["externalReferences"] = external_references
 
-    if nested_components := cdx_component.get_all_nested_components(include_self=False):
-        nested_purls = [component.bom_ref.value for component in nested_components]
+    nested_components = cdx_component.get_all_nested_components(include_self=False)
+    if nested_purls := [
+        component.bom_ref.value for component in nested_components if component.bom_ref
+    ]:
         extra_data["nestedComponents"] = sorted(nested_purls)
 
     affected_by_vulnerabilities = []
@@ -231,7 +246,8 @@ def get_components(bom):
 def add_metadata_component_children(cyclonedx_document_json):
     """
     Return the CycloneDX document with the components nested in the
-    metadata.component added to the root components, as the metadata is not loaded.
+    metadata.component added to the root components, as the loaded metadata is
+    reduced to the root reference.
     """
     metadata = cyclonedx_document_json.get("metadata") or {}
     metadata_component = metadata.get("component") or {}
@@ -278,6 +294,26 @@ def delete_ignored_root_properties(cyclonedx_document_json):
     }
 
     return cleaned_document
+
+
+def get_minimal_metadata(cyclonedx_document_json):
+    """
+    Return the CycloneDX document ``metadata`` reduced to the root component
+    reference, as the full metadata may be unsupported by cyclonedx-python-lib.
+    """
+    metadata = cyclonedx_document_json.get("metadata") or {}
+    minimal_metadata = {}
+
+    metadata_component = metadata.get("component") or {}
+    if bom_ref := metadata_component.get("bom-ref"):
+        # The type is required, and an unsupported source value fails the loading.
+        minimal_metadata["component"] = {
+            "type": "application",
+            "name": str(metadata_component.get("name") or ""),
+            "bom-ref": str(bom_ref),
+        }
+
+    return minimal_metadata
 
 
 def cleanup_components_properties(cyclonedx_document_json):
@@ -329,10 +365,11 @@ def cleanup_components_properties(cyclonedx_document_json):
 def get_bom_instance_from_file(input_location):
     """Return a Bom instance from the `input_location` CycloneDX document file."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = input_path.read_bytes()
 
     if str(input_location).endswith(".xml"):
-        cyclonedx_document = SafeElementTree.fromstring(document_data)
+        xml_text = decode_xml_document(document_data)
+        cyclonedx_document = SafeElementTree.fromstring(xml_text)
         cyclonedx_bom = Bom.from_xml(cyclonedx_document)
         return cyclonedx_bom
 
@@ -340,9 +377,12 @@ def get_bom_instance_from_file(input_location):
         cyclonedx_document = json.loads(document_data)
 
         # Apply a few fixes pre-validation for maximum compatibility
+        minimal_metadata = get_minimal_metadata(cyclonedx_document)
         cyclonedx_document = add_metadata_component_children(cyclonedx_document)
         cyclonedx_document = delete_ignored_root_properties(cyclonedx_document)
         cyclonedx_document = cleanup_components_properties(cyclonedx_document)
+        if minimal_metadata:
+            cyclonedx_document["metadata"] = minimal_metadata
 
         # Instead of validating and raising an error (which halts the entire loading
         # process), we proceed to load as much data as possible.
@@ -363,7 +403,7 @@ def resolve_cyclonedx_packages(input_location):
     if not cyclonedx_bom:
         return []
 
-    components = get_components(cyclonedx_bom)
+    components = list(get_components(cyclonedx_bom))
 
     # Store the ``bom_ref`` and the ``depends_on`` values on the extra_data field for
     # the dependency resolution that take place after the package creation.
@@ -371,6 +411,19 @@ def resolve_cyclonedx_packages(input_location):
     for entry in cyclonedx_bom.dependencies:
         if depends_on := [str(dep.ref) for dep in entry.dependencies]:
             dependencies[str(entry.ref)].extend(depends_on)
+
+    component_bom_refs = {str(component.bom_ref) for component in components}
+
+    # The root ``metadata.component`` is not loaded as a package: its dependencies
+    # are the dependencies of the project itself. A root also listed as a component
+    # is loaded, and is the project dependency.
+    project_dependencies = set()
+    if root_component := cyclonedx_bom.metadata.component:
+        root_bom_ref = str(root_component.bom_ref)
+        if root_bom_ref in component_bom_refs:
+            project_dependencies = {root_bom_ref}
+        else:
+            project_dependencies = set(dependencies.get(root_bom_ref, []))
 
     vulnerabilities = defaultdict(list)
     for vulnerability in cyclonedx_bom.vulnerabilities:
@@ -381,6 +434,8 @@ def resolve_cyclonedx_packages(input_location):
             vulnerabilities[bom_ref].append(vulnerability)
 
     return [
-        cyclonedx_component_to_package_data(component, dependencies, vulnerabilities)
+        cyclonedx_component_to_package_data(
+            component, dependencies, vulnerabilities, project_dependencies
+        )
         for component in components
     ]

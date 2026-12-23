@@ -664,7 +664,11 @@ def collect_resource_index(candidate_resources, logger=None):
     for resource in progress.iter(candidate_resources):
         resource_language = resource.programming_language
 
-        file_content = normalize_text(resource.file_content)
+        try:
+            file_content = normalize_text(resource.file_content)
+        except OSError:
+            continue
+
         if not file_content:
             continue
 

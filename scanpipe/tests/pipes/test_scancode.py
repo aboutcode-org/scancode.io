@@ -48,10 +48,17 @@ from scanpipe.pipes import scancode
 from scanpipe.pipes.input import copy_input
 from scanpipe.tests import FIXTURES_REGEN
 from scanpipe.tests import make_package
+from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_file
 
 scanpipe_app = apps.get_app_config("scanpipe")
 from_docker_image = os.environ.get("FROM_DOCKER_IMAGE")
+multiprocessing_disabled = multiprocessing.get_all_start_methods()[0] == "spawn"
+
+
+def scan_process_id(location, with_threading=True, **kwargs):
+    """Return the ID of the process scanning the `location`."""
+    return {"process_id": os.getpid()}, []
 
 
 class ScanPipeScancodePipesTest(TestCase):
@@ -248,6 +255,15 @@ class ScanPipeScancodePipesTest(TestCase):
         )
         self.assertEqual(expected, codebase_resource2.detected_license_expression)
 
+        scancode.save_scan_file_results(
+            codebase_resource2,
+            scan_results,
+            scan_errors,
+            scan_status=flag.REQUIRES_REVIEW,
+        )
+        codebase_resource2.refresh_from_db()
+        self.assertEqual("requires-review", codebase_resource2.status)
+
     def test_scanpipe_pipes_scancode_scan_file_and_save_results_timeout_error(self):
         project1 = Project.objects.create(name="Analysis")
         copy_input(self.data / "aboutcode" / "notice.NOTICE", project1.codebase_path)
@@ -347,6 +363,20 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual("", resource3.detected_license_expression)
         self.assertEqual(["copy"], resource3.copyrights)
 
+        resource4 = CodebaseResource.objects.create(
+            project=project1,
+            path="dir4/file.ext",
+            sha1=sha1,
+        )
+        scan_results = {"copyrights": ["copy"]}
+        scan_errors = []
+        mock_scan_resource.return_value = scan_results, scan_errors
+        scancode.scan_for_files(project1, scan_status=flag.REQUIRES_REVIEW)
+        resource4.refresh_from_db()
+        self.assertEqual("requires-review", resource4.status)
+        self.assertEqual("", resource4.detected_license_expression)
+        self.assertEqual(["copy"], resource4.copyrights)
+
     def test_scanpipe_pipes_scancode_scan_for_package_data_timeout(self):
         input_location = str(self.data / "aboutcode" / "notice.NOTICE")
 
@@ -404,6 +434,65 @@ class ScanPipeScancodePipesTest(TestCase):
             scancode.scan_resources(resource_qs, scan_func, noop)
         with_threading = scan_func.call_args[0][-1]
         self.assertTrue(with_threading)
+
+    @skipIf(multiprocessing_disabled, "Multiprocessing disabled with spawn")
+    def test_scanpipe_pipes_scancode_scan_resources_multiprocessing(self):
+        project1 = make_project()
+        for path in ["file1.txt", "file2.txt", "file3.txt"]:
+            make_resource_file(project1, path=path)
+        scan_process_ids = []
+
+        def save_process_id(resource, scan_results, scan_errors):
+            scan_process_ids.append(scan_results["process_id"])
+
+        resource_qs = project1.codebaseresources.all()
+        with override_settings(SCANPIPE={"PROCESSES": 2}):
+            scancode.scan_resources(resource_qs, scan_process_id, save_process_id)
+
+        self.assertEqual(3, len(scan_process_ids))
+        self.assertNotIn(os.getpid(), scan_process_ids)
+
+    @skipIf(multiprocessing_disabled, "Multiprocessing disabled with spawn")
+    @mock.patch("scanpipe.pipes.scancode._scan_resource")
+    @mock.patch("scanpipe.pipes.scancode.populate_cache")
+    def test_scanpipe_pipes_scancode_scan_resources_license_index_preload(
+        self, mock_populate_cache, mock_scan_resource
+    ):
+        def noop(*args, **kwargs):
+            pass
+
+        mock_scan_resource.return_value = {}, []
+        empty_project = make_project()
+        empty_resource_qs = empty_project.codebaseresources.all()
+        project1 = make_project()
+        make_resource_file(project1, path="file.txt")
+        resource_qs = project1.codebaseresources.all()
+
+        with override_settings(SCANPIPE={"PROCESSES": 2}):
+            scancode.scan_resources(resource_qs, scan_process_id, noop)
+            mock_populate_cache.assert_not_called()
+
+            scancode.scan_resources(empty_resource_qs, scancode.scan_file, noop)
+            mock_populate_cache.assert_not_called()
+
+            for scan_func in [scancode.scan_file, scancode.scan_for_package_data]:
+                mock_populate_cache.reset_mock()
+                scancode.scan_resources(resource_qs, scan_func, noop)
+                mock_populate_cache.assert_called_once_with()
+
+            mock_populate_cache.reset_mock()
+            scancode.scan_resources(
+                resource_qs,
+                scancode.scan_for_package_data,
+                noop,
+                scan_func_kwargs={"package_only": True},
+            )
+            mock_populate_cache.assert_not_called()
+
+        mock_populate_cache.reset_mock()
+        with override_settings(SCANPIPE={"PROCESSES": 0}):
+            scancode.scan_resources(resource_qs, scancode.scan_file, noop)
+        mock_populate_cache.assert_not_called()
 
     def test_scanpipe_pipes_scancode_get_parent_segment_path(self):
         project = Project.objects.create(name="Analysis")
@@ -560,6 +649,25 @@ class ScanPipeScancodePipesTest(TestCase):
             expected_location.write_text(json.dumps(summary, indent=2))
 
         self.assertJSONEqual(expected_location.read_text(), summary)
+
+    def test_scanpipe_pipes_scancode_make_results_summary_unreadable_key_file(self):
+        project1 = Project.objects.create(name="Analysis")
+        (project1.codebase_path / "outside_dir_link").symlink_to(Path(__file__).parent)
+        make_resource_file(
+            project1,
+            f"outside_dir_link/{Path(__file__).name}",
+            is_key_file=True,
+        )
+        notice_file = make_resource_file(project1, "NOTICE", is_key_file=True)
+        notice_file.location_path.write_text("Notice text\n")
+
+        scan_output_location = self.data / "scancode" / "is-npm-1.0.0_scan_package.json"
+        summary = scancode.make_results_summary(project1, scan_output_location)
+
+        key_files = [
+            (key_file["path"], key_file["content"]) for key_file in summary["key_files"]
+        ]
+        self.assertEqual([("NOTICE", "Notice text\n")], key_files)
 
     def test_scanpipe_pipes_scancode_assemble_package_function(self):
         project = Project.objects.create(name="Analysis")
@@ -732,6 +840,34 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual(resolved_dep, dep_2)
         self.assertEqual(resolved_dep.resolved_to_package, pkg_1)
 
+    def test_scanpipe_scancode_resolve_dependencies_without_purl(self):
+        # https://github.com/aboutcode-org/scancode.io/issues/2422
+        project1 = make_project()
+        package_data = {
+            "type": "pypi",
+            "primary_language": "Python",
+            "datasource_id": "pip_requirements",
+            "dependencies": [
+                {
+                    "purl": "pkg:pypi/a",
+                    "extracted_requirement": "novcs+http://example.com#egg=a",
+                    "scope": "install",
+                },
+                {
+                    "purl": None,
+                    "extracted_requirement": "svn+http://example.com#egg",
+                    "scope": "install",
+                },
+            ],
+        }
+        make_resource_file(
+            project1, path="requirements.txt", package_data=[package_data]
+        )
+        scancode.resolve_dependencies(project1)
+
+        dependency = project1.discovereddependencies.get()
+        self.assertEqual("pkg:pypi/a", dependency.purl)
+
     def test_scanpipe_scancode_resolve_dependencies_complex_requirements(self):
         project1 = Project.objects.create(name="Analysis")
         pkg_1 = DiscoveredPackage.objects.create(
@@ -791,6 +927,32 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual(1, project1.discoveredpackages.count())
         self.assertEqual(1, project1.discovereddependencies.count())
         resolved_dep = project1.discovereddependencies.get(name="bluebird")
+        self.assertEqual(resolved_dep, dep_2)
+        self.assertEqual(resolved_dep.resolved_to_package, pkg_1)
+
+    def test_scanpipe_scancode_resolve_dependencies_purl_qualifiers(self):
+        project1 = Project.objects.create(name="Analysis")
+        pkg_1 = DiscoveredPackage.objects.create(
+            project=project1,
+            type="pypi",
+            name="zipp",
+            version="4.1.2",
+        )
+        # Lockfile dependencies, such as from uv.lock, carry PURL qualifiers.
+        purl = "pkg:pypi/zipp@4.1.2?file_name=zipp-4.1.2.tar.gz"
+        DiscoveredDependency.create_from_data(
+            project1,
+            dependency_data={"purl": purl, "is_direct": False},
+            resolved_to_package=pkg_1,
+        )
+        dep_2 = DiscoveredDependency.create_from_data(
+            project1,
+            dependency_data={"purl": purl, "is_direct": True},
+        )
+        scancode.match_and_resolve_dependencies(project1)
+
+        self.assertEqual(1, project1.discovereddependencies.count())
+        resolved_dep = project1.discovereddependencies.get(name="zipp")
         self.assertEqual(resolved_dep, dep_2)
         self.assertEqual(resolved_dep.resolved_to_package, pkg_1)
 

@@ -1138,6 +1138,19 @@ class ScanPipeD2DPipesTest(TestCase):
         results = list(self.project1.codebaseresources.values("path", "extra_data"))
         self.assertEqual(expected, results)
 
+    def test_scanpipe_pipes_d2d_find_java_packages_not_utf8(self):
+        from_dir = self.project1.codebase_path / "from"
+        from_dir.mkdir()
+        copy_input(self.data / "jvm" / "latin1-header.java", from_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        d2d.find_jvm_packages(self.project1, jvm_lang=jvm.JavaLanguage)
+
+        resource = self.project1.codebaseresources.get(path="from/latin1-header.java")
+        self.assertEqual({"java_package": "org.example.latin1"}, resource.extra_data)
+        self.assertEqual("", resource.status)
+        self.assertEqual(0, self.project1.projectmessages.count())
+
     def test_scanpipe_pipes_d2d_map_javascript_skips_dot_file(self):
         make_resource_file(
             self.project1,
@@ -1734,39 +1747,50 @@ class ScanPipeD2DPipesTest(TestCase):
 
         self.assertEqual(1, expected)
 
-    @mock.patch("scanpipe.pipes.d2d.scancode.scan_for_files")
-    def test_scanpipe_pipes_d2d_scan_files_keeping_status(self, mock_scan):
+    @mock.patch("scanpipe.pipes.scancode._scan_resource")
+    def test_scanpipe_pipes_d2d_scan_files_keeping_status(self, mock_scan_resource):
+        # Results depend on the location, not on the call order, as the scans may
+        # run in worker processes.
+        def scan_resource(location, scanners, **kwargs):
+            if location.endswith("NOTICE"):
+                return {}, ["error"]
+            return {"detected_license_expression": "gpl-3.0-plus"}, []
+
+        mock_scan_resource.side_effect = scan_resource
+
         from_resources = self.project1.codebaseresources.from_codebase()
         d2d.scan_files_keeping_status(self.project1, from_resources, flag.NOT_DEPLOYED)
-        mock_scan.assert_not_called()
+        mock_scan_resource.assert_not_called()
 
-        make_resource_file(self.project1, "from/COPYING", status=flag.NOT_DEPLOYED)
-        make_resource_file(self.project1, "from/hello.c", status=flag.SCANNED)
-        make_resource_file(self.project1, "to/COPYING", status=flag.NOT_DEPLOYED)
-        scanned_paths = []
-
-        def scan_for_files(project, resource_qs, progress_logger=None):
-            scanned_paths.extend(resource.path for resource in resource_qs)
-            resource_qs.update(
-                status=flag.SCANNED, detected_license_expression="gpl-3.0-plus"
-            )
-
-        mock_scan.side_effect = scan_for_files
+        from_copying = make_resource_file(
+            self.project1, "from/COPYING", status=flag.NOT_DEPLOYED
+        )
+        from_notice = make_resource_file(
+            self.project1, "from/NOTICE", status=flag.NOT_DEPLOYED
+        )
+        from_hello = make_resource_file(
+            self.project1, "from/hello.c", status=flag.NOT_ANALYZED
+        )
+        to_copying = make_resource_file(
+            self.project1, "to/COPYING", status=flag.NOT_DEPLOYED
+        )
 
         d2d.scan_files_keeping_status(self.project1, from_resources, flag.NOT_DEPLOYED)
-        self.assertEqual(["from/COPYING"], scanned_paths)
 
-        resource_statuses = dict(
-            self.project1.codebaseresources.values_list("path", "status")
-        )
-        expected_statuses = {
-            "from/COPYING": flag.NOT_DEPLOYED,
-            "from/hello.c": flag.SCANNED,
-            "to/COPYING": flag.NOT_DEPLOYED,
-        }
-        self.assertEqual(expected_statuses, resource_statuses)
-        copying = self.project1.codebaseresources.get(path="from/COPYING")
-        self.assertEqual("gpl-3.0-plus", copying.detected_license_expression)
+        from_copying.refresh_from_db()
+        self.assertEqual("gpl-3.0-plus", from_copying.detected_license_expression)
+        self.assertEqual("not-deployed", from_copying.status)
+
+        from_notice.refresh_from_db()
+        self.assertEqual("scanned-with-error", from_notice.status)
+
+        from_hello.refresh_from_db()
+        self.assertEqual("not-analyzed", from_hello.status)
+        self.assertEqual("", from_hello.detected_license_expression)
+
+        to_copying.refresh_from_db()
+        self.assertEqual("not-deployed", to_copying.status)
+        self.assertEqual("", to_copying.detected_license_expression)
 
     def test_scanpipe_pipes_d2d_scan_ignored_to_files(self):
         to_dir = (
@@ -2212,6 +2236,68 @@ class ScanPipeD2DPipesTest(TestCase):
         )
         self.assertIn("Created 1 mappings using", buffer.getvalue())
 
+    @mock.patch("scanpipe.pipes.d2d.get_elf_file_dwarf_paths")
+    def test_scanpipe_pipes_d2d_map_elfs_with_dwarf_paths_without_logger(
+        self, mock_get_dwarf_paths
+    ):
+        mock_get_dwarf_paths.return_value = {
+            "dwarf_included_paths": ["include/mapped.h", "include/missing.h"]
+        }
+        make_resource_file(self.project1, path="from/include/mapped.h")
+        to_resource = make_resource_file(
+            self.project1,
+            path="to/mapped_binary.elf",
+            file_type="ELF 64-bit LSB executable",
+        )
+
+        d2d.map_elfs_with_dwarf_paths(self.project1)
+
+        to_resource.refresh_from_db()
+        self.assertEqual(flag.REQUIRES_REVIEW, to_resource.status)
+        self.assertEqual(1, self.project1.codebaserelations.count())
+
+        mock_get_dwarf_paths.return_value = {}
+        make_resource_file(
+            self.project1,
+            path="to/unmapped_binary.elf",
+            file_type="ELF 64-bit LSB executable",
+        )
+
+        d2d.map_elfs_with_dwarf_paths(self.project1)
+
+        self.assertEqual(1, self.project1.codebaserelations.count())
+
+    def test_scanpipe_pipes_d2d_steps_without_logger(self):
+        def raise_value_error(location):
+            raise ValueError(location)
+
+        binary = make_resource_file(self.project1, path="to/binary")
+        steps_and_arguments = [
+            (d2d.map_jvm_to_class, [self.project1, jvm.JavaLanguage]),
+            (d2d.map_path, [self.project1]),
+            (
+                d2d._match_purldb_resources,
+                [self.project1, self.project1.codebaseresources.none(), None],
+            ),
+            (d2d.match_purldb_directories, [self.project1]),
+            (d2d.map_javascript_post_purldb_match, [self.project1]),
+            (d2d.map_javascript_path, [self.project1]),
+            (d2d.map_thirdparty_npm_packages, [self.project1]),
+            (d2d.match_purldb_resources_post_process, [self.project1]),
+            (
+                d2d.extract_binary_symbols_from_resources,
+                [[binary], raise_value_error, None],
+            ),
+        ]
+
+        for step, arguments in steps_and_arguments:
+            with self.subTest(step=step.__name__):
+                step(*arguments)
+
+        binary.refresh_from_db()
+        self.assertEqual({}, binary.extra_data)
+        self.assertEqual(0, self.project1.codebaserelations.count())
+
     @skipIf(sys.platform == "darwin", "Test is failing on macOS")
     def test_scanpipe_pipes_d2d_map_go_paths(self):
         input_dir = self.project1.input_path
@@ -2248,6 +2334,32 @@ class ScanPipeD2DPipesTest(TestCase):
                 project=self.project1, status="requires-review"
             ).count(),
         )
+
+    @skipIf(sys.platform == "darwin", "Test is failing on macOS")
+    def test_scanpipe_pipes_d2d_map_go_paths_non_go_binaries(self):
+        to_archives = [
+            self.data / "d2d-elfs/to-data.zip",
+            self.data / "d2d-winpe/to-translucent.zip",
+            self.data / "d2d-macho/to-lumen.zip",
+        ]
+        for to_archive in to_archives:
+            scancode.extract_archive(to_archive, self.project1.codebase_path / d2d.TO)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        buffer = io.StringIO()
+        d2d.map_go_paths(project=self.project1, logger=buffer.write)
+
+        self.assertEqual(0, self.project1.projectmessages.count())
+        binary_paths = [
+            "to/to-data/arm_gentoo_elf",
+            "to/TranslucentTB.exe",
+            "to/Lumen.app/Contents/MacOS/Lumen",
+        ]
+        for binary_path in binary_paths:
+            self.assertIn(
+                f"No mappings using go_file_paths for: {binary_path!r}",
+                buffer.getvalue(),
+            )
 
     def test_scanpipe_pipes_d2d_map_ruby(self):
         input_dir = self.project1.input_path

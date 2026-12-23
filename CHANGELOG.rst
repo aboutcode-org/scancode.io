@@ -5,6 +5,58 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.6.2 (2026-12-22)
+--------------------
+
+* fix(sbom): skip CycloneDX nested components without a bom-ref by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2459
+* fix(pipes): remove secrets from input URLs in logs and fetch errors by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2460
+* fix(matchcode): load match results with non-UTF-8 or binary files by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2464
+* fix(pipes): skip resources outside the codebase in the file readers by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2465
+
+v38.6.1 (2026-12-18)
+--------------------
+
+* fix(sbom): import only SPDX relationships that imply a dependency by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2449
+* fix(security): redact secret URLs from logs and delivery errors by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2454
+* fix(d2d): find JVM packages in source files that are not UTF-8 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2455
+* fix(diff): decode non-UTF-8 text files in the resource diff view by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2456
+* chore(deps): upgrade typecode to 31.0.0 and other dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2451
+* chore(deps): upgrade scorecode to 0.1.0 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2453
+
+v38.6.0 (2026-12-16)
+--------------------
+
+* fix(sbom): load the dependencies of the CycloneDX root component by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2442
+* fix(sbom): export the project dependency graph in SPDX by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2444
+* fix(sbom): load SBOMs with a byte order mark and SPDX documents named sbom.json by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2437
+* fix(search): combine plain terms with field terms using AND by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2436
+* fix(output): sort packages with the same purl by creation order by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2435
+* fix(webhooks): deliver default subscriptions when a run fails by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2430
+* refactor(d2d): keep the resource status while scanning instead of restoring it after by @JonoYang in https://github.com/aboutcode-org/scancode.io/pull/2423
+
+v38.5.1 (2026-12-11)
+--------------------
+
+* fix: encode the PURL qualifiers of discovered dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2421
+* fix(d2d): upgrade go-inspector to stop warnings on binaries that are not Go by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2424
+* fix(d2d): return only binaries from executable_binaries by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2425
+* fix(d2d): do not fail when map_paths_resource has no logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2426
+* fix(pipes): skip dependencies without a purl instead of crashing by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2427
+* fix: do not fail when pipes run without a logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2428
+
+v38.5.0 (2026-12-10)
+--------------------
+
+* feat: add current_step and can_start to RunSerializer by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2359
+* feat(d2d): ignore Python packaging files on the deployed side by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2414
+* fix: restore multiprocessing on Python 3.14 with the fork start method by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2417
+* fix(cli): support all printable formats and spec versions in run command by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2413
+* fix: handle RunInProgressError in delete-project and flush-projects by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2374
+* fix(scanpipe): raise CodebaseResource.extension max_length to 255 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2400
+* chore(deps): upgrade dependencies, including scancode-toolkit 33.0.0 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2419
+* chore(deps): upgrade dependencies and semver for GHSA-3qgw-g8j9-rcg4 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2412
+* chore(lint): enforce Python style rules with ruff by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2416
+
 v38.4.1 (2026-12-02)
 --------------------
 

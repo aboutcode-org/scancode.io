@@ -235,6 +235,25 @@ class ScanPipePipelinesTest(TestCase):
         self.assertIn(ScanNixPackage.map_macho, steps)
         self.assertNotIn(ScanNixPackage.map_elf, steps)
 
+    @mock.patch(
+        "scanpipe.pipelines.inspect_elf_binaries.collect_dwarf_source_path_references"
+    )
+    def test_scanpipe_inspect_elf_binaries_outside_codebase(self, mock_collect):
+        project1 = make_project()
+        (project1.codebase_path / "outside_dir_link").symlink_to(Path(__file__).parent)
+        file_type = "ELF 64-bit LSB shared object, x86-64"
+        elf_resource = make_resource_file(project1, "lib.so", file_type=file_type)
+        outside_resource = make_resource_file(
+            project1, f"outside_dir_link/{Path(__file__).name}", file_type=file_type
+        )
+
+        run = project1.add_pipeline("inspect_elf_binaries")
+        run.make_pipeline_instance().collect_dwarf_source_path_references()
+
+        mock_collect.assert_called_once_with(elf_resource)
+        outside_resource.refresh_from_db()
+        self.assertEqual("ignored-outside-codebase", outside_resource.status)
+
     @mock.patch("scanpipe.pipes.nix.collect_garbage")
     @mock.patch("scanpipe.pipes.nix.get_nix_purl")
     def test_scanpipe_scan_nix_package_collect_garbage_after_failure(
@@ -486,6 +505,33 @@ class ScanPipePipelinesTest(TestCase):
 
         self.assertIn("Fetching input from https://download.url/file.zip", run.log)
         self.assertIn("https://download.url/file.zip could not be fetched.", run.log)
+
+    @mock.patch("scanpipe.pipes.fetch.check_url", return_value=False)
+    def test_scanpipe_pipeline_class_download_missing_inputs_removes_url_secrets(
+        self, mock_check_url
+    ):
+        project1 = make_project()
+        run = project1.add_pipeline("do_nothing")
+        pipeline = run.make_pipeline_instance()
+        download_url = (
+            "https://user:PASSWORD@bucket.s3.amazonaws.com/archive.zip"
+            "?X-Amz-Signature=QUERYSECRET#FRAGMENTSECRET"
+        )
+        project1.add_input_source(download_url=download_url)
+
+        with self.assertLogs("scanpipe.pipelines", level="ERROR") as logs:
+            with self.assertRaises(InputFilesError) as error:
+                pipeline.download_missing_inputs()
+
+        url_without_secrets = "https://bucket.s3.amazonaws.com/archive.zip"
+        self.assertIn(f"Fetching input from {url_without_secrets}", run.log)
+        self.assertIn(f"{url_without_secrets} could not be fetched.", run.log)
+        expected_error = f"Error 1: ['Could not fetch: {url_without_secrets}']"
+        self.assertIn(expected_error, str(error.exception))
+        for url_secret in ["PASSWORD", "QUERYSECRET", "FRAGMENTSECRET"]:
+            self.assertNotIn(url_secret, run.log)
+            self.assertNotIn(url_secret, str(error.exception))
+            self.assertNotIn(url_secret, logs.output[0])
 
     @mock.patch("git.repo.base.Repo.clone_from")
     @mock.patch("scanpipe.pipes.fetch.check_url", return_value=True)
@@ -1907,7 +1953,7 @@ class PipelinesIntegrationTest(TestCase):
         mock_is_available.return_value = True
 
         package_score_data = {
-            "scoring_tool": "ossf_scorecard",
+            "scoring_tool": "ossf-scorecard",
             "scoring_tool_version": "v5.2.1",
             "score": "9.7",
             "scoring_tool_documentation_url": "https://github.com/[trunc...]",
@@ -2407,9 +2453,42 @@ class PipelinesIntegrationTest(TestCase):
         self.assertEqual(0, exitcode, msg=out)
 
         self.assertEqual(62, project1.discoveredpackages.count())
-        self.assertEqual(112, project1.discovereddependencies.count())
+        self.assertEqual(113, project1.discovereddependencies.count())
         dependency = project1.discovereddependencies.all()[0]
         self.assertEqual("bom.1.4.json", str(dependency.datafile_resource))
+
+        project_dependency = project1.discovereddependencies.get(for_package=None)
+        self.assertEqual("bom.1.4.json", str(project_dependency.datafile_resource))
+        self.assertEqual(
+            "laravel/laravel-7.12.0.0",
+            project_dependency.resolved_to_package.package_uid,
+        )
+
+    def test_scanpipe_load_sbom_pipeline_cyclonedx_root_dependencies(self):
+        pipeline_name = "load_sbom"
+        project1 = make_project()
+
+        input_location = self.data / "cyclonedx" / "root-dependencies.cdx.json"
+        project1.copy_input_from(input_location)
+
+        run = project1.add_pipeline(pipeline_name)
+        pipeline = run.make_pipeline_instance()
+
+        exitcode, out = pipeline.execute()
+        self.assertEqual(0, exitcode, msg=out)
+
+        dependencies = project1.discovereddependencies.values_list(
+            "for_package__package_uid", "resolved_to_package__package_uid"
+        )
+        expected = {
+            (None, "pkg:npm/framework@2.0.0"),
+            (None, "pkg:npm/utils@3.0.0"),
+            ("pkg:npm/framework@2.0.0", "pkg:npm/utils@3.0.0"),
+            ("pkg:npm/utils@3.0.0", "pkg:npm/leftpad@1.0.0"),
+        }
+        self.assertEqual(expected, set(dependencies))
+        # The root dependency missing from the components is ignored.
+        self.assertEqual(0, project1.projectmessages.count())
 
     def test_scanpipe_load_sbom_pipeline_cyclonedx_with_vulnerabilities(self):
         pipeline_name = "load_sbom"
@@ -2458,6 +2537,8 @@ class PipelinesIntegrationTest(TestCase):
         mock_request.return_value = None
         pipeline_name = "map_deploy_to_develop"
         project1 = make_project(name="Analysis", uuid=forced_uuid)
+        # The forced uuid gives a work directory shared with other tests.
+        self.addCleanup(shutil.rmtree, project1.work_directory, True)
         selected_groups = ["Java"]
 
         jar_location = self.data / "d2d" / "jars"

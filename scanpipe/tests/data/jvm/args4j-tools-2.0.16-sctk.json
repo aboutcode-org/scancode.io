@@ -135,7 +135,9 @@
       ],
       "is_private": false,
       "is_virtual": false,
-      "extra_data": {},
+      "extra_data": {
+        "pname": "args4j-tools"
+      },
       "repository_homepage_url": "https://repo1.maven.org/maven2/args4j/args4j-tools/2.0.16/",
       "repository_download_url": "https://repo1.maven.org/maven2/args4j/args4j-tools/2.0.16/args4j-tools-2.0.16.jar",
       "api_data_url": "https://repo1.maven.org/maven2/args4j/args4j-tools/2.0.16/args4j-tools-2.0.16.pom",
@@ -1428,7 +1430,9 @@
           "file_references": [],
           "is_private": false,
           "is_virtual": false,
-          "extra_data": {},
+          "extra_data": {
+            "pname": "args4j-tools"
+          },
           "dependencies": [
             {
               "purl": "pkg:maven/ant/ant@1.5",

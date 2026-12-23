@@ -23,6 +23,7 @@
 import importlib.util
 import inspect
 import logging
+import multiprocessing
 import os
 import sys
 import warnings
@@ -37,7 +38,7 @@ from django.db.models import BLANK_CHOICE_DASH
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 
-from licensedcode.models import load_licenses
+from licensedcode.cache import get_licenses_db
 
 from scanpipe.pipelines import is_pipeline
 from scanpipe.policies import load_policies_file
@@ -62,6 +63,7 @@ class ScanPipeConfig(AppConfig):
         self.workspace_path = Path(workspace_location).expanduser().resolve()
 
     def ready(self):
+        self.set_multiprocessing_start_method()
         self.load_pipelines()
         self.set_policies()
         self.check_allowed_private_hosts()
@@ -84,6 +86,16 @@ class ScanPipeConfig(AppConfig):
                 module="django",
             )
             self.sync_runs_and_jobs()
+
+    @staticmethod
+    def set_multiprocessing_start_method():
+        """Restore "fork" where Python 3.14 made "forkserver" the default, on Linux."""
+        # The first supported start method is the platform default.
+        default_start_method = multiprocessing.get_all_start_methods()[0]
+        # Forked workers inherit the Django apps and the license index loaded in the
+        # parent process, while "forkserver" workers start without them.
+        if default_start_method == "forkserver":
+            multiprocessing.set_start_method("fork", force=True)
 
     def load_pipelines(self):
         """
@@ -233,7 +245,7 @@ class ScanPipeConfig(AppConfig):
         Load licenses-related information from the ScanCode-toolkit ``licensedcode``
         data and return a mapping of ``key`` to ``license`` objects.
         """
-        return load_licenses()
+        return get_licenses_db()
 
     scancode_licenses = cached_property(get_scancode_licenses)
 

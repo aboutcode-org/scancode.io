@@ -3,11 +3,7 @@
 Contributing to ScanCode.io
 ===========================
 
-Thank you so much for being so interested in contributing to ScanCode.io. We
-are always on the lookout for enthusiastic contributors like you who can make
-our project better, and we're willing to lend a helping hand if you have any
-questions or need guidance along the way. That being said, here are a few
-resources to help you get started.
+Thank you for your interest in contributing to ScanCode.io.
 
 .. note::
     By contributing to the ScanCode.io project, you agree to the Developer
@@ -16,9 +12,9 @@ resources to help you get started.
 Do Your Homework
 ----------------
 
-Before adding a contribution or create a new issue, take a look at the project's
+Before adding a contribution or creating a new issue, take a look at the project's
 `README <https://github.com/aboutcode-org/scancode.io#readme>`_, read through our
-`documentation <https://scancodeio.readthedocs.io/en/latest/>`_,
+`documentation <https://scancodeio.readthedocs.io/en/latest/>`_ and :ref:`faq`,
 and browse existing `issues <https://github.com/aboutcode-org/scancode.io/issues>`_,
 to develop some understanding of the project and confirm whether a given
 issue/feature has previously been discussed.
@@ -26,8 +22,20 @@ issue/feature has previously been discussed.
 Ways to Contribute
 ------------------
 
-Contributing to the codebase is not the only way to add value to ScanCode.io or
-join our community. Below are some examples to get involved:
+The most valuable contribution is often not code: it is a clear issue that
+explains a problem. Below are some examples to get involved:
+
+Report Issues
+^^^^^^^^^^^^^
+
+Read the `issue guidelines <https://github.com/aboutcode-org/scancode.io/blob/main/CONTRIBUTING.md#issues-first>`_
+before opening an issue.
+
+- Report a new `bug <https://github.com/aboutcode-org/scancode.io/issues>`_.
+- Create a `new issue <https://github.com/aboutcode-org/scancode.io/issues>`_ to request a
+  feature, submit feedback, or ask a question.
+- Look into existing `bugs <https://github.com/aboutcode-org/scancode.io/labels/bug>`_,
+  try to reproduce the issue on your side, and discuss solutions in the comments.
 
 First Timers
 ^^^^^^^^^^^^
@@ -41,39 +49,24 @@ and encourage new contributors to work on those issues for a smooth start.
     **"Can I work on this issue?"**
 
     You do not need our permission to work on an open issue.
-    A good start is to present your understanding of the problem/bug and how you
-    would fix it. Providing some code using a pull request will come handy,
-    but being able to explain a solution is always a good start.
+    Start by commenting on the issue with your understanding of the problem and
+    your approach. The pull request comes next.
 
     Make sure to read through this page and follow the recommendations.
 
 .. warning::
-    **"Is this issue is open?"**
+    **"Is this issue open?"**
 
     Unless closed, yes it is open.
-
-Report Issues
-^^^^^^^^^^^^^
-
-- Report a new `bug <https://github.com/aboutcode-org/scancode.io/issues>`_; just remember to be
-  as specific as possible.
-- Create a `new issue <https://github.com/aboutcode-org/scancode.io/issues>`_ to request a
-  feature, submit a feedback, or ask a question.
-- Look into existing `bugs <https://github.com/aboutcode-org/scancode.io/labels/bug>`_,
-  try to reproduce the issue on your side, and discuss solutions in the comments.
-
-.. note::
-    Make sure to check existing `issues <https://github.com/aboutcode-org/scancode.io/issues>`_,
-    and :ref:`faq` to confirm whether a given issue or a question has previously been
-    discussed.
 
 Code Contributions
 ^^^^^^^^^^^^^^^^^^
 
 Code is contributed to the codebase using **pull requests**.
 A pull request should always be attached to an existing issue.
-When there is no existing issues, start by `creating one <https://github.com/aboutcode-org/scancode.io/issues>`_
+When there is no existing issue, start by `creating one <https://github.com/aboutcode-org/scancode.io/issues>`_
 to discuss potential solutions and implementation details before writing any code.
+Follow the `pull request rules <https://github.com/aboutcode-org/scancode.io/blob/main/CONTRIBUTING.md#pull-request-rules>`_.
 
 We use several conventions to ensure code quality regarding format, testing, and
 attribution.
@@ -90,7 +83,7 @@ attribution.
 2. **Unit tests**
 
   We write tests, a lot of tests, thousands of tests.
-  When fixing bugs or adding new features, you should add tests too.
+  When fixing bugs or adding new features, you must add tests: untested code is not merged.
   You can run the test suite with::
 
       make test
@@ -106,9 +99,12 @@ attribution.
 
 4. **Your code is now ready to be pushed as a PR**
 
+  The PR title must follow the
+  `pull request title format <https://github.com/aboutcode-org/scancode.io/blob/main/CONTRIBUTING.md#pull-request-title>`_.
+
 .. note::
     Pull requests that are not passing the automated integration tests are unlikely
-    to be reviewed. Focus on making all the "Checks" to pass before asking for a
+    to be reviewed. Focus on making all the "Checks" pass before asking for a
     code review.
 
 Documentation Improvements

@@ -438,6 +438,7 @@ def execute_run(run, verbosity, command=None):
     except Exception:
         traceback_str = traceback.format_exc()
         run.set_task_ended(exitcode=1, output=traceback_str)
+        run.deliver_project_subscriptions()
         raise CommandError(traceback_str)
 
     run.refresh_from_db()

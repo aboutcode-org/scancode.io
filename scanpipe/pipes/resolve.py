@@ -145,6 +145,35 @@ def create_packages_and_dependencies(project, packages, resolved=False):
                 update_or_create_dependency(project, dependency_data)
 
 
+def get_datafile_resource(package):
+    """Return the only codebase resource of the ``package``, if it has only one."""
+    datafile_resource = None
+    codebase_resources = package.codebase_resources.all()
+    if len(codebase_resources) == 1:
+        datafile_resource = codebase_resources[0]
+    return datafile_resource
+
+
+def create_sbom_dependency(
+    project, for_package, resolved_to_package, datafile_resource
+):
+    """Create a DiscoveredDependency declared in an SBOM."""
+    DiscoveredDependency.objects.create(
+        project=project,
+        dependency_uid=str(uuid.uuid4()),
+        for_package=for_package,
+        resolved_to_package=resolved_to_package,
+        datafile_resource=datafile_resource,
+        is_runtime=True,
+        is_pinned=True,
+        is_direct=True,
+        **{
+            field_name: getattr(resolved_to_package, field_name)
+            for field_name in PACKAGE_URL_FIELDS
+        },
+    )
+
+
 def create_dependencies_from_packages_extra_data(project):
     """
     Create Dependency objects from the Package extra_data values.
@@ -161,10 +190,7 @@ def create_dependencies_from_packages_extra_data(project):
     ).prefetch_related("codebase_resources")
 
     for for_package in packages_with_depends_on:
-        datafile_resource = None
-        codebase_resources = for_package.codebase_resources.all()
-        if len(codebase_resources) == 1:
-            datafile_resource = codebase_resources[0]
+        datafile_resource = get_datafile_resource(for_package)
 
         for bom_ref in for_package.extra_data.get("depends_on", []):
             try:
@@ -176,21 +202,19 @@ def create_dependencies_from_packages_extra_data(project):
                 )
                 continue
 
-            DiscoveredDependency.objects.create(
-                project=project,
-                dependency_uid=str(uuid.uuid4()),
-                for_package=for_package,
-                resolved_to_package=resolved_to_package,
-                datafile_resource=datafile_resource,
-                is_runtime=True,
-                is_pinned=True,
-                is_direct=True,
-                **{
-                    field_name: getattr(resolved_to_package, field_name)
-                    for field_name in PACKAGE_URL_FIELDS
-                },
+            create_sbom_dependency(
+                project, for_package, resolved_to_package, datafile_resource
             )
             created_count += 1
+
+    project_dependency_packages = project_packages.filter(
+        extra_data__is_project_dependency=True
+    ).prefetch_related("codebase_resources")
+
+    for resolved_to_package in project_dependency_packages:
+        datafile_resource = get_datafile_resource(resolved_to_package)
+        create_sbom_dependency(project, None, resolved_to_package, datafile_resource)
+        created_count += 1
 
     return created_count
 
@@ -462,7 +486,8 @@ def spdx_relationship_to_dependency_data(spdx_relationship):
     dependency_data = {
         "for_package_uid": for_package_uid,
         "resolve_to_package_uid": resolve_to_package_uid,
-        "is_runtime": True,
+        "is_runtime": spdx_relationship.is_runtime_dependency,
+        "is_optional": spdx_relationship.is_optional_dependency,
         "is_resolved": True,
         "is_direct": True,
     }
@@ -475,9 +500,9 @@ def get_spdx_document_from_file(input_location):
 
     try:
         if input_path.suffix.lower() in (".yml", ".yaml"):
-            spdx_document = saneyaml.load(input_path.read_text())
+            spdx_document = saneyaml.load(input_path.read_bytes())
         else:
-            spdx_document = json.loads(input_path.read_text())
+            spdx_document = json.loads(input_path.read_bytes())
         spdx.validate_document(spdx_document)
     except Exception as e:
         raise Exception(f'SPDX document "{input_path.name}" is not valid: {e}')
@@ -505,9 +530,12 @@ def resolve_spdx_dependencies(input_location):
     return [
         spdx_relationship_to_dependency_data(spdx_relationship)
         for spdx_relationship in spdx_relationships
-        if spdx_relationship.spdx_id != "NOASSERTION"
-        and spdx_relationship.related_spdx_id != "NOASSERTION"
-        and spdx_relationship.relationship != "DESCRIBES"
+        if spdx_relationship.spdx_id not in ["NOASSERTION", "NONE"]
+        and spdx_relationship.related_spdx_id not in ["NOASSERTION", "NONE"]
+        and (
+            spdx_relationship.is_dependency_relationship
+            or spdx_relationship.is_depends_on_relationship
+        )
     ]
 
 
@@ -523,6 +551,10 @@ def get_default_package_type(input_location):
             return handler.default_package_type
 
     if input_location.endswith((".spdx.json", ".spdx.yml")):
+        return "spdx"
+
+    # "sbom.json" is also a common name for SPDX documents.
+    if input_location.endswith("bom.json") and spdx.is_spdx_document(input_location):
         return "spdx"
 
     if input_location.endswith(("bom.json", ".cdx.json", "bom.xml", ".cdx.xml")):
@@ -601,7 +633,7 @@ def get_manifest_headers(resource):
 def extract_headers(input_location, extract_fields):
     """Read a file from the given location and extracts specified fields."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = input_path.read_bytes()
 
     if str(input_location).endswith(".json"):
         document = json.loads(document_data)

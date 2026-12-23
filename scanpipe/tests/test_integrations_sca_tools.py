@@ -44,7 +44,7 @@ Example:
         "resources": 1,
         "packages": 16,
         "vulnerable_packages": 7,
-        "dependencies": 25,
+        "dependencies": 26,
         "vulnerabilities": 10,
         "purls": [
             "pkg:unknown/alpine@3.17.0",
@@ -217,7 +217,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 33,
         "vulnerable_packages": 3,
-        "dependencies": 20,
+        "dependencies": 39,
         "vulnerabilities": 35,
         "purls": [
             "pkg:apk/alpine/alpine-baselayout-data@3.4.0-r0?arch=x86_64&distro=alpine-3.17.0&distro_name=alpine-3.17",
@@ -334,7 +334,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 16,
         "vulnerable_packages": 7,
-        "dependencies": 25,
+        "dependencies": 26,
         "vulnerabilities": 33,
         "purls": [
             "pkg:apk/alpine/alpine-baselayout-data@3.4.0-r0?arch=x86_64&distro=3.17.0",

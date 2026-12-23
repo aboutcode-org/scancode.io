@@ -440,7 +440,8 @@ Using cURL:
 .. note::
     - Webhooks will only be triggered for active subscriptions.
     - If ``trigger_on_each_run`` is set to ``false``, the webhook will only trigger
-      after all pipeline runs are completed.
+      after all pipeline runs are completed, or after a failed run, as the
+      following runs are not started.
     - The ``include_summary`` and ``include_results`` fields allow customization of
       the webhook payload.
 

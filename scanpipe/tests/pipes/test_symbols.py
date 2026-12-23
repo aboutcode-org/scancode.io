@@ -31,6 +31,7 @@ from scanpipe import pipes
 from scanpipe.models import Project
 from scanpipe.pipes import symbols
 from scanpipe.pipes.input import copy_input
+from scanpipe.tests import make_resource_file
 
 
 @skipIf(sys.platform == "darwin", "Not supported on macOS")
@@ -103,3 +104,22 @@ class ScanPipeSymbolsPipesTest(TestCase):
             expected_extra_data = json.load(f)
 
         self.assertDictEqual(expected_extra_data, result_extra_data)
+
+    def test_scanpipe_pipes_symbols_outside_codebase(self):
+        (self.project1.codebase_path / "outside_dir_link").symlink_to(
+            Path(__file__).parent
+        )
+        resource = make_resource_file(
+            self.project1,
+            f"outside_dir_link/{Path(__file__).name}",
+            programming_language="Python",
+        )
+
+        symbols.collect_and_store_resource_symbols_ctags(self.project1)
+        symbols.collect_and_store_pygments_symbols_and_strings(self.project1)
+        symbols.collect_and_store_tree_sitter_symbols_and_strings(self.project1)
+
+        resource.refresh_from_db()
+        self.assertEqual({}, resource.extra_data)
+        self.assertEqual(0, self.project1.projectmessages.count())
+        self.assertEqual("ignored-outside-codebase", resource.status)
