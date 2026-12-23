@@ -91,7 +91,7 @@ UNSAFE_URL_CHARS_RE = re.compile(r"[\x00-\x20\x7f\\]")
 GIT_SUBMODULE_MAX_COUNT = 25
 
 # Maximum number of nesting levels of Git submodules
-GIT_SUBMODULE_MAX_DEPTH = 3
+GIT_SUBMODULE_MAX_DEPTH = 5
 
 # Git config entries restricting the transports available when fetching using Git
 SUBMODULE_GIT_CONFIG = {
@@ -806,7 +806,11 @@ def fetch_git_repo(url, to=None, fetch_submodules=False):
     repo = git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
 
     if fetch_submodules:
-        fetch_git_submodules(repo=repo, depth=GIT_SUBMODULE_MAX_DEPTH, remaining=GIT_SUBMODULE_MAX_COUNT)
+        fetch_git_submodules(
+            repo=repo,
+            depth=1,
+            remaining=GIT_SUBMODULE_MAX_COUNT,
+        )
 
     return Download(
         uri=url,
