@@ -1754,7 +1754,7 @@ class ScanPipeModelsTest(TestCase):
         input_source = self.project1.add_input_source(download_url=download_url)
         input_source.fetch()
         # The setting is not defined: the default, no submodules fetching.
-        mock_fetch_url.assert_called_once_with(url=download_url, fetch_submodules=None)
+        mock_fetch_url.assert_called_once_with(url=download_url, fetch_submodules=False)
 
         self.project1.settings = {"fetch_git_submodules": True}
         self.project1.save(update_fields=["settings"])
