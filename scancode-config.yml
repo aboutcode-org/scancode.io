@@ -1,3 +1,6 @@
+# Skip the license and copyright scan of files, not needed to find vulnerabilities
+scan_max_file_size: 1
+
 ignored_patterns:
   # ScanCode.io / Python
   - '*licensedcode/data/*'
@@ -12,7 +15,6 @@ ignored_patterns:
 
   # Debian OS base image
   - '*/usr/share/*'
-  - '*/usr/lib/*'
   - '*/usr/include/*'
   - '*/usr/local/include/*'
   - '*/etc/ssl/certs/*'
