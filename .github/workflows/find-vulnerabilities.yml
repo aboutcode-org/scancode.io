@@ -11,6 +11,11 @@ on:
       - 'uv.lock'
       - '.github/workflows/find-vulnerabilities.yml'
 
+# Cancel the run of a previous push to the same pull request
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   scan-dependencies:
     runs-on: ubuntu-24.04
