@@ -187,6 +187,21 @@ You can provide ``VCID`` from VulnerableCode or any aliases such as ``CVE`` or
      - BIT-django-2024-24680
      - PYSEC-2024-28
 
+fetch_git_submodules
+^^^^^^^^^^^^^^^^^^^^
+
+Fetch the Git submodules, as declared in the ``.gitmodules`` file.
+
+Default is ``False``, in which case only the main repository is fetched.
+
+When enabled, each resolved submodule URL is validated with the same safety
+checks as the main repository URL: HTTPS URLs only, resolving to public
+addresses only, and without following redirects. The number of submodules and
+the nesting levels are limited, and each submodule is fetched as a shallow
+clone.
+
+The fetch fails when any of those checks is not met.
+
 .. _project_configuration_settings_policies:
 
 policies
