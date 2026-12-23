@@ -147,6 +147,18 @@
           {{ form.ignored_vulnerabilities.help_text|safe|linebreaksbr }}
         </div>
       </div>
+
+      <div class="field">
+        <label class="label" for="{{ form.fetch_git_submodules.id_for_label }}">
+          {{ form.fetch_git_submodules.label }}
+        </label>
+        <div class="control">
+          {{ form.fetch_git_submodules }}
+        </div>
+        <div class="help">
+          {{ form.fetch_git_submodules.help_text|safe|linebreaksbr }}
+        </div>
+      </div>
     </div>
   </div>
 

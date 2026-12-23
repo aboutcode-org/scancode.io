@@ -2082,7 +2082,10 @@ class InputSource(UUIDPKModel, ProjectRelatedModel):
                 url_without_secrets = fetch.remove_url_secrets(self.download_url)
                 raise ValidationError(f"Could not fetch: {url_without_secrets}")
 
-        downloaded = fetch.fetch_url(url=self.download_url)
+        downloaded = fetch.fetch_url(
+            url=self.download_url,
+            fetch_submodules=self.project.get_env("fetch_git_submodules")
+        )
         destination = self.project.move_input_from(downloaded.path)
 
         # Force a commit to the database to ensure the file on disk is not rendered
