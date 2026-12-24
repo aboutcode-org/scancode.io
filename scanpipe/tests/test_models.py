@@ -1741,6 +1741,27 @@ class ScanPipeModelsTest(TestCase):
         self.assertIsNone(input_source.fetch())
         mock_get.assert_called_once()
 
+    @mock.patch("scanpipe.pipes.fetch.check_url")
+    @mock.patch("scanpipe.models.Project.move_input_from")
+    @mock.patch("scanpipe.pipes.fetch.fetch_url")
+    def test_scanpipe_input_source_model_fetch_git_submodules_setting(
+        self, mock_fetch_url, mock_move_input_from, mock_check_url
+    ):
+        download_url = "https://github.com/aboutcode-org/scancode.io.git"
+        destination = Path(tempfile.mkdtemp()) / "scancode.io"
+        mock_move_input_from.return_value = destination
+
+        input_source = self.project1.add_input_source(download_url=download_url)
+        input_source.fetch()
+        # The setting is not defined: the default, no submodules fetching.
+        mock_fetch_url.assert_called_once_with(url=download_url, fetch_submodules=False)
+
+        self.project1.settings = {"fetch_git_submodules": True}
+        self.project1.save(update_fields=["settings"])
+        input_source2 = self.project1.add_input_source(download_url=download_url)
+        input_source2.fetch()
+        mock_fetch_url.assert_called_with(url=download_url, fetch_submodules=True)
+
     @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
     @mock.patch("scanpipe.pipes.fetch.check_url")
     @mock.patch("requests.sessions.Session.get")

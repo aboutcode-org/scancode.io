@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import configparser
 import json
 import os
 import socket
@@ -595,6 +596,289 @@ class ScanPipeFetchPipesTest(TestCase):
         self.assertEqual("Unsafe URL: https://internal.host", str(cm.exception))
         mock_mkdtemp.assert_not_called()
         mock_clone_from.assert_not_called()
+
+    @staticmethod
+    def make_submodule_repo(work_directory):
+        """Return a mock repository working tree with a ``.gitmodules`` file."""
+        work_directory = Path(work_directory)
+        work_directory.mkdir(exist_ok=True)
+        (work_directory / ".gitmodules").touch()
+
+        repo = mock.MagicMock()
+        repo.working_tree_dir = work_directory
+        repo.submodules = []
+        return repo
+
+    @staticmethod
+    def make_submodule(name, path):
+        """Return a mock GitPython ``Submodule`` entry."""
+        submodule = mock.Mock()
+        submodule.name = name
+        submodule.path = path
+        return submodule
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
+    @mock.patch("scanpipe.pipes.fetch.fetch_git_submodules")
+    @mock.patch("git.repo.base.Repo.clone_from")
+    def test_scanpipe_pipes_fetch_git_repo_fetch_submodules(
+        self,
+        mock_clone_from,
+        mock_fetch_submodules,
+        mock_is_safe_url,
+        mock_getaddrinfo,
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("140.82.121.4")
+        url = "https://github.com/aboutcode-org/scancode.io.git"
+        fetch.fetch_git_repo(url, fetch_submodules=True)
+        mock_fetch_submodules.assert_called_once_with(
+            repo=mock_clone_from.return_value,
+            depth=1,
+            remaining=fetch.GIT_SUBMODULE_MAX_COUNT,
+        )
+
+        mock_fetch_submodules.reset_mock()
+        fetch.fetch_git_repo(url, fetch_submodules=False)
+        mock_fetch_submodules.assert_not_called()
+
+    @mock.patch("scanpipe.pipes.fetch.git.Repo")
+    @mock.patch("scanpipe.pipes.fetch.get_resolved_submodules")
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    def test_scanpipe_pipes_fetch_git_submodules(
+        self, mock_get_git_environment, mock_get_resolved_submodules, mock_repo_class
+    ):
+        work_directory = Path(tempfile.mkdtemp())
+        repo = self.make_submodule_repo(work_directory)
+        submodule = self.make_submodule("sub", "sub")
+        repo.submodules = [submodule]
+        submodule_url = "https://github.com/example/submodule.git"
+        mock_get_resolved_submodules.return_value = [(submodule, submodule_url)]
+        mock_get_git_environment.return_value = {"GIT_TERMINAL_PROMPT": "0"}
+
+        submodule_repo = mock.MagicMock()
+        submodule_repo.working_tree_dir = work_directory / "sub"
+        submodule_repo.submodules = []
+        mock_repo_class.return_value = submodule_repo
+
+        remaining = fetch.fetch_git_submodules(
+            repo=repo, depth=1, remaining=fetch.GIT_SUBMODULE_MAX_COUNT
+        )
+
+        self.assertEqual(fetch.GIT_SUBMODULE_MAX_COUNT - 1, remaining)
+        repo.git.submodule.assert_any_call("init")
+        repo.git.submodule.assert_any_call(
+            "update", "--init", "--depth", "1", "--checkout", "--", "sub"
+        )
+        mock_get_git_environment.assert_called_once_with(
+            submodule_url, extra_config=fetch.SUBMODULE_GIT_CONFIG
+        )
+        mock_repo_class.assert_called_once_with(work_directory / "sub")
+
+    @mock.patch("scanpipe.pipes.fetch.git.Repo")
+    @mock.patch("scanpipe.pipes.fetch.get_resolved_submodules")
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    def test_scanpipe_pipes_fetch_git_submodules_nested(
+        self, mock_get_git_environment, mock_get_resolved_submodules, mock_repo_class
+    ):
+        work_directory = Path(tempfile.mkdtemp())
+        repo = self.make_submodule_repo(work_directory)
+        submodule = self.make_submodule("sub", "sub")
+        nested_submodule = self.make_submodule("nested", "nested")
+        repo.submodules = [submodule]
+        submodule_url = "https://github.com/example/submodule.git"
+        nested_url = "https://github.com/example/nested.git"
+        mock_get_resolved_submodules.side_effect = [
+            [(submodule, submodule_url)],
+            [(nested_submodule, nested_url)],
+        ]
+        mock_get_git_environment.return_value = {"GIT_TERMINAL_PROMPT": "0"}
+
+        submodule_directory = work_directory / "sub"
+        submodule_directory.mkdir()
+        (submodule_directory / ".gitmodules").touch()
+        submodule_repo = mock.MagicMock()
+        submodule_repo.working_tree_dir = submodule_directory
+        submodule_repo.submodules = [nested_submodule]
+
+        nested_repo = mock.MagicMock()
+        nested_repo.working_tree_dir = submodule_directory / "nested"
+        nested_repo.submodules = []
+        mock_repo_class.side_effect = [submodule_repo, nested_repo]
+
+        remaining = fetch.fetch_git_submodules(
+            repo=repo, depth=1, remaining=fetch.GIT_SUBMODULE_MAX_COUNT
+        )
+
+        self.assertEqual(fetch.GIT_SUBMODULE_MAX_COUNT - 2, remaining)
+        repo.git.submodule.assert_any_call(
+            "update", "--init", "--depth", "1", "--checkout", "--", "sub"
+        )
+        submodule_repo.git.submodule.assert_any_call("init")
+        submodule_repo.git.submodule.assert_any_call(
+            "update", "--init", "--depth", "1", "--checkout", "--", "nested"
+        )
+        expected_repos = [
+            mock.call(work_directory / "sub"),
+            mock.call(submodule_directory / "nested"),
+        ]
+        self.assertEqual(expected_repos, mock_repo_class.call_args_list)
+        expected_environments = [
+            mock.call(submodule_url, extra_config=fetch.SUBMODULE_GIT_CONFIG),
+            mock.call(nested_url, extra_config=fetch.SUBMODULE_GIT_CONFIG),
+        ]
+        self.assertEqual(expected_environments, mock_get_git_environment.call_args_list)
+
+    @mock.patch("scanpipe.pipes.fetch.get_resolved_submodules")
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    def test_scanpipe_pipes_fetch_git_submodules_rejects_unsafe_url(
+        self, mock_get_git_environment, mock_get_resolved_submodules
+    ):
+        work_directory = Path(tempfile.mkdtemp())
+        repo = self.make_submodule_repo(work_directory)
+        repo.submodules = [self.make_submodule("sub1", "sub1")]
+        mock_get_resolved_submodules.return_value = [
+            (
+                self.make_submodule("sub1", "sub1"),
+                "https://github.com/example/sub1.git",
+            ),
+            (self.make_submodule("sub2", "sub2"), "https://internal.host/sub2.git"),
+        ]
+        mock_get_git_environment.side_effect = [
+            {"GIT_TERMINAL_PROMPT": "0"},
+            ValueError("Unsafe URL: https://internal.host"),
+        ]
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.fetch_git_submodules(
+                repo=repo, depth=1, remaining=fetch.GIT_SUBMODULE_MAX_COUNT
+            )
+
+        self.assertEqual("Unsafe URL: https://internal.host", str(cm.exception))
+        # All the URLs are validated before any submodule is fetched.
+        repo.git.submodule.assert_called_once_with("init")
+
+    @mock.patch("scanpipe.pipes.fetch.get_resolved_submodules")
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    def test_scanpipe_pipes_fetch_git_submodules_max_count(
+        self, mock_get_git_environment, mock_get_resolved_submodules
+    ):
+        work_directory = Path(tempfile.mkdtemp())
+        repo = self.make_submodule_repo(work_directory)
+        repo.submodules = [self.make_submodule("sub", "sub")]
+        entries = [
+            (
+                self.make_submodule(f"sub{index}", f"sub{index}"),
+                f"https://host/sub{index}.git",
+            )
+            for index in range(fetch.GIT_SUBMODULE_MAX_COUNT + 1)
+        ]
+        mock_get_resolved_submodules.return_value = entries
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.fetch_git_submodules(
+                repo=repo, depth=1, remaining=fetch.GIT_SUBMODULE_MAX_COUNT
+            )
+
+        expected = f"More than {fetch.GIT_SUBMODULE_MAX_COUNT} Git submodules"
+        self.assertIn(expected, str(cm.exception))
+        # No submodule is fetched when the count limit is exceeded.
+        repo.git.submodule.assert_called_once_with("init")
+
+    def test_scanpipe_pipes_fetch_git_submodules_max_depth(self):
+        repo = self.make_submodule_repo(tempfile.mkdtemp())
+        repo.submodules = [self.make_submodule("sub", "sub")]
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.fetch_git_submodules(
+                repo=repo, depth=fetch.GIT_SUBMODULE_MAX_DEPTH + 1, remaining=1
+            )
+
+        expected = f"More than {fetch.GIT_SUBMODULE_MAX_DEPTH} levels"
+        self.assertIn(expected, str(cm.exception))
+        repo.git.submodule.assert_not_called()
+
+    def test_scanpipe_pipes_fetch_get_resolved_submodules(self):
+        repo = mock.Mock()
+        repo.working_tree_dir = tempfile.mkdtemp()
+        submodule = self.make_submodule("sub", "sub")
+        repo.submodules = [submodule]
+        config_reader = mock.Mock()
+        config_reader.get_value.return_value = "https://host/sub.git"
+        repo.config_reader.return_value = config_reader
+
+        submodules = fetch.get_resolved_submodules(repo)
+
+        self.assertEqual([(submodule, "https://host/sub.git")], submodules)
+        config_reader.get_value.assert_called_once_with('submodule "sub"', "url")
+
+    def test_scanpipe_pipes_fetch_get_resolved_submodules_empty(self):
+        repo = mock.Mock()
+        repo.working_tree_dir = tempfile.mkdtemp()
+        # No submodule declared in the .gitmodules file.
+        repo.submodules = []
+
+        self.assertEqual([], fetch.get_resolved_submodules(repo))
+
+    def test_scanpipe_pipes_fetch_get_resolved_submodules_invalid_path(self):
+        repo = mock.Mock()
+        repo.working_tree_dir = tempfile.mkdtemp()
+        repo.submodules = [self.make_submodule("evil", "../../../outside")]
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.get_resolved_submodules(repo)
+
+        self.assertIn("Invalid Git submodule path", str(cm.exception))
+
+    def test_scanpipe_pipes_fetch_get_resolved_submodules_no_url(self):
+        repo = mock.Mock()
+        repo.working_tree_dir = tempfile.mkdtemp()
+        repo.submodules = [self.make_submodule("foo", "foo")]
+        config_reader = mock.Mock()
+        config_reader.get_value.side_effect = configparser.NoSectionError(
+            'submodule "foo"'
+        )
+        repo.config_reader.return_value = config_reader
+
+        with self.assertRaises(ValueError) as cm:
+            fetch.get_resolved_submodules(repo)
+
+        self.assertIn("No URL resolved for Git submodule", str(cm.exception))
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
+    def test_scanpipe_pipes_fetch_get_git_environment_extra_config(
+        self, mock_is_safe_url, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("140.82.121.4")
+        url = "https://github.com/aboutcode-org/scancode.io.git"
+        git_env = fetch.get_git_environment(
+            url, extra_config=fetch.SUBMODULE_GIT_CONFIG
+        )
+
+        config_count = int(git_env["GIT_CONFIG_COUNT"])
+        config_keys = [
+            git_env[f"GIT_CONFIG_KEY_{index}"] for index in range(config_count)
+        ]
+        config_values = [
+            git_env[f"GIT_CONFIG_VALUE_{index}"] for index in range(config_count)
+        ]
+        git_config = dict(zip(config_keys, config_values))
+
+        expected = fetch.SUBMODULE_GIT_CONFIG | {
+            "http.followRedirects": "false",
+            "http.curloptResolve": "github.com:443:140.82.121.4",
+        }
+        self.assertEqual(expected, git_config)
+
+    @mock.patch("scanpipe.pipes.fetch.fetch_git_repo")
+    def test_scanpipe_pipes_fetch_url_fetch_submodules(self, mock_fetch_git_repo):
+        mock_fetch_git_repo.__name__ = "fetch_git_repo"
+        url = "https://github.com/example/repo.git"
+        fetch.fetch_url(url, fetch_submodules=True)
+        mock_fetch_git_repo.assert_called_once_with(url, to=None, fetch_submodules=True)
+
+        fetch.fetch_url(url)
+        mock_fetch_git_repo.assert_called_with(url, to=None, fetch_submodules=False)
 
     @staticmethod
     def make_addrinfo(*ips):

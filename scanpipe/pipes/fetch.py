@@ -21,6 +21,7 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import base64
+import configparser
 import ipaddress
 import json
 import logging
@@ -85,6 +86,22 @@ REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 # urllib3-based HTTP client disagree on the host part of a URL, defeating the
 # ``is_safe_url`` check below.
 UNSAFE_URL_CHARS_RE = re.compile(r"[\x00-\x20\x7f\\]")
+
+# Maximum number of Git submodules fetched per repository fetch
+GIT_SUBMODULE_MAX_COUNT = 25
+
+# Maximum number of nesting levels of Git submodules
+GIT_SUBMODULE_MAX_DEPTH = 5
+
+# Git config entries restricting the transports available when fetching using Git
+SUBMODULE_GIT_CONFIG = {
+    "protocol.http.allow": "always",
+    "protocol.https.allow": "always",
+    "protocol.git.allow": "never",
+    "protocol.ssh.allow": "never",
+    "protocol.file.allow": "never",
+    "protocol.ext.allow": "never",
+}
 
 
 def is_unsafe_ip_address(ip_address):
@@ -661,10 +678,12 @@ def get_curl_resolve_entry(url):
     return f"{parsed_url.host}:{port}:{','.join(bracketed_addresses)}"
 
 
-def get_git_environment(url):
+def get_git_environment(url, extra_config=None):
     """
     Return the environment variables to clone the git ``url`` without prompt nor
-    redirect, connecting only to the validated addresses of its host.
+    redirect, connecting only to the validated addresses of its host, and any
+    extra_config
+    are added to the git configuration.
     Raise a ValueError if the URL is not an HTTP URL to a public or allowed host.
     """
     # Same SSRF protection as ``fetch_http``: no private or internal address.
@@ -676,6 +695,9 @@ def get_git_environment(url):
         # and could be an internal address.
         "http.followRedirects": "false",
     }
+    if extra_config:
+        git_config.update(extra_config)
+
     # Git resolves the host again: it connects to the validated addresses instead.
     if resolve_entry := get_curl_resolve_entry(url):
         git_config["http.curloptResolve"] = resolve_entry
@@ -692,7 +714,91 @@ def get_git_environment(url):
     return git_environment
 
 
-def fetch_git_repo(url, to=None):
+def get_resolved_submodules(repo):
+    """
+    Return the [(submodule, url), ...] of the submodules of repo,
+    as GitPython Submodule objects read from the .gitmodules file,
+    and the URLs resolved in the local config by git submodule init,
+    including the relative ones.
+    Raise a ValueError when a submodule path escapes the repository or when a
+    submodule URL was not resolved.
+    """
+    working_tree_dir = Path(repo.working_tree_dir).resolve()
+    config_reader = repo.config_reader()
+
+    submodules = []
+    for submodule in repo.submodules:
+        submodule_path = (working_tree_dir / submodule.path).resolve()
+        if not submodule_path.is_relative_to(working_tree_dir):
+            raise ValueError(
+                f'Invalid Git submodule path: "{submodule.path}" of {working_tree_dir}'
+            )
+
+        try:
+            url = config_reader.get_value(f'submodule "{submodule.name}"', "url")
+        except configparser.Error as error:
+            raise ValueError(
+                f'No URL resolved for Git submodule "{submodule.name}" of '
+                f"{working_tree_dir}"
+            ) from error
+
+        submodules.append((submodule, url))
+    return submodules
+
+
+def fetch_git_submodules(repo, depth, remaining):
+    """
+    Fetch the Git submodules of repo at the provided nesting depth, using
+    and returning the number of submodules remaining before the count limit.
+    """
+    working_tree_dir = Path(repo.working_tree_dir)
+    if not list(repo.submodules):
+        return remaining
+
+    if depth > GIT_SUBMODULE_MAX_DEPTH:
+        raise ValueError(
+            f"More than {GIT_SUBMODULE_MAX_DEPTH} levels of nested Git submodules "
+            f"in {working_tree_dir}"
+        )
+
+    with repo.git.custom_environment(GIT_TERMINAL_PROMPT="0"):
+        repo.git.submodule("init")
+
+    submodules = get_resolved_submodules(repo)
+    if len(submodules) > remaining:
+        raise ValueError(
+            f"More than {GIT_SUBMODULE_MAX_COUNT} Git submodules in {working_tree_dir}"
+        )
+
+    environments = []
+    for submodule, url in submodules:
+        git_environment = get_git_environment(url, extra_config=SUBMODULE_GIT_CONFIG)
+        environments.append((submodule, url, git_environment))
+
+    for submodule, url, git_environment in environments:
+        if remaining <= 0:
+            raise ValueError(
+                f"More than {GIT_SUBMODULE_MAX_COUNT} Git submodules "
+                f"in {working_tree_dir}"
+            )
+        remaining -= 1
+
+        logger.info(
+            f'Fetching Git submodule "{submodule.path}" from {remove_url_secrets(url)}'
+        )
+        with repo.git.custom_environment(**git_environment):
+            repo.git.submodule(
+                "update", "--init", "--depth", "1", "--checkout", "--", submodule.path
+            )
+
+        submodule_repo = git.Repo(working_tree_dir / submodule.path)
+        remaining = fetch_git_submodules(
+            repo=submodule_repo, depth=depth + 1, remaining=remaining
+        )
+    return remaining
+
+
+def fetch_git_repo(url, to=None, fetch_submodules=False):
     """Fetch provided git `url` as a clone and return a `Download` object."""
     git_env = get_git_environment(url)
 
@@ -704,7 +810,14 @@ def fetch_git_repo(url, to=None):
     # GitLab redirects a clone URL without the ".git" suffix, and the redirects are
     # not followed.
     clone_url = url if url.endswith(".git") else f"{url}.git"
-    git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
+    repo = git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
+
+    if fetch_submodules:
+        fetch_git_submodules(
+            repo=repo,
+            depth=1,
+            remaining=GIT_SUBMODULE_MAX_COUNT,
+        )
 
     return Download(
         uri=url,
@@ -816,11 +929,14 @@ def get_fetcher(url):
     raise ValueError(error_msg)
 
 
-def fetch_url(url, to=None):
+def fetch_url(url, to=None, fetch_submodules=False):
     """Fetch provided `url` and return the result as a `Download` object."""
     fetcher = get_fetcher(url)
     logger.info(f'Fetching "{remove_url_secrets(url)}" using {fetcher.__name__}')
-    downloaded = fetcher(url, to=to)
+    fetch_kwargs = {"to": to}
+    if fetcher is fetch_git_repo:
+        fetch_kwargs["fetch_submodules"] = fetch_submodules
+    downloaded = fetcher(url, **fetch_kwargs)
     return downloaded
 
 
