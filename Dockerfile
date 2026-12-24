@@ -79,6 +79,28 @@ RUN python3 -m zipfile --extract /tmp/jadx.zip /opt/jadx \
  && chmod +x /opt/jadx/bin/jadx
 
 # ======================================================================================
+# Stage libmagic: libmagic built for the target architecture
+# ======================================================================================
+
+FROM python:3.14-slim-trixie AS libmagic
+
+# 5.39, as in the typecode-libmagic plugin: newer versions change MIME types that
+# extractcode matches to select an extractor (QCOW2 and RAR are no longer extracted).
+ARG LIBMAGIC_VERSION=5.39
+ARG LIBMAGIC_SHA256=f05d286a76d9556243d0cb05814929c2ecf3a5ba07963f8f70bfaaa70517fad1
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends build-essential zlib1g-dev
+ADD --checksum=sha256:${LIBMAGIC_SHA256} \
+    https://astron.com/pub/file/file-${LIBMAGIC_VERSION}.tar.gz \
+    /tmp/file.tar.gz
+RUN tar --extract --gzip --file /tmp/file.tar.gz --directory /tmp \
+ && cd /tmp/file-${LIBMAGIC_VERSION} \
+ && ./configure --prefix=/opt/libmagic --disable-static \
+ && make --jobs="$(nproc)" \
+ && make install \
+ && cp COPYING /opt/libmagic/
+
+# ======================================================================================
 # Stage base: runtime system packages and app user, shared by core and full
 # ======================================================================================
 
@@ -102,10 +124,12 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 # Add the app dir in the Python path for entry points availability
 ENV PYTHONPATH=$APP_DIR
-# Use the libmagic bundled with typecode: two libmagic providers are installed, and
-# the one used otherwise depends on the order the packages are discovered in.
-ENV TYPECODE_LIBMAGIC_PATH=$APP_DIR/.venv/lib/python3.14/site-packages/typecode_libmagic/lib/libmagic.so
-ENV TYPECODE_LIBMAGIC_DB_PATH=$APP_DIR/.venv/lib/python3.14/site-packages/typecode_libmagic/data/magic.mgc
+# Native libraries of typecode and extractcode, the same on every architecture: these
+# variables take precedence over the plugins, which are installed on x86-64 only.
+ENV TYPECODE_LIBMAGIC_PATH=/opt/libmagic/lib/libmagic.so.1
+ENV TYPECODE_LIBMAGIC_DB_PATH=/opt/libmagic/share/misc/magic.mgc
+ENV EXTRACTCODE_LIBARCHIVE_PATH=/usr/local/lib/libarchive.so.13
+ENV EXTRACTCODE_7Z_PATH=/usr/bin/7z
 
 # OS requirements as per
 # https://scancode-toolkit.readthedocs.io/en/stable/getting-started/installation/index.html#installation-prerequisites
@@ -125,12 +149,19 @@ RUN apt-get update \
        libgpgme11t64 \
        libdevmapper1.02.1 \
        libmagic1t64 \
+       libarchive13t64 \
+       7zip \
        git \
        wait-for-it \
        universal-ctags \
        gettext \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+COPY --from=libmagic /opt/libmagic/ /opt/libmagic/
+# Stable path for EXTRACTCODE_LIBARCHIVE_PATH: the Debian one includes the architecture
+RUN ln --symbolic "/usr/lib/$(uname --machine)-linux-gnu/libarchive.so.13" /usr/local/lib/libarchive.so.13 \
+ && test -e /usr/local/lib/libarchive.so.13
 
 # Create the APP_USER group, user, and directory with specific UID and GID
 RUN groupadd --gid $APP_GID --system $APP_USER \
@@ -165,15 +196,22 @@ COPY --from=app-core --chown=$APP_USER:$APP_USER $APP_DIR $APP_DIR
 FROM base AS full
 
 USER root
+# On arm64, the libguestfs appliance boots with the UEFI firmware of qemu-efi-aarch64,
+# a recommended package that is not installed by default.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
        libguestfs-tools \
-       linux-image-amd64 \
+       linux-image-$(dpkg --print-architecture) \
+       $(test "$(dpkg --print-architecture)" = arm64 && echo qemu-efi-aarch64) \
        openjdk-21-jre-headless \
        nix-bin \
        zstd \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+# Without /dev/kvm in the container, libguestfs on arm64 still requests KVM-only qemu
+# options and the appliance does not start: force the qemu emulation.
+ENV LIBGUESTFS_BACKEND_SETTINGS=force_tcg
 
 # Single-user Nix for the "scan_nix_package" pipeline: the store is owned by the
 # app user, and the build sandbox is not available in an unprivileged container.

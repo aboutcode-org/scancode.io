@@ -189,6 +189,13 @@ where = ["."]
 link-mode = "copy"
 # Ignore package versions published in the last 3 days for safety
 exclude-newer = "3 days"
+# The native library plugins of extractcode and typecode only have x86-64 wheels.
+# On other architectures, the Docker image provides these libraries.
+override-dependencies = [
+  "extractcode-7z; platform_machine == 'x86_64'",
+  "extractcode-libarchive; platform_machine == 'x86_64'",
+  "typecode-libmagic; platform_machine == 'x86_64'",
+]
 
 # Our own packages are exempt, to use a new release right after publishing it.
 # Wildcards are not supported: list each package.

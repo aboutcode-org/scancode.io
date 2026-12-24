@@ -120,6 +120,19 @@ class ScanPipeScancodePipesTest(TestCase):
         error_message = "gzip decompression failed"
         self.assertIn(error_message, errors[str(target)][0])
 
+    @skipIf(sys.platform != "linux", "The Homebrew libmagic RAR type is not matched.")
+    def test_scanpipe_pipes_scancode_extract_archive_rar(self):
+        target = Path(tempfile.mkdtemp())
+        input_location = str(self.data / "scancode" / "basic.rar")
+        errors = scancode.extract_archive(input_location, str(target))
+
+        self.assertEqual({}, errors)
+        extracted_paths = [
+            str(path.relative_to(target)) for path in target.glob("**/*")
+        ]
+        expected = ["d", "d/a", "d/a/a.txt", "d/b", "d/b/a.txt", "d/c", "d/c/a.txt"]
+        self.assertEqual(expected, sorted(extracted_paths))
+
     @skipIf(sys.platform != "linux", "QCOW2 extraction is not available on macOS.")
     def test_scanpipe_pipes_scancode_extract_archive_vmimage_qcow2(self):
         target = tempfile.mkdtemp()
