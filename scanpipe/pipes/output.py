@@ -46,7 +46,6 @@ from cyclonedx.model import bom as cdx_bom
 from cyclonedx.model import component as cdx_component
 from cyclonedx.model import dependency as cdx_dependency
 from cyclonedx.model import vulnerability as cdx_vulnerability
-from cyclonedx.model.bom_ref import BomRef
 from cyclonedx.output import OutputFormat
 from cyclonedx.output import make_outputter
 from cyclonedx.schema import SchemaVersion
@@ -917,24 +916,26 @@ def vulnerability_as_cyclonedx(vulnerability_data, component_bom_ref):
     )
 
 
-def make_cyclonedx_dependencies(bom_refs_and_targets):
-    """
-    Return one CycloneDX `Dependency` for each bom_ref of the provided
-    ``bom_refs_and_targets`` pairs, targets included.
-    """
-    targets_by_bom_ref = {}
-    for bom_ref, targets in bom_refs_and_targets:
-        targets_by_bom_ref.setdefault(bom_ref, []).extend(targets)
-        for target in targets:
-            targets_by_bom_ref.setdefault(target, [])
+def index_bom_dependencies(bom):
+    """Make ``bom.register_dependency()`` use an index of the dependencies."""
+    dependencies_by_bom_ref = {}
 
-    return [
-        cdx_dependency.Dependency(
-            ref=bom_ref,
-            dependencies=[cdx_dependency.Dependency(ref=target) for target in targets],
-        )
-        for bom_ref, targets in targets_by_bom_ref.items()
-    ]
+    def register_dependency(target, depends_on=None):
+        dependency = dependencies_by_bom_ref.get(target.bom_ref)
+        if not dependency:
+            dependency = cdx_dependency.Dependency(ref=target.bom_ref)
+            dependencies_by_bom_ref[target.bom_ref] = dependency
+            bom.dependencies.add(dependency)
+
+        for dependable in depends_on or []:
+            dependency.dependencies.add(
+                cdx_dependency.Dependency(ref=dependable.bom_ref)
+            )
+            register_dependency(dependable)
+
+    # The library scans all the dependencies on each call, and the outputter makes one
+    # call per component.
+    bom.register_dependency = register_dependency
 
 
 def get_cyclonedx_bom(project):
@@ -948,6 +949,7 @@ def get_cyclonedx_bom(project):
     )
 
     bom = cdx_bom.Bom()
+    index_bom_dependencies(bom)
     bom.metadata = cdx_bom.BomMetaData(
         component=project_as_root_component,
         tools=[
@@ -965,7 +967,6 @@ def get_cyclonedx_bom(project):
     )
 
     vulnerabilities = []
-    project_dependency_bom_refs = []
     dependencies = {}
 
     package_qs = get_queryset(project, "discoveredpackage")
@@ -979,13 +980,12 @@ def get_cyclonedx_bom(project):
         component = package.as_cyclonedx()
         bom.components.add(component)
         if package.id in project_dependency_ids:
-            project_dependency_bom_refs.append(component.bom_ref)
+            bom.register_dependency(project_as_root_component, [component])
 
         # Store the component dependencies to be added later since all components need
         # to be added on the BOM first.
         dependencies[component] = [
-            BomRef(package.cyclonedx_bom_ref)
-            for package in package.children_packages.all()
+            package.cyclonedx_bom_ref for package in package.children_packages.all()
         ]
 
         for vulnerability_data in package.affected_by_vulnerabilities:
@@ -993,20 +993,14 @@ def get_cyclonedx_bom(project):
                 vulnerability_as_cyclonedx(vulnerability_data, component.bom_ref)
             )
 
-    # Not using bom.register_dependency(), as each call scans all the dependencies.
-    # The entries without targets come last: the first BomRef instance of a value is
-    # the one kept, which matters when several packages share the same bom_ref.
-    bom.dependencies = make_cyclonedx_dependencies(
-        [
-            (project_as_root_component.bom_ref, project_dependency_bom_refs),
-            *(
-                (component.bom_ref, depends_on_bom_refs)
-                for component, depends_on_bom_refs in dependencies.items()
-                if depends_on_bom_refs
-            ),
-            *((component.bom_ref, []) for component in bom.components),
+    for component, depends_on_bom_refs in dependencies.items():
+        if not depends_on_bom_refs:
+            continue
+        # Craft disposable Component instances for registering dependencies
+        dependencies = [
+            cdx_component.Component(name="", bom_ref=ref) for ref in depends_on_bom_refs
         ]
-    )
+        bom.register_dependency(component, dependencies)
 
     bom.vulnerabilities = vulnerabilities
 
@@ -1027,10 +1021,6 @@ def sort_bom_with_schema_ordering(bom_as_dict, schema_version):
     return json.dumps(ordered_dict, indent=2)
 
 
-def skip_dependency_registration(target):
-    """Do nothing, in place of ``Bom.register_dependency()``."""
-
-
 def to_cyclonedx(project, version="1.6"):
     """
     Generate output for the provided ``project`` in CycloneDX BOM format.
@@ -1041,9 +1031,6 @@ def to_cyclonedx(project, version="1.6"):
     output_file = project.get_output_file_path("results", "cdx.json")
 
     bom = get_cyclonedx_bom(project)
-    # The outputter registers all the components again, scanning all the dependencies
-    # for each one, while get_cyclonedx_bom() already includes their entries.
-    bom.register_dependency = skip_dependency_registration
     json_outputter = make_outputter(bom, OutputFormat.JSON, schema_version)
 
     # Using the internal API in place of the output_as_string() method to avoid
