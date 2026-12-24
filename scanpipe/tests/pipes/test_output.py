@@ -477,6 +477,79 @@ class ScanPipeOutputPipesTest(TestCase):
         ]
         self.assertEqual(expected, results_json["dependencies"])
 
+    @mock.patch("cyclonedx.model.bom.Bom.register_dependency")
+    def test_scanpipe_pipes_outputs_to_cyclonedx_without_register_dependency(
+        self, mock_register_dependency
+    ):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        make_dependency(project, for_package=a, resolved_to_package=b)
+
+        output_file = output.to_cyclonedx(project=project)
+        results_json = json.loads(output_file.read_text())
+
+        # Each call scans all the dependencies: the export time would be quadratic.
+        mock_register_dependency.assert_not_called()
+        expected = [
+            {"dependsOn": ["pkg:type/a"], "ref": str(project.uuid)},
+            {"dependsOn": ["pkg:type/b"], "ref": "pkg:type/a"},
+            {"ref": "pkg:type/b"},
+        ]
+        self.assertEqual(expected, results_json["dependencies"])
+
+    def test_scanpipe_pipes_outputs_to_cyclonedx_shared_bom_ref(self):
+        project = make_project(name="project")
+        # Without a package_uid, the bom_ref is the purl.
+        a1 = make_package(project, "pkg:type/a", package_uid="", description="1")
+        a2 = make_package(project, "pkg:type/a", package_uid="", description="2")
+        b = make_package(project, "pkg:type/b")
+        c = make_package(project, "pkg:type/c")
+
+        def get_component_refs_and_dependencies():
+            output_file = output.to_cyclonedx(project=project)
+            results_json = json.loads(output_file.read_text())
+            component_refs = [entry["bom-ref"] for entry in results_json["components"]]
+            dependencies = {
+                entry["ref"]: entry.get("dependsOn", [])
+                for entry in results_json["dependencies"]
+            }
+            return component_refs, dependencies
+
+        # Project -> A2, B, C
+        # B -> A1
+        make_dependency(project, for_package=b, resolved_to_package=a1)
+        component_refs, dependencies = get_component_refs_and_dependencies()
+        # The library renames the bom_ref of the second component, A2.
+        a1_ref, a2_ref, b_ref, c_ref = component_refs
+        self.assertEqual(
+            ["pkg:type/a", "pkg:type/b", "pkg:type/c"], [a1_ref, b_ref, c_ref]
+        )
+        self.assertTrue(a2_ref.startswith("BomRef."))
+        expected = {
+            str(project.uuid): [a2_ref, b_ref, c_ref],
+            a1_ref: [],
+            a2_ref: [],
+            b_ref: [a1_ref],
+            c_ref: [],
+        }
+        self.assertEqual(expected, dependencies)
+
+        # Project -> B -> A1, A2
+        # A2 -> C, kept on A2 although A1 comes first in the components
+        make_dependency(project, for_package=b, resolved_to_package=a2)
+        make_dependency(project, for_package=a2, resolved_to_package=c)
+        component_refs, dependencies = get_component_refs_and_dependencies()
+        a1_ref, a2_ref, b_ref, c_ref = component_refs
+        expected = {
+            str(project.uuid): [b_ref],
+            a1_ref: [],
+            a2_ref: [c_ref],
+            b_ref: [a1_ref],
+            c_ref: [],
+        }
+        self.assertEqual(expected, dependencies)
+
     def test_scanpipe_pipes_outputs_to_cyclonedx_load_project_dependencies(self):
         project = make_project(name="project")
         a = make_package(project, "pkg:type/a")

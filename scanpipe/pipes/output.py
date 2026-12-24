@@ -44,6 +44,7 @@ import saneyaml
 import xlsxwriter
 from cyclonedx.model import bom as cdx_bom
 from cyclonedx.model import component as cdx_component
+from cyclonedx.model import dependency as cdx_dependency
 from cyclonedx.model import vulnerability as cdx_vulnerability
 from cyclonedx.output import OutputFormat
 from cyclonedx.output import make_outputter
@@ -915,6 +916,28 @@ def vulnerability_as_cyclonedx(vulnerability_data, component_bom_ref):
     )
 
 
+def index_bom_dependencies(bom):
+    """Make ``bom.register_dependency()`` use an index of the dependencies."""
+    dependencies_by_bom_ref = {}
+
+    def register_dependency(target, depends_on=None):
+        dependency = dependencies_by_bom_ref.get(target.bom_ref)
+        if not dependency:
+            dependency = cdx_dependency.Dependency(ref=target.bom_ref)
+            dependencies_by_bom_ref[target.bom_ref] = dependency
+            bom.dependencies.add(dependency)
+
+        for dependable in depends_on or []:
+            dependency.dependencies.add(
+                cdx_dependency.Dependency(ref=dependable.bom_ref)
+            )
+            register_dependency(dependable)
+
+    # The library scans all the dependencies on each call, and the outputter makes one
+    # call per component.
+    bom.register_dependency = register_dependency
+
+
 def get_cyclonedx_bom(project):
     """
     Return a CycloneDX `Bom` object filled with provided `project` data.
@@ -926,6 +949,7 @@ def get_cyclonedx_bom(project):
     )
 
     bom = cdx_bom.Bom()
+    index_bom_dependencies(bom)
     bom.metadata = cdx_bom.BomMetaData(
         component=project_as_root_component,
         tools=[
