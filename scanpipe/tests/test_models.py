@@ -2431,12 +2431,8 @@ class ScanPipeModelsTest(TestCase):
             (g, h),
             (h, g),
         ]
-        for for_package, resolved_to_package in dependencies:
-            make_dependency(
-                project,
-                for_package=for_package,
-                resolved_to_package=resolved_to_package,
-            )
+        for parent, child in dependencies:
+            make_dependency(project, for_package=parent, resolved_to_package=child)
 
         packages_qs = project.discoveredpackages.order_by("name")
         self.assertEqual([b, d, z], list(packages_qs.root_packages()))

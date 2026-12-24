@@ -3504,20 +3504,21 @@ class VulnerabilityQuerySetMixin:
 
 
 def get_unreached_ids(start_ids, children_ids):
-    """Return the ``start_ids`` that cannot be reached from a previous one."""
+    """Return the ``start_ids`` that no previous one leads to through its children."""
     unreached_ids = []
     reached_ids = set()
 
     for start_id in start_ids:
-        if start_id not in reached_ids:
-            unreached_ids.append(start_id)
+        if start_id in reached_ids:
+            continue
 
+        unreached_ids.append(start_id)
         ids_to_visit = [start_id]
         while ids_to_visit:
             current_id = ids_to_visit.pop()
             if current_id not in reached_ids:
                 reached_ids.add(current_id)
-                ids_to_visit.extend(children_ids.get(current_id, []))
+                ids_to_visit.extend(children_ids[current_id])
 
     return unreached_ids
 
@@ -3591,7 +3592,8 @@ class DiscoveredPackageQuerySet(
         """
         Return packages that are directly related to the Project.
         Those packages are not used as part of a ``Dependency.resolved_to`` FK, or are
-        the entry point of a dependency cycle.
+        the first one of a dependency cycle that is not reached otherwise.
+        The QuerySet must include all the packages of the Project.
         """
         return self.filter(
             Q(resolved_from_dependencies__isnull=True)
@@ -3602,6 +3604,7 @@ class DiscoveredPackageQuerySet(
         """
         Return packages the Project depends on: the root packages, and the targets
         of the Project's own dependencies (no ``for_package``).
+        The QuerySet must include all the packages of the Project.
         """
         return self.filter(
             Q(resolved_from_dependencies__for_package__isnull=True)

@@ -795,9 +795,8 @@ def to_spdx(project, version=spdx.SPDX_SPEC_VERSION_2_3, include_files=False):
         packages_as_spdx.append(project_as_root_package)
         describe_spdx_id = project_as_root_package.spdx_id
 
-    # The root depends on the packages that no dependency targets, and on one package
-    # of each isolated dependency cycle. The targets of the project dependencies are
-    # attached to the root by their own relationships.
+    # The targets of the project dependencies are not included: they are attached to
+    # the root by their own relationships.
     root_package_ids = set(
         project.discoveredpackages.root_packages().values_list("id", flat=True)
     )

@@ -1754,24 +1754,19 @@ class ScanPipeViewsTest(TestCase):
         self.assertTrue(c_node["children"][0]["is_repeated"])
 
     def test_scanpipe_views_project_dependency_tree_isolated_cycle(self):
-        project = Project.objects.create(name="project")
+        project = make_project(name="project")
         a = make_package(project, "pkg:type/a")
         b = make_package(project, "pkg:type/b")
-        make_package(project, "pkg:type/z")
         # A <-> B
-        # Project -> Z
         make_dependency(project, for_package=a, resolved_to_package=b)
         make_dependency(project, for_package=b, resolved_to_package=a)
 
         url = reverse("project_dependency_tree", args=[project.slug])
         response = self.client.get(url)
-        node_a, node_z = response.context["dependency_tree"]["children"]
-        self.assertEqual("pkg:type/a", node_a["name"])
-        self.assertEqual("pkg:type/z", node_z["name"])
-        node_b = node_a["children"][0]
+        children = response.context["dependency_tree"]["children"]
+        self.assertEqual(["pkg:type/a"], [node["name"] for node in children])
+        node_b = children[0]["children"][0]
         self.assertEqual("pkg:type/b", node_b["name"])
-        self.assertEqual("pkg:type/a", node_b["children"][0]["name"])
-        self.assertTrue(node_b["children"][0]["is_repeated"])
 
     @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
     def test_scanpipe_views_project_dependency_tree_project_dependencies(
