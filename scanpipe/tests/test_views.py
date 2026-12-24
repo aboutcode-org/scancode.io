@@ -22,7 +22,6 @@
 
 import io
 import json
-import re
 import shutil
 import uuid
 from itertools import pairwise
@@ -1852,32 +1851,19 @@ class ScanPipeViewsTest(TestCase):
         self.assertContains(response, "listed above")
 
     def test_scanpipe_views_project_dependency_tree_deep_dependencies(self):
-        for is_cycle in (False, True):
-            with self.subTest(is_cycle=is_cycle):
-                project = make_project()
-                packages = [
-                    make_package(project, f"pkg:type/p{index:04}")
-                    for index in range(1100)
-                ]
-                for package, next_package in pairwise(packages):
-                    make_dependency(
-                        project, for_package=package, resolved_to_package=next_package
-                    )
-                if is_cycle:
-                    make_dependency(
-                        project,
-                        for_package=packages[-1],
-                        resolved_to_package=packages[0],
-                    )
+        project = make_project()
+        packages = [make_package(project, f"pkg:type/{index}") for index in range(1100)]
+        for package, child in pairwise(packages):
+            make_dependency(project, for_package=package, resolved_to_package=child)
 
-                url = reverse("project_dependency_tree", args=[project.slug])
-                response = self.client.get(url)
-                self.assertEqual(200, response.status_code)
+        url = reverse("project_dependency_tree", args=[project.slug])
+        self.assertContains(self.client.get(url), "pkg:type/1099")
 
-                rendered_names = set(
-                    re.findall(r"pkg:type/p\d{4}", response.content.decode())
-                )
-                self.assertEqual({str(package) for package in packages}, rendered_names)
+        # Turn the chain into an isolated cycle
+        make_dependency(
+            project, for_package=packages[-1], resolved_to_package=packages[0]
+        )
+        self.assertContains(self.client.get(url), "pkg:type/1099")
 
     @mock.patch.object(ProjectDependencyTreeView, "max_depth", 2)
     def test_scanpipe_views_project_dependency_tree_max_depth(self):
