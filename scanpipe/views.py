@@ -25,6 +25,7 @@ import io
 import json
 import operator
 from collections import Counter
+from collections import deque
 from contextlib import suppress
 from pathlib import Path
 
@@ -2795,18 +2796,19 @@ class LicenseDetailsView(
 class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
     model = Project
     template_name = "scanpipe/dependency_tree.html"
+    # The template includes itself once per level: Python raises a RecursionError after
+    # about 90 levels.
+    max_depth = 25
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        try:
-            context["dependency_tree"] = self.get_dependency_tree(project=self.object)
-        except RecursionError:
-            context["recursion_error"] = True
-
+        context["dependency_tree"] = self.get_dependency_tree(project=self.object)
+        context["deeper_nodes"] = self.get_deeper_nodes()
         return context
 
     def get_dependency_tree(self, project):
         self.expanded_package_ids = set()
+        self.deeper_packages = deque()
 
         root_packages = (
             project.discoveredpackages.root_packages()
@@ -2835,7 +2837,17 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
         }
         return dependency_tree
 
-    def get_node(self, package):
+    def get_deeper_nodes(self):
+        """Return the nodes of the packages that were cut at ``max_depth``."""
+        deeper_nodes = []
+        while self.deeper_packages:
+            package = self.deeper_packages.popleft()
+            self.expanded_package_ids.remove(package.id)
+            deeper_nodes.append(self.get_node(package))
+
+        return deeper_nodes
+
+    def get_node(self, package, depth=1):
         node = {
             "name": str(package),
             "url": package.get_absolute_url(),
@@ -2853,9 +2865,14 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
 
         self.expanded_package_ids.add(package.id)
 
+        if depth == self.max_depth and package.declared_dependencies.exists():
+            self.deeper_packages.append(package)
+            node["is_continued"] = True
+            return node
+
         # Resolved dependencies
         children = [
-            self.get_node(child_package)
+            self.get_node(child_package, depth + 1)
             for child_package in package.children_packages.all().order_by("name")
         ]
 
