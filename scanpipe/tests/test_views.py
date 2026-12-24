@@ -22,8 +22,10 @@
 
 import io
 import json
+import re
 import shutil
 import uuid
+from itertools import pairwise
 from pathlib import Path
 from unittest import mock
 
@@ -61,6 +63,7 @@ from scanpipe.tests import package_data2
 from scanpipe.views import CodebaseResourceDetailsView
 from scanpipe.views import ProjectActionView
 from scanpipe.views import ProjectCodebasePanelView
+from scanpipe.views import ProjectDependencyTreeView
 from scanpipe.views import ProjectDetailView
 from scanpipe.views import is_file_in_directory
 
@@ -1746,7 +1749,6 @@ class ScanPipeViewsTest(TestCase):
         # second visit of B.
         make_dependency(project, for_package=c, resolved_to_package=b)
         response = self.client.get(url)
-        self.assertNotIn("recursion_error", response.context)
         a_node = response.context["dependency_tree"]["children"][0]
         c_node = a_node["children"][0]["children"][0]
         self.assertEqual("pkg:type/c", c_node["name"])
@@ -1848,6 +1850,78 @@ class ScanPipeViewsTest(TestCase):
         }
         self.assertEqual(expected_repeated_node, level0_b["children"][0])
         self.assertContains(response, "listed above")
+
+    def test_scanpipe_views_project_dependency_tree_deep_dependencies(self):
+        package_count = 1100
+        max_depth = ProjectDependencyTreeView.max_depth
+
+        for is_cycle in (False, True):
+            with self.subTest(is_cycle=is_cycle):
+                project = make_project()
+                packages = [
+                    make_package(project, f"pkg:type/p{index:04}")
+                    for index in range(package_count)
+                ]
+                for package, next_package in pairwise(packages):
+                    make_dependency(
+                        project, for_package=package, resolved_to_package=next_package
+                    )
+                if is_cycle:
+                    make_dependency(
+                        project,
+                        for_package=packages[-1],
+                        resolved_to_package=packages[0],
+                    )
+
+                url = reverse("project_dependency_tree", args=[project.slug])
+                response = self.client.get(url)
+                self.assertEqual(200, response.status_code)
+
+                rendered_names = set(
+                    re.findall(r"pkg:type/p\d{4}", response.content.decode())
+                )
+                self.assertEqual({str(package) for package in packages}, rendered_names)
+
+                node = response.context["dependency_tree"]["children"][0]
+                for _ in range(max_depth - 1):
+                    node = node["children"][0]
+                self.assertEqual(str(packages[max_depth - 1]), node["name"])
+                self.assertTrue(node["is_continued"])
+                self.assertEqual([], node["children"])
+
+                deeper_node = response.context["deeper_nodes"][0]
+                self.assertEqual(node["name"], deeper_node["name"])
+                self.assertEqual(
+                    str(packages[max_depth]), deeper_node["children"][0]["name"]
+                )
+
+    @mock.patch.object(ProjectDependencyTreeView, "max_depth", 2)
+    def test_scanpipe_views_project_dependency_tree_max_depth(self):
+        project = make_project()
+        a, b, c, d, e = (make_package(project, f"pkg:type/{name}") for name in "abcde")
+        # Project -> A -> B -> C
+        # Project -> A -> D
+        # Project -> E -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=c)
+        make_dependency(project, for_package=a, resolved_to_package=d)
+        make_dependency(project, for_package=e, resolved_to_package=b)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        node_a, node_e = response.context["dependency_tree"]["children"]
+        node_b, node_d = node_a["children"]
+        self.assertTrue(node_b["is_continued"])
+        # No dependencies to continue with
+        self.assertNotIn("is_continued", node_d)
+        # B is cut once, on its first visit
+        self.assertTrue(node_e["children"][0]["is_repeated"])
+        self.assertNotIn("is_continued", node_e["children"][0])
+        (deeper_node,) = response.context["deeper_nodes"]
+        self.assertEqual("pkg:type/b", deeper_node["name"])
+        self.assertEqual("pkg:type/c", deeper_node["children"][0]["name"])
+        self.assertContains(response, "Deeper dependencies")
+        self.assertContains(response, "continued below")
 
     def test_scanpipe_policies_broken_policies_project_details(self):
         broken_policies = self.data / "policies" / "broken_policies.yml"
