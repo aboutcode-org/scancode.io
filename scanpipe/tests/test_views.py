@@ -1852,15 +1852,12 @@ class ScanPipeViewsTest(TestCase):
         self.assertContains(response, "listed above")
 
     def test_scanpipe_views_project_dependency_tree_deep_dependencies(self):
-        package_count = 1100
-        max_depth = ProjectDependencyTreeView.max_depth
-
         for is_cycle in (False, True):
             with self.subTest(is_cycle=is_cycle):
                 project = make_project()
                 packages = [
                     make_package(project, f"pkg:type/p{index:04}")
-                    for index in range(package_count)
+                    for index in range(1100)
                 ]
                 for package, next_package in pairwise(packages):
                     make_dependency(
@@ -1881,19 +1878,6 @@ class ScanPipeViewsTest(TestCase):
                     re.findall(r"pkg:type/p\d{4}", response.content.decode())
                 )
                 self.assertEqual({str(package) for package in packages}, rendered_names)
-
-                node = response.context["dependency_tree"]["children"][0]
-                for _ in range(max_depth - 1):
-                    node = node["children"][0]
-                self.assertEqual(str(packages[max_depth - 1]), node["name"])
-                self.assertTrue(node["is_continued"])
-                self.assertEqual([], node["children"])
-
-                deeper_node = response.context["deeper_nodes"][0]
-                self.assertEqual(node["name"], deeper_node["name"])
-                self.assertEqual(
-                    str(packages[max_depth]), deeper_node["children"][0]["name"]
-                )
 
     @mock.patch.object(ProjectDependencyTreeView, "max_depth", 2)
     def test_scanpipe_views_project_dependency_tree_max_depth(self):
