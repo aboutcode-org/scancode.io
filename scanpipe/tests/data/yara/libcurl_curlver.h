@@ -1,0 +1,1 @@
+#define LIBCURL_VERSION "8.21.0"
