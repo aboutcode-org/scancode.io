@@ -2410,6 +2410,42 @@ class ScanPipeModelsTest(TestCase):
         direct_packages = project_packages_qs.direct_packages()
         self.assertEqual([a, c, z], list(direct_packages))
 
+    def test_scanpipe_discovered_package_queryset_root_packages_cycles(self):
+        project = make_project("project")
+        a, b, c, d, e, f, g, h, z = (
+            make_package(project, f"pkg:type/{name}") for name in "abcdefghz"
+        )
+        dependencies = [
+            # B <-> C -> A, A does not lead to the cycle
+            (b, c),
+            (c, b),
+            (c, a),
+            # D -> D
+            (d, d),
+            # Project -> F <-> E, reached from the Project
+            (None, f),
+            (f, e),
+            (e, f),
+            # Z -> G <-> H, reached from a root package
+            (z, g),
+            (g, h),
+            (h, g),
+        ]
+        for for_package, resolved_to_package in dependencies:
+            make_dependency(
+                project,
+                for_package=for_package,
+                resolved_to_package=resolved_to_package,
+            )
+
+        packages_qs = project.discoveredpackages.order_by("name")
+        self.assertEqual([b, d, z], list(packages_qs.root_packages()))
+        self.assertEqual([b, d, f, z], list(packages_qs.direct_packages()))
+
+        # A -> B, A is now part of the cycle
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        self.assertEqual([a, d, z], list(packages_qs.root_packages()))
+
     @skipIf(sys.platform != "linux", "Ordering differs on macOS.")
     def test_scanpipe_codebase_resource_model_walk_method(self):
         fixtures = self.data / "asgiref" / "asgiref-3.3.0_walk_test_fixtures.json"

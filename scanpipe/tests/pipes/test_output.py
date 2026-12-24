@@ -438,7 +438,7 @@ class ScanPipeOutputPipesTest(TestCase):
         make_dependency(project, for_package=a, resolved_to_package=b)
         make_dependency(project, for_package=b, resolved_to_package=c)
 
-        with self.assertNumQueries(3):
+        with self.assertNumQueries(4):
             output_file = output.to_cyclonedx(project=project)
         results_json = json.loads(output_file.read_text())
 
@@ -459,6 +459,23 @@ class ScanPipeOutputPipesTest(TestCase):
         self.assertEqual(str(project.uuid), root_dependency["ref"])
         expected = ["pkg:type/a", "pkg:type/c", "pkg:type/z"]
         self.assertEqual(expected, root_dependency["dependsOn"])
+
+    def test_scanpipe_pipes_outputs_get_cyclonedx_bom_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        output_file = output.to_cyclonedx(project=project)
+        results_json = json.loads(output_file.read_text())
+        expected = [
+            {"dependsOn": ["pkg:type/a"], "ref": str(project.uuid)},
+            {"dependsOn": ["pkg:type/b"], "ref": "pkg:type/a"},
+            {"dependsOn": ["pkg:type/a"], "ref": "pkg:type/b"},
+        ]
+        self.assertEqual(expected, results_json["dependencies"])
 
     def test_scanpipe_pipes_outputs_to_cyclonedx_load_project_dependencies(self):
         project = make_project(name="project")
@@ -498,7 +515,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(10):
+        with self.assertNumQueries(11):
             output_file = output.to_spdx(project=project, include_files=True)
         self.assertIn(output_file.name, project.output_root)
 
@@ -643,6 +660,22 @@ class ScanPipeOutputPipesTest(TestCase):
         ]
         self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
 
+    def test_scanpipe_pipes_outputs_to_spdx_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        root_spdx_id = f"SPDXRef-scancodeio-project-{project.uuid}"
+        expected = [
+            (root_spdx_id, "DEPENDS_ON", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", a.spdx_id),
+            (a.spdx_id, "DEPENDENCY_OF", b.spdx_id),
+        ]
+        self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
+
     @mock.patch("uuid.uuid4")
     def test_scanpipe_pipes_outputs_to_spdx_get_inputs_as_spdx_packages(
         self, mock_uuid4
@@ -760,7 +793,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(37):
+        with self.assertNumQueries(39):
             output_file = output.to_all_formats(project=project)
 
         self.assertEqual("asgiref_outputs.zip", output_file.name)
