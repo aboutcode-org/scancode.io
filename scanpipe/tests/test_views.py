@@ -1753,6 +1753,21 @@ class ScanPipeViewsTest(TestCase):
         self.assertEqual(["pkg:type/b"], [node["name"] for node in c_node["children"]])
         self.assertTrue(c_node["children"][0]["is_repeated"])
 
+    def test_scanpipe_views_project_dependency_tree_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        children = response.context["dependency_tree"]["children"]
+        self.assertEqual(["pkg:type/a"], [node["name"] for node in children])
+        node_b = children[0]["children"][0]
+        self.assertEqual("pkg:type/b", node_b["name"])
+
     @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
     def test_scanpipe_views_project_dependency_tree_project_dependencies(
         self, mock_get_url

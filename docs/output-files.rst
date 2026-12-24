@@ -301,6 +301,8 @@ The SPDX output includes:
 - **Relationships:** Dependencies and associations between packages and files.
   The described root depends on the packages that no other package depends on, and on
   the targets of the project dependencies.
+  When a dependency cycle is not reached this way, its first package, by name, is
+  added.
 - **Licenses:** License expressions for detected components.
 
 .. note::
@@ -323,6 +325,8 @@ The CycloneDX output includes:
 - **Dependencies:** Relationships between software components, useful for analyzing
   supply chain risks. The project depends on the packages that no other package
   depends on, and on the targets of its own dependencies.
+  When a dependency cycle is not reached this way, its first package, by name, is
+  added.
 - **Vulnerabilities (when available):** If vulnerability scanning is enabled,
   detected vulnerabilities will be included in the CycloneDX output.
 - **Metadata:** Information about the scan, including tool details and execution data.

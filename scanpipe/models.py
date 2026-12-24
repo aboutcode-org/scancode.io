@@ -3503,6 +3503,26 @@ class VulnerabilityQuerySetMixin:
         return vulnerabilities
 
 
+def get_unreached_ids(start_ids, children_ids):
+    """Return the ``start_ids`` that no previous one leads to through its children."""
+    unreached_ids = []
+    reached_ids = set()
+
+    for start_id in start_ids:
+        if start_id in reached_ids:
+            continue
+
+        unreached_ids.append(start_id)
+        ids_to_visit = [start_id]
+        while ids_to_visit:
+            current_id = ids_to_visit.pop()
+            if current_id not in reached_ids:
+                reached_ids.add(current_id)
+                ids_to_visit.extend(children_ids[current_id])
+
+    return unreached_ids
+
+
 class DiscoveredPackageQuerySet(
     VulnerabilityQuerySetMixin,
     PackageURLQuerySetMixin,
@@ -3548,20 +3568,47 @@ class DiscoveredPackageQuerySet(
         """
         return self.filter(resolved_from_dependencies__isnull=False)
 
+    def get_cycle_root_ids(self):
+        """
+        Return the id of the first package, by name, of each dependency cycle that
+        cannot be reached from the Project.
+        """
+        # The ``None`` parent is the Project: it leads to the packages without parent
+        # and to the targets of its own dependencies.
+        parent_and_package_ids = self.order_by("name", "id").values_list(
+            "resolved_from_dependencies__for_package", "id"
+        )
+        package_ids = []
+        children_ids = defaultdict(list)
+        for parent_id, package_id in parent_and_package_ids:
+            package_ids.append(package_id)
+            children_ids[parent_id].append(package_id)
+
+        _, *candidate_ids = get_unreached_ids([None, *package_ids], children_ids)
+        # A candidate can be reached from a later one: ``a`` in ``b <-> c -> a``.
+        return get_unreached_ids(reversed(candidate_ids), children_ids)
+
     def root_packages(self):
         """
         Return packages that are directly related to the Project.
-        Those packages are not used as part of a ``Dependency.resolved_to`` FK.
+        Those packages are not used as part of a ``Dependency.resolved_to`` FK, or are
+        the first one of a dependency cycle that is not reached otherwise.
+        The QuerySet must include all the packages of the Project.
         """
-        return self.filter(resolved_from_dependencies__isnull=True)
+        return self.filter(
+            Q(resolved_from_dependencies__isnull=True)
+            | Q(id__in=self.get_cycle_root_ids())
+        ).distinct()
 
     def direct_packages(self):
         """
         Return packages the Project depends on: the root packages, and the targets
         of the Project's own dependencies (no ``for_package``).
+        The QuerySet must include all the packages of the Project.
         """
         return self.filter(
-            resolved_from_dependencies__for_package__isnull=True
+            Q(resolved_from_dependencies__for_package__isnull=True)
+            | Q(id__in=self.get_cycle_root_ids())
         ).distinct()
 
 
