@@ -1399,8 +1399,8 @@ class PipelinesIntegrationTest(TestCase):
         self.assertEqual(flag.IGNORED_PATTERN, ignored_task.status)
         self.assertEqual([], ignored_task.for_packages)
 
-        for package in project1.discoveredpackages.all():
-            self.assertNotIn(ignored_task, package.codebase_resources.all())
+        dag_resource = project1.codebaseresources.get(name="dag.py")
+        self.assertEqual(1, len(dag_resource.for_packages))
 
     def test_scanpipe_scan_codebase_creates_top_level_paths(self):
         pipeline_name = "scan_codebase"
