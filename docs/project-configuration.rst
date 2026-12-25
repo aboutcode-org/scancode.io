@@ -127,6 +127,8 @@ Here are some examples:
 You can also **use regular expressions for more complex matching**.
 Remember that these patterns will be applied recursively to all files and directories
 within the project.
+Resources matching these patterns are flagged as ``ignored-pattern`` and are not
+assigned to packages during package assembly.
 
 .. warning::
     Be cautious when specifying patterns to avoid unintended exclusions.

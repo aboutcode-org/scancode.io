@@ -500,10 +500,14 @@ def add_resource_to_package(package_uid, resource, project):
     """
     Relate a DiscoveredPackage to `resource` from `project` using `package_uid`.
 
+    Skip resources flagged as ``ignored-pattern``.
     Add a ProjectMessage when the DiscoveredPackage could not be fetched using the
     provided `package_uid`.
     """
     if not package_uid:
+        return
+
+    if resource.status == flag.IGNORED_PATTERN:
         return
 
     resource_package = resource.discovered_packages.filter(package_uid=package_uid)
@@ -1162,7 +1166,11 @@ def set_codebase_resource_for_package(codebase_resource, discovered_package):
     Assign the `discovered_package` to the `codebase_resource` and set its
     status to "application-package", unless an earlier step, such as the
     deploy-to-develop mapping, already set a status.
+
+    Skip resources flagged as ``ignored-pattern``.
     """
+    if codebase_resource.status == flag.IGNORED_PATTERN:
+        return
     codebase_resource.add_package(discovered_package)
     if not codebase_resource.status:
         codebase_resource.update(status=flag.APPLICATION_PACKAGE)
