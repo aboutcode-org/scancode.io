@@ -617,9 +617,7 @@ def assemble_packages(project, progress_logger):
     logger.info(f"Project {project} assemble_packages:")
     processed_paths = set()
 
-    resources_with_package = project.codebaseresources.has_package_data().exclude(
-        status=flag.IGNORED_PATTERN
-    )
+    resources_with_package = project.codebaseresources.has_package_data()
     progress = LoopProgress(resources_with_package.count(), logger=progress_logger)
 
     for resource in progress.iter(resources_with_package):
@@ -636,9 +634,6 @@ def assemble_package(resource, project, processed_paths):
     Process a single resource to assemble packages, dependencies, and related codebase
     resources.
     """
-    if resource.status == flag.IGNORED_PATTERN:
-        return
-
     logger.info(f"  Processing: {resource.path}")
 
     for mapping in resource.package_data:
@@ -1163,7 +1158,11 @@ def set_codebase_resource_for_package(codebase_resource, discovered_package):
     Assign the `discovered_package` to the `codebase_resource` and set its
     status to "application-package", unless an earlier step, such as the
     deploy-to-develop mapping, already set a status.
+
+    Skip resources flagged as ``ignored-pattern``.
     """
+    if codebase_resource.status == flag.IGNORED_PATTERN:
+        return
     codebase_resource.add_package(discovered_package)
     if not codebase_resource.status:
         codebase_resource.update(status=flag.APPLICATION_PACKAGE)

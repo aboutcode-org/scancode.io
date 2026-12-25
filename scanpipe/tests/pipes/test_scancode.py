@@ -524,9 +524,13 @@ class ScanPipeScancodePipesTest(TestCase):
         mapped_resource = make_resource_file(
             project, "to/org/example/Bar.class", status=flag.REQUIRES_REVIEW
         )
+        ignored_resource = make_resource_file(
+            project, "to/org/example/Ignored.class", status=flag.IGNORED_PATTERN
+        )
 
         scancode.set_codebase_resource_for_package(new_resource, package)
         scancode.set_codebase_resource_for_package(mapped_resource, package)
+        scancode.set_codebase_resource_for_package(ignored_resource, package)
 
         new_resource.refresh_from_db()
         self.assertEqual(flag.APPLICATION_PACKAGE, new_resource.status)
@@ -535,6 +539,10 @@ class ScanPipeScancodePipesTest(TestCase):
         mapped_resource.refresh_from_db()
         self.assertEqual(flag.REQUIRES_REVIEW, mapped_resource.status)
         self.assertEqual([package], list(mapped_resource.discovered_packages.all()))
+
+        ignored_resource.refresh_from_db()
+        self.assertEqual(flag.IGNORED_PATTERN, ignored_resource.status)
+        self.assertEqual([], list(ignored_resource.discovered_packages.all()))
 
     def test_scanpipe_pipes_scancode_get_packages_with_purl_from_resources(self):
         project = Project.objects.create(name="Analysis")
@@ -673,34 +681,6 @@ class ScanPipeScancodePipesTest(TestCase):
         ]
         self.assertEqual(sorted(expected_resources), sorted(associated_resources))
 
-    def test_scanpipe_pipes_scancode_assemble_package_excludes_ignored_resources(self):
-        project = Project.objects.create(name="Analysis")
-        filename = "package_assembly_codebase.json"
-        project_scan_location = self.data / "scancode" / filename
-        input.load_inventory_from_toolkit_scan(project, project_scan_location)
-        project.discoveredpackages.all().delete()
-
-        updated = flag.flag_ignored_patterns(
-            project.codebaseresources.all(), ["*this-should-be-returned"]
-        )
-        self.assertEqual(1, updated)
-        processed_paths = set()
-        resource = project.codebaseresources.get(name="package.json")
-        scancode.assemble_package(resource, project, processed_paths)
-
-        self.assertEqual(1, project.discoveredpackages.count())
-        package = project.discoveredpackages.get()
-        associated_resources = [r.path for r in package.codebase_resources.all()]
-        self.assertEqual(
-            ["test/get_package_resources/package.json"], associated_resources
-        )
-
-        # Calling assemble_package directly on an ignored manifest is a no-op.
-        project.discoveredpackages.all().delete()
-        resource.update(status=flag.IGNORED_PATTERN)
-        scancode.assemble_package(resource, project, set())
-        self.assertEqual(0, project.discoveredpackages.count())
-
     def test_scanpipe_pipes_scancode_assemble_packages_excludes_ignored_resources(
         self,
     ):
@@ -722,15 +702,6 @@ class ScanPipeScancodePipesTest(TestCase):
         self.assertEqual(
             ["test/get_package_resources/package.json"], associated_resources
         )
-
-        # Ignoring the manifest resource itself prevents package creation.
-        project.discoveredpackages.all().delete()
-        updated = flag.flag_ignored_patterns(
-            project.codebaseresources.all(), ["*package.json"]
-        )
-        self.assertEqual(1, updated)
-        scancode.assemble_packages(project, progress_logger=lambda: None)
-        self.assertEqual(0, project.discoveredpackages.count())
 
     def test_scanpipe_pipes_scancode_get_detection_data(self):
         detection_entry = {
