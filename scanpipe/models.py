@@ -3444,10 +3444,10 @@ class VulnerabilityQuerySetMixin:
     def vulnerable(self):
         return self.filter(~Q(**{f"{self.AFFECTED_BY_FIELD}__in": EMPTY_VALUES}))
 
-    def vulnerable_ordered(self):
+    def vulnerable_ordered(self, extra=None):
         return (
             self.vulnerable()
-            .only_package_url_fields(extra=[self.AFFECTED_BY_FIELD])
+            .only_package_url_fields(extra=[self.AFFECTED_BY_FIELD, *(extra or [])])
             .order_by_package_url()
         )
 

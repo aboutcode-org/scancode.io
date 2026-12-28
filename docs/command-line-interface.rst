@@ -637,8 +637,14 @@ criteria. Without criteria, any vulnerability matches.
 Requires the ``find_vulnerabilities`` pipeline to be executed beforehand: the check does
 not pass without a successful execution, after the pipelines that discover the packages.
 
-All the vulnerabilities are reported in the output, with their scores and the versions
-fixing them, starting with the ones that fail the check.
+The report starts with the vulnerabilities that fail the check, grouped by package, with
+their risk score, the versions fixing them, and the location of the package.
+The other vulnerabilities are counted by package. Use ``--verbosity 2`` to list them, and
+to include all the values available for each vulnerability.
+
+The advisories of a package that share an identifier are reported as a single
+vulnerability, with the highest scores. It fails the check when at least one of its
+advisories does, including an advisory without a score.
 
 Optional arguments:
 
@@ -659,7 +665,7 @@ Optional arguments:
 - ``--only-fixed`` Do not fail on the vulnerabilities without a fixed version available.
   They still fail the check when the fixes are unknown, for example when loaded from an
   SBOM. For system packages, the fixed version can belong to another release of the
-  distribution.
+  distribution, and not be available for the installed one.
 
 - ``--exclude-unreachable`` Do not fail on the vulnerabilities reported as not reachable.
   Requires the ``analyze_symbols_reachability`` pipeline to be executed beforehand.
@@ -674,6 +680,9 @@ Optional arguments:
 - ``--ignore-unscored`` Do not fail on the vulnerabilities without a value for one of
   the provided ``--min-*`` options.
 
+- ``--markdown`` Also write the report in Markdown on the standard output, such as for a
+  GitHub job summary. The text report is written on the standard error.
+
 .. note::
     Some vulnerabilities do not have any severity, which is common for the system
     packages of a Docker image. They fail the check by default, whatever the
@@ -687,13 +696,17 @@ Example usage:
 
     $ scanpipe check-vulnerabilities --project PROJECT --exclude-package-type deb
 
-2. Fail on the system packages with a fixed version available::
+2. Fail on a minimum risk score, ignoring the vulnerabilities without a score::
 
-    $ scanpipe check-vulnerabilities --project PROJECT --package-type deb --only-fixed
+    $ scanpipe check-vulnerabilities --project PROJECT --min-risk-score 3 --ignore-unscored
 
 3. Fail when an exploit is published or known::
 
     $ scanpipe check-vulnerabilities --project PROJECT --min-exploitability 1
+
+4. Add the report to the summary of a GitHub job::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --markdown >> "$GITHUB_STEP_SUMMARY"
 
 
 `$ scanpipe archive-project --project PROJECT`

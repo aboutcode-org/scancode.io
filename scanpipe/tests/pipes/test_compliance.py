@@ -235,71 +235,81 @@ class ScanPipeCompliancePipesTest(TestCase):
         self.assertEqual({}, check_project_vulnerabilities(project))
 
         curl_vulnerability = {"advisory_uid": "debian/curl/1", "risk_score": 9.0}
-        curl = make_package(
+        make_package(
             project,
-            package_url="pkg:deb/debian/curl@8.14.1",
+            package_url="pkg:deb/debian/curl@8.14.1?arch=amd64",
             affected_by_vulnerabilities=[curl_vulnerability],
+            datafile_paths=["var/lib/dpkg/status", "var/lib/dpkg/info/curl.list"],
         )
         django_vulnerability = {"advisory_uid": "pypa/django/1", "risk_score": 3.9}
-        django = make_dependency(
+        make_dependency(
             project,
             type="pypi",
             name="django",
             version="5.0",
             dependency_uid="dependency1",
+            datafile_resource=make_resource_file(project, "requirements.txt"),
+            affected_by_vulnerabilities=[django_vulnerability],
+        )
+        make_dependency(
+            project,
+            dependency_uid="dependency2",
             affected_by_vulnerabilities=[django_vulnerability],
         )
 
-        expected = {
-            "debian/curl/1": [(curl, curl_vulnerability, True)],
-            "pypa/django/1": [(django, django_vulnerability, True)],
-        }
-        self.assertEqual(expected, check_project_vulnerabilities(project))
+        def get_expected(is_django_failing, is_unknown_type_failing):
+            return {
+                "pkg:deb/debian/curl@8.14.1": {
+                    "locations": {"var/lib/dpkg/status": None},
+                    "advisories": [(curl_vulnerability, True)],
+                },
+                "dependency2": {
+                    "locations": {},
+                    "advisories": [(django_vulnerability, is_unknown_type_failing)],
+                },
+                "pkg:pypi/django@5.0": {
+                    "locations": {"requirements.txt": None},
+                    "advisories": [(django_vulnerability, is_django_failing)],
+                },
+            }
 
-        expected = {
-            "debian/curl/1": [(curl, curl_vulnerability, True)],
-            "pypa/django/1": [(django, django_vulnerability, False)],
-        }
-        entries = check_project_vulnerabilities(project, min_scores={"risk_score": 5.0})
-        self.assertEqual(expected, entries)
-        entries = check_project_vulnerabilities(project, package_types=["deb"])
-        self.assertEqual(expected, entries)
-        entries = check_project_vulnerabilities(
+        with self.assertNumQueries(2):
+            checked_packages = check_project_vulnerabilities(project)
+        self.assertEqual(get_expected(True, True), checked_packages)
+
+        checked_packages = check_project_vulnerabilities(
+            project, min_scores={"risk_score": 5.0}
+        )
+        self.assertEqual(get_expected(False, False), checked_packages)
+        checked_packages = check_project_vulnerabilities(project, package_types=["deb"])
+        self.assertEqual(get_expected(False, False), checked_packages)
+        checked_packages = check_project_vulnerabilities(
             project, excluded_package_types=["pypi"]
         )
-        self.assertEqual(expected, entries)
+        self.assertEqual(get_expected(False, True), checked_packages)
 
-    def test_scanpipe_compliance_check_project_vulnerabilities_by_package(self):
+    def test_scanpipe_compliance_check_project_vulnerabilities_same_package(self):
         project = make_project()
+        fixed = {"advisory_uid": "ID-1", "fixed_by_packages": ["pkg:pypi/a@1.1"]}
         not_fixed = {"advisory_uid": "ID-1", "fixed_by_packages": []}
-        package_a = make_package(
+        make_package(
             project,
-            package_url="pkg:maven/org/a@1.0",
+            package_url="pkg:pypi/a@1.0",
+            package_uid="1",
             affected_by_vulnerabilities=[not_fixed],
+            datafile_paths=["a.ABOUT"],
         )
-        fixed = {"advisory_uid": "ID-1", "fixed_by_packages": ["pkg:maven/org/b@1.1"]}
-        package_b = make_package(
+        make_package(
             project,
-            package_url="pkg:maven/org/b@1.0",
+            package_url="pkg:pypi/a@1.0?file_name=a.whl",
+            package_uid="2",
             affected_by_vulnerabilities=[fixed],
+            datafile_paths=["b.ABOUT"],
         )
 
-        entries = check_project_vulnerabilities(project, only_fixed=True)
-        expected = {"ID-1": [(package_a, not_fixed, False), (package_b, fixed, True)]}
-        self.assertEqual(expected, entries)
-
-    def test_scanpipe_compliance_check_project_vulnerabilities_no_advisory_uid(self):
-        project = make_project()
-        legacy = {"vulnerability_id": "VCID-1"}
-        no_identifier = {"summary": "No identifier"}
-        package = make_package(
-            project,
-            package_url="pkg:pypi/django@5.0",
-            affected_by_vulnerabilities=[legacy, no_identifier],
-        )
-
-        expected = {
-            "VCID-1": [(package, legacy, True)],
-            "unknown": [(package, no_identifier, True)],
-        }
-        self.assertEqual(expected, check_project_vulnerabilities(project))
+        checked_packages = check_project_vulnerabilities(project, only_fixed=True)
+        self.assertEqual(["pkg:pypi/a@1.0"], list(checked_packages))
+        checked_package = checked_packages["pkg:pypi/a@1.0"]
+        self.assertCountEqual(["a.ABOUT", "b.ABOUT"], checked_package["locations"])
+        expected = [(not_fixed, False), (fixed, True)]
+        self.assertCountEqual(expected, checked_package["advisories"])

@@ -21,7 +21,6 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import argparse
-import re
 import sys
 
 from django.core.management.base import CommandError
@@ -29,8 +28,10 @@ from django.core.management.base import CommandError
 from scanpipe.management.commands import ProjectCommand
 from scanpipe.pipes.compliance import SSVC_DECISIONS
 from scanpipe.pipes.compliance import check_project_vulnerabilities
-from scanpipe.pipes.compliance import get_ssvc_decision
-from scanpipe.pipes.compliance import get_vulnerability_score
+from scanpipe.pipes.vulnerability_report import DETAIL_LABELS
+from scanpipe.pipes.vulnerability_report import get_markdown_report
+from scanpipe.pipes.vulnerability_report import get_report_packages
+from scanpipe.pipes.vulnerability_report import get_text_report
 
 SCORE_LABELS = {
     "risk_score": "risk score",
@@ -141,6 +142,14 @@ class Command(ProjectCommand):
                 "provided `--min-*` options. They fail the check by default."
             ),
         )
+        parser.add_argument(
+            "--markdown",
+            action="store_true",
+            help=(
+                "Also write the report in Markdown on the standard output, such as for "
+                "a GitHub job summary. The text report is on the standard error."
+            ),
+        )
 
     def handle(self, *args, **options):
         super().handle(*args, **options)
@@ -164,7 +173,7 @@ class Command(ProjectCommand):
             )
         self.check_package_types(package_types)
 
-        entries_by_advisory = check_project_vulnerabilities(
+        checked_packages = check_project_vulnerabilities(
             project=self.project,
             package_types=package_types,
             excluded_package_types=excluded_package_types,
@@ -174,21 +183,18 @@ class Command(ProjectCommand):
             exclude_unreachable=options["exclude_unreachable"],
             ignore_unscored=options["ignore_unscored"],
         )
+        packages = get_report_packages(checked_packages)
+        has_failing_vulnerability = any(
+            vulnerability.is_failing
+            for package in packages
+            for vulnerability in package.vulnerabilities
+        )
 
-        failing = {}
-        others = {}
-        for advisory_uid, entries in entries_by_advisory.items():
-            has_failing_entry = any(is_failing for _, _, is_failing in entries)
-            section = failing if has_failing_entry else others
-            section[advisory_uid] = entries
-
-        if not failing:
+        if not has_failing_vulnerability:
             self.check_pipeline_executed()
 
-        if self.verbosity > 0:
-            self.write_report(failing, others)
-
-        sys.exit(1 if failing else 0)
+        self.write_reports(packages, min_scores, options)
+        sys.exit(1 if has_failing_vulnerability else 0)
 
     def check_package_types(self, package_types):
         """Raise an error when none of the ``package_types`` is in the project."""
@@ -228,55 +234,58 @@ class Command(ProjectCommand):
                 "executed again, as another pipeline was added after it."
             )
 
-    def write_report(self, failing, others):
-        """Write the failing vulnerabilities first, followed by the other ones."""
-        if not failing and not others:
-            self.stdout.write("No vulnerabilities found")
-            return
+    def write_reports(self, packages, min_scores, options):
+        """Write the text report, and the Markdown one when requested."""
+        if not packages:
+            text_report = "No vulnerabilities found"
+            markdown_report = f"## {text_report}"
+        else:
+            show_all = self.verbosity > 1
+            report_options = {
+                "packages": packages,
+                "criteria": self.get_criteria_label(min_scores, options),
+                "detail_fields": self.get_detail_fields(min_scores, options),
+                "show_all": show_all,
+            }
+            text_report = get_text_report(**report_options)
+            markdown_report = get_markdown_report(**report_options)
 
-        total = len(failing) + len(others)
-        self.stderr.write(f"Failing vulnerabilities: {len(failing)} of {total}")
-        self.write_vulnerabilities(failing)
+        if self.verbosity > 0:
+            self.stderr.write(text_report)
+        if options["markdown"]:
+            self.stdout.write(markdown_report)
 
-        if others:
-            self.stderr.write(f"Other vulnerabilities: {len(others)}")
-            self.write_vulnerabilities(others)
+    def get_detail_fields(self, min_scores, options):
+        """Return the fields used by the criteria, or all of them when verbose."""
+        if self.verbosity > 1:
+            return list(DETAIL_LABELS)
 
-    def write_vulnerabilities(self, entries_by_advisory):
-        for advisory_uid, entries in entries_by_advisory.items():
-            self.write_line(f"- {advisory_uid}")
-            has_failing_entry = any(is_failing for _, _, is_failing in entries)
-
-            for affected_object, vulnerability, is_failing in entries:
-                is_excluded = has_failing_entry and not is_failing
-                excluded_label = " (not failing)" if is_excluded else ""
-                self.write_line(f"  > {affected_object}{excluded_label}")
-                self.write_line(f"    {self.get_details(vulnerability)}")
-
-    def write_line(self, line):
-        """Write the ``line`` without control characters and CI logging commands."""
-        # The values can come from a scanned file. A "##vso[" or "##[" prefix is a
-        # command for the CI services, anywhere in a line.
-        escaped_line = line.encode("unicode_escape").decode("ascii")
-        self.stderr.write(re.sub("#(?=#)", "# ", escaped_line))
+        used_fields = set(min_scores)
+        if options["min_ssvc_decision"]:
+            used_fields.add("ssvc_decision")
+        if options["exclude_unreachable"]:
+            used_fields.add("reachable")
+        return [field_name for field_name in DETAIL_LABELS if field_name in used_fields]
 
     @staticmethod
-    def get_details(vulnerability):
-        """Return the values of the ``vulnerability`` used by the criteria."""
-        details = [
-            f"{label}: {get_vulnerability_score(vulnerability, field_name) or 'none'}"
-            for field_name, label in SCORE_LABELS.items()
+    def get_criteria_label(min_scores, options):
+        """Return a description of the provided criteria."""
+        criteria = [
+            f"{SCORE_LABELS[field_name]} >= {min_score:g}"
+            for field_name, min_score in min_scores.items()
         ]
-        details.append(f"SSVC decision: {get_ssvc_decision(vulnerability) or 'none'}")
+        if min_ssvc_decision := options["min_ssvc_decision"]:
+            criteria.append(f"SSVC decision >= {min_ssvc_decision}")
+        if criteria:
+            unscored_status = "ignored" if options["ignore_unscored"] else "included"
+            criteria.append(f"unscored {unscored_status}")
+        if options["only_fixed"]:
+            criteria.append("unfixed ignored")
+        if options["exclude_unreachable"]:
+            criteria.append("unreachable ignored")
+        if package_types := options["package_types"]:
+            criteria.append(f"only {' '.join(package_types)} packages")
+        if excluded_package_types := options["excluded_package_types"]:
+            criteria.append(f"{' '.join(excluded_package_types)} packages excluded")
 
-        if is_reachable := vulnerability.get("is_reachable"):
-            details.append(f"reachable: {is_reachable}")
-
-        fixed_by_packages = vulnerability.get("fixed_by_packages")
-        if fixed_by_packages is None:
-            fixed_by = "unknown"
-        else:
-            fixed_by = " ".join(fixed_by_packages) or "none"
-        details.append(f"fixed by: {fixed_by}")
-
-        return ", ".join(details)
+        return ", ".join(criteria) or "any vulnerability"

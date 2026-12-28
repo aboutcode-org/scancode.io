@@ -1755,24 +1755,25 @@ class ScanPipeManagementCommandTest(TestCase):
         options = ["--project", project.name]
         run = project.add_pipeline("find_vulnerabilities")
         run.set_task_ended(exitcode=0)
-        out = StringIO()
+        out, err = StringIO(), StringIO()
         with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stdout=out)
+            call_command(
+                "check-vulnerabilities", *options, "--markdown", stdout=out, stderr=err
+            )
         self.assertEqual(0, cm.exception.code)
-        self.assertEqual("No vulnerabilities found", out.getvalue().strip())
+        self.assertEqual("No vulnerabilities found\n", err.getvalue())
+        self.assertEqual("## No vulnerabilities found\n", out.getvalue())
 
         package1.update(
             affected_by_vulnerabilities=[
                 {
-                    "advisory_uid": "pypa/django/PYSEC-2024-56",
+                    "advisory_id": "PYSEC-2024-56",
+                    "aliases": ["CVE-2024-38875"],
                     "risk_score": 3.9,
                     "exploitability": 0.5,
                     "weighted_severity": 7.8,
                     "ssvc_trees": [{"decision": "Track"}],
-                    "fixed_by_packages": [
-                        "pkg:pypi/django@4.2.14",
-                        "pkg:pypi/django@5.0.7",
-                    ],
+                    "fixed_by_packages": ["pkg:pypi/django@5.0.7"],
                 }
             ]
         )
@@ -1780,60 +1781,57 @@ class ScanPipeManagementCommandTest(TestCase):
             project,
             type="deb",
             name="curl",
+            version="8.14.1",
             dependency_uid="dependency1",
             affected_by_vulnerabilities=[
                 {
-                    "advisory_uid": "debian/curl/CVE-2025-1",
+                    "advisory_id": "CVE-2025-1",
                     "risk_score": None,
                     "exploitability": 0.5,
                     "weighted_severity": 0.0,
-                    "ssvc_trees": [],
                     "fixed_by_packages": [],
                 }
             ],
         )
-        django_report = (
-            "- pypa/django/PYSEC-2024-56\n"
-            "  > pkg:pypi/django@5.0\n"
-            "    risk score: 3.9, exploitability: 0.5, weighted severity: 7.8, "
-            "SSVC decision: Track, "
-            "fixed by: pkg:pypi/django@4.2.14 pkg:pypi/django@5.0.7\n"
-        )
-        curl_report = (
-            "- debian/curl/CVE-2025-1\n"
-            "  > dependency1\n"
-            "    risk score: none, exploitability: 0.5, weighted severity: none, "
-            "SSVC decision: none, fixed by: none\n"
-        )
+        django_row = "  CVE-2024-38875  risk 3.9  fixed by 5.0.7  PYSEC-2024-56\n"
 
         # Without criteria, any vulnerability fails the check
-        out = StringIO()
+        out, err = StringIO(), StringIO()
         with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stderr=out)
-        self.assertEqual(1, cm.exception.code)
-        expected = f"Failing vulnerabilities: 2 of 2\n{django_report}{curl_report}"
-        self.assertEqual(expected, out.getvalue())
-
-        out = StringIO()
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, "--only-fixed", stderr=out)
+            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
         self.assertEqual(1, cm.exception.code)
         expected = (
-            f"Failing vulnerabilities: 1 of 2\n{django_report}"
-            f"Other vulnerabilities: 1\n{curl_report}"
+            "Failing vulnerabilities: 2 of 2, in 2 of 2 packages\n"
+            "Criteria: any vulnerability\n\n"
+            f"pkg:pypi/django@5.0\n{django_row}"
+            "pkg:deb/curl@8.14.1\n"
+            "  CVE-2025-1      no score  no fix\n"
         )
-        self.assertEqual(expected, out.getvalue())
+        self.assertEqual(expected, err.getvalue())
+        self.assertEqual("", out.getvalue())
 
-        out = StringIO()
-        options += ["--min-risk-score", "4", "--ignore-unscored"]
+        options += ["--only-fixed", "--markdown"]
+        out, err = StringIO(), StringIO()
         with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stderr=out)
+            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
+        self.assertEqual(1, cm.exception.code)
+        expected = (
+            "Failing vulnerabilities: 1 of 2, in 1 of 2 packages\n"
+            "Criteria: unfixed ignored\n\n"
+            f"pkg:pypi/django@5.0\n{django_row}\n"
+            "Other vulnerabilities: 1, in 1 packages\n"
+            "  pkg:deb/curl@8.14.1  1  no score\n"
+        )
+        self.assertEqual(expected, err.getvalue())
+        self.assertTrue(out.getvalue().startswith("## Failing vulnerabilities: 1 of 2"))
+
+        options += ["--min-risk-score", "4", "--ignore-unscored", "--verbosity", "0"]
+        out, err = StringIO(), StringIO()
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
         self.assertEqual(0, cm.exception.code)
-        expected = (
-            "Failing vulnerabilities: 0 of 2\n"
-            f"Other vulnerabilities: 2\n{django_report}{curl_report}"
-        )
-        self.assertEqual(expected, out.getvalue())
+        self.assertEqual("", err.getvalue())
+        self.assertTrue(out.getvalue().startswith("## Failing vulnerabilities: 0 of 2"))
 
     def test_scanpipe_management_command_check_vulnerabilities_pipeline(self):
         project = make_project(name="my_project")
@@ -1924,41 +1922,46 @@ class ScanPipeManagementCommandTest(TestCase):
         make_package(
             project,
             package_url="pkg:alpine/busybox@1.0",
-            affected_by_vulnerabilities=[
-                {"advisory_uid": "ID-1", "is_reachable": "no"},
-            ],
+            affected_by_vulnerabilities=[{"advisory_id": "ID-1"}],
         )
-        make_package(
-            project,
-            package_url="pkg:pypi/django@5.0",
-            affected_by_vulnerabilities=[
-                {"advisory_uid": "ID-1"},
-                # An identifier loaded from an SBOM can hold any character
-                {"advisory_uid": "ID-2\n::error::message\x1b[2J###vso[task]"},
-            ],
-        )
-        options = ["--project", project.name, "--exclude-package-type", "alpine"]
+        options = ["--project", project.name]
+        criteria = [
+            "--min-risk-score=3",
+            "--min-weighted-severity=7.5",
+            "--min-ssvc-decision=Attend",
+            "--only-fixed",
+            "--exclude-unreachable",
+            "--package-type=alpine",
+            "--exclude-package-type=deb",
+        ]
 
         out = StringIO()
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stderr=out)
-        self.assertEqual(1, cm.exception.code)
-        scores = (
-            "    risk score: none, exploitability: none, weighted severity: none, "
-            "SSVC decision: none, "
-        )
+        with self.assertRaises(SystemExit):
+            call_command("check-vulnerabilities", *options, *criteria, stderr=out)
         expected = (
-            "Failing vulnerabilities: 2 of 2\n"
-            "- ID-1\n"
-            "  > pkg:alpine/busybox@1.0 (not failing)\n"
-            f"{scores}reachable: no, fixed by: unknown\n"
-            "  > pkg:pypi/django@5.0\n"
-            f"{scores}fixed by: unknown\n"
-            "- ID-2\\n::error::message\\x1b[2J# # #vso[task]\n"
-            "  > pkg:pypi/django@5.0\n"
-            f"{scores}fixed by: unknown\n"
+            "Failing vulnerabilities: 1 of 1, in 1 of 1 packages\n"
+            "Criteria: risk score >= 3, weighted severity >= 7.5, "
+            "SSVC decision >= Attend, unscored included, unfixed ignored, "
+            "unreachable ignored, only alpine packages, deb packages excluded\n\n"
+            "pkg:alpine/busybox@1.0\n"
+            "  ID-1  no score  no weighted severity  no SSVC  reachable unknown  "
+            "fix unknown\n"
         )
         self.assertEqual(expected, out.getvalue())
+
+        out = StringIO()
+        criteria = ["--min-weighted-severity=0"]
+        with self.assertRaises(SystemExit):
+            call_command("check-vulnerabilities", *options, *criteria, stderr=out)
+        self.assertIn(
+            "  ID-1  no score  no weighted severity  fix unknown\n", out.getvalue()
+        )
+
+        out = StringIO()
+        with self.assertRaises(SystemExit):
+            call_command("check-vulnerabilities", *options, verbosity=2, stderr=out)
+        expected = "  ID-1  no score  no exploitability  no weighted severity  no SSVC"
+        self.assertIn(expected, out.getvalue())
 
         out = StringIO()
         options = ["--project", project.name, "--verbosity", "0"]

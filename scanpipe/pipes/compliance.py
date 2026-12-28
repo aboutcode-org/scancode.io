@@ -29,6 +29,7 @@ from scanpipe.models import PACKAGE_URL_FIELDS
 from scanpipe.models import ComplianceAlertMixin
 from scanpipe.pipes import flag
 from scanpipe.pipes import scancode
+from scanpipe.pipes.vulnerablecode import get_plain_purl
 
 """
 A common compliance pattern for images is to store known licenses in a /licenses
@@ -139,6 +140,12 @@ def get_project_compliance_alerts(project, fail_level="error"):
 SSVC_DECISIONS = ["Track", "Track*", "Attend", "Act"]
 
 
+def get_highest(values, ordered_values):
+    """Return the last of the ``ordered_values`` that is in ``values``."""
+    known_values = [value for value in ordered_values if value in values]
+    return known_values[-1] if known_values else ""
+
+
 def get_vulnerability_score(vulnerability, field_name):
     """Return the score as a float, 0 when there is no value."""
     # VulnerableCode provides strings for the packages with many vulnerabilities.
@@ -152,8 +159,7 @@ def get_ssvc_decision(vulnerability):
         vulnerability.get("ssvc_trees") or vulnerability.get("related_ssvc_trees") or []
     )
     decisions = {ssvc_tree.get("decision") for ssvc_tree in ssvc_trees}
-    known_decisions = [decision for decision in SSVC_DECISIONS if decision in decisions]
-    return known_decisions[-1] if known_decisions else ""
+    return get_highest(decisions, SSVC_DECISIONS)
 
 
 def is_failing_vulnerability(
@@ -196,31 +202,38 @@ def is_failing_vulnerability(
 def check_project_vulnerabilities(
     project, package_types=None, excluded_package_types=None, **criteria
 ):
-    """Return the ``(object, vulnerability, is_failing)`` entries by advisory."""
-    entries_by_advisory = defaultdict(list)
-    vulnerable_objects = chain(
-        project.discoveredpackages.vulnerable_ordered(),
-        project.discovereddependencies.vulnerable_ordered(),
+    """Return the ``locations`` and checked ``advisories`` of each vulnerable PURL."""
+    packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
+    dependencies = project.discovereddependencies.vulnerable_ordered(
+        extra=["datafile_resource__path"]
+    ).select_related("datafile_resource")
+    located_objects = chain(
+        ((package, package.datafile_paths[:1]) for package in packages),
+        ((dependency, [dependency.datafile_path]) for dependency in dependencies),
     )
 
-    # The scores and fixes of an advisory can differ between the affected objects.
-    for affected_object in vulnerable_objects:
+    checked_packages = {}
+    for affected_object, locations in located_objects:
         object_type = affected_object.type
         is_checked_type = (
             not package_types or object_type in package_types
         ) and object_type not in (excluded_package_types or [])
 
+        # The qualifiers and subpath are ignored by the vulnerabilities lookup.
+        package_url = affected_object.package_url
+        label = get_plain_purl(package_url) if package_url else str(affected_object)
+        checked_package = checked_packages.setdefault(
+            label, {"locations": {}, "advisories": []}
+        )
+
+        for location in locations:
+            if location:
+                checked_package["locations"][location] = None
+
         for vulnerability in affected_object.affected_by_vulnerabilities:
-            # The inventories exported before v38 only have a vulnerability_id.
-            advisory_uid = (
-                vulnerability.get("advisory_uid")
-                or vulnerability.get("vulnerability_id")
-                or "unknown"
-            )
             is_failing = is_checked_type and is_failing_vulnerability(
                 vulnerability, **criteria
             )
-            entry = (affected_object, vulnerability, is_failing)
-            entries_by_advisory[advisory_uid].append(entry)
+            checked_package["advisories"].append((vulnerability, is_failing))
 
-    return dict(entries_by_advisory)
+    return checked_packages
