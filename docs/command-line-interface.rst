@@ -60,6 +60,7 @@ ScanPipe's own commands are listed under the ``[scanpipe]`` section::
       archive-project
       batch-create
       check-compliance
+      check-vulnerabilities
       create-project
       create-user
       delete-project
@@ -621,6 +622,79 @@ Optional arguments:
 - ``--fail-on-vulnerabilities`` Exit with a non-zero status if known vulnerabilities
   are detected in discovered packages and dependencies.
   Requires the ``find_vulnerabilities`` pipeline to be executed beforehand.
+  See :ref:`cli_check_vulnerabilities` to choose which vulnerabilities fail the check.
+
+
+.. _cli_check_vulnerabilities:
+
+`$ scanpipe check-vulnerabilities --project PROJECT`
+----------------------------------------------------
+
+Check for known vulnerabilities in the discovered packages and dependencies of a
+Project.
+Exit with a non-zero status if at least one vulnerability matches **all** the provided
+criteria. Without criteria, any vulnerability matches.
+Requires the ``find_vulnerabilities`` pipeline to be executed beforehand: the check does
+not pass without a successful execution, after the pipelines that discover the packages.
+
+All the vulnerabilities are reported in the output, with their scores and the versions
+fixing them, starting with the ones that fail the check.
+
+Optional arguments:
+
+- ``--min-risk-score SCORE`` Fail only on a risk score of at least this value, from 0
+  to 10. The risk score is the weighted severity multiplied by the exploitability: it
+  cannot exceed 5 with an exploitability of 0.5.
+
+- ``--min-exploitability SCORE`` Fail only on an exploitability of at least this value:
+  0.5 (no known exploit), 1 (exploit script published), or 2 (known exploit, or high
+  probability of exploitation).
+
+- ``--min-weighted-severity SCORE`` Fail only on a weighted severity of at least this
+  value, from 0 to 10.
+
+- ``--min-ssvc-decision {Track,Track*,Attend,Act}`` Fail only on an SSVC decision of at
+  least this priority. Quote the ``"Track*"`` value in a shell.
+
+- ``--only-fixed`` Do not fail on the vulnerabilities without a fixed version available.
+  They still fail the check when the fixes are unknown, for example when loaded from an
+  SBOM. For system packages, the fixed version can belong to another release of the
+  distribution.
+
+- ``--exclude-unreachable`` Do not fail on the vulnerabilities reported as not reachable.
+  Requires the ``analyze_symbols_reachability`` pipeline to be executed beforehand.
+
+- ``--package-type TYPE`` Fail only on the packages and dependencies of this PURL type,
+  such as ``pypi``. This option can be provided multiple times. At least one of the
+  types must be in the project.
+
+- ``--exclude-package-type TYPE`` Do not fail on the packages and dependencies of this
+  PURL type, such as ``deb``. This option can be provided multiple times.
+
+- ``--ignore-unscored`` Do not fail on the vulnerabilities without a value for one of
+  the provided ``--min-*`` options.
+
+.. note::
+    Some vulnerabilities do not have any severity, which is common for the system
+    packages of a Docker image. They fail the check by default, whatever the
+    ``--min-risk-score`` and ``--min-weighted-severity`` values, so they are not silently
+    skipped. Use ``--ignore-unscored`` to change this.
+    Their exploitability is available, and is 0.5 when there is no known exploit.
+
+Example usage:
+
+1. Fail on the application packages of a Docker image, whatever the system packages::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --exclude-package-type deb
+
+2. Fail on the system packages with a fixed version available::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --package-type deb --only-fixed
+
+3. Fail when an exploit is published or known::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --min-exploitability 1
+
 
 `$ scanpipe archive-project --project PROJECT`
 ----------------------------------------------
