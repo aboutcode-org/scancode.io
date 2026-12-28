@@ -45,6 +45,7 @@ from scanpipe.pipes import scancode
 from scanpipe.pipes import symbols
 from scanpipe.pipes.input import copy_input
 from scanpipe.pipes.input import copy_inputs
+from scanpipe.tests import make_package
 from scanpipe.tests import make_resource_directory
 from scanpipe.tests import make_resource_file
 from scanpipe.tests import package_data1
@@ -338,6 +339,57 @@ class ScanPipeD2DPipesTest(TestCase):
         d2d.flag_processed_archives(self.project1)
         to_archive_embedded.refresh_from_db()
         self.assertEqual("", to_archive_embedded.status)
+
+    def test_scanpipe_pipes_d2d_flag_processed_archives_sibling_prefix(self):
+        never_extracted = make_resource_file(
+            self.project1, path="to/evil.jar", is_archive=True
+        )
+        make_resource_file(
+            self.project1, path="to/evil.jar-extract.txt", status=flag.MAPPED
+        )
+        make_resource_file(
+            self.project1, path="to/evil.jar-extract2/file.txt", status=flag.MAPPED
+        )
+
+        # A file located at the extraction path makes the extraction fail
+        failed_extraction = make_resource_file(
+            self.project1, path="to/failed.jar", is_archive=True
+        )
+        make_resource_file(
+            self.project1,
+            path="to/failed.jar-extract",
+            status=flag.IGNORED_EMPTY_FILE,
+        )
+
+        processed = make_resource_file(
+            self.project1, path="to/processed.jar", is_archive=True
+        )
+        make_resource_file(
+            self.project1, path="to/processed.jar-extract/file.txt", status=flag.MAPPED
+        )
+        make_resource_file(self.project1, path="to/processed.jar-extract.txt")
+        make_resource_file(self.project1, path="to/processed.jar-extract2/file.txt")
+
+        # An archive without content is extracted as an empty directory
+        extracted_empty = make_resource_file(
+            self.project1, path="to/empty.jar", is_archive=True
+        )
+        make_resource_directory(
+            self.project1,
+            path="to/empty.jar-extract",
+            status=flag.IGNORED_DIRECTORY,
+        )
+
+        d2d.flag_processed_archives(self.project1)
+
+        never_extracted.refresh_from_db()
+        self.assertEqual("", never_extracted.status)
+        failed_extraction.refresh_from_db()
+        self.assertEqual("", failed_extraction.status)
+        processed.refresh_from_db()
+        self.assertEqual(flag.ARCHIVE_PROCESSED, processed.status)
+        extracted_empty.refresh_from_db()
+        self.assertEqual(flag.ARCHIVE_PROCESSED, extracted_empty.status)
 
     def test_scanpipe_pipes_d2d_map_java_to_class(self):
         from1 = make_resource_file(
@@ -2276,6 +2328,39 @@ class ScanPipeD2DPipesTest(TestCase):
 
         self.assertEqual(2, package1_resource_count)
         self.assertEqual(0, package2_resource_count)
+
+    def test_scanpipe_pipes_d2d_match_purldb_resources_post_process_sibling(self):
+        matched = flag.MATCHED_TO_PURLDB_RESOURCE
+        make_resource_directory(self.project1, "to/a.jar-extract")
+        foo = make_resource_file(
+            self.project1, "to/a.jar-extract/foo.class", status=matched
+        )
+        bar = make_resource_file(
+            self.project1, "to/a.jar-extract/bar.class", status=matched
+        )
+        sibling_foo = make_resource_file(
+            self.project1, "to/a.jar-extract2/foo.class", status=matched
+        )
+        sibling_baz = make_resource_file(
+            self.project1, "to/a.jar-extract2/baz.class", status=matched
+        )
+
+        # Best match for a.jar-extract/ with 2 resources, against 1 for the sibling
+        # package, unless the content of a.jar-extract2/ is counted.
+        package = make_package(self.project1, "pkg:maven/org/a@1.0")
+        package.add_resources([foo, bar])
+        sibling_package = make_package(self.project1, "pkg:maven/org/a@2.0")
+        sibling_package.add_resources([foo, sibling_foo, sibling_baz])
+
+        d2d.match_purldb_resources_post_process(self.project1)
+
+        self.assertQuerySetEqual(
+            [bar, foo], package.codebase_resources.order_by("path")
+        )
+        self.assertQuerySetEqual(
+            [sibling_baz, sibling_foo],
+            sibling_package.codebase_resources.order_by("path"),
+        )
 
     def test_scanpipe_pipes_d2d_map_elfs(self):
         input_dir = self.project1.input_path
