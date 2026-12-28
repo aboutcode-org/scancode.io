@@ -159,7 +159,8 @@ def get_identifiers(advisory):
         or advisory.get("vulnerability_id")
         or "unknown"
     )
-    return [main_identifier, *(advisory.get("aliases") or [])]
+    # Some are prefixed for the packages with many vulnerabilities: "linux/CVE-1".
+    return [main_identifier.split("/")[-1], *(advisory.get("aliases") or [])]
 
 
 def get_cve_identifiers(identifiers):

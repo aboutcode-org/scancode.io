@@ -400,13 +400,22 @@ class ScanPipeCompliancePipesTest(TestCase):
         cve1_github = {"advisory_id": "GHSA-1", "aliases": ["CVE-1"]}
         several_cves = {"advisory_id": "GHSA-2", "aliases": ["CVE-1", "CVE-2"]}
         cve2 = {"advisory_id": "CVE-2", "aliases": ["GHSA-2"]}
+        cve2_debian = {"advisory_id": "linux/CVE-2", "aliases": []}
         no_cve = {"advisory_uid": "A", "aliases": ["B"]}
         same_no_cve = {"vulnerability_id": "B", "aliases": ["A"]}
-        advisories = [cve1_pypa, several_cves, cve1_github, cve2, no_cve, same_no_cve]
+        advisories = [
+            cve1_pypa,
+            several_cves,
+            cve1_github,
+            cve2,
+            cve2_debian,
+            no_cve,
+            same_no_cve,
+        ]
         expected = [
             [cve1_pypa, cve1_github],
             [several_cves],
-            [cve2],
+            [cve2, cve2_debian],
             [no_cve, same_no_cve],
         ]
         self.assertEqual(expected, list(group_advisories(advisories).values()))
