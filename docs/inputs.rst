@@ -223,6 +223,11 @@ GitLab project in a subgroup, use the URL ending with ``.git``.
     unencrypted ``git://`` URLs, local paths, ``file://`` URLs, and repositories on a
     private or internal network address are refused.
 
+The Git submodules declared in the repository ``.gitmodules`` file are not fetched by default.
+Enable the ``fetch_git_submodules`` project setting, documented in
+:ref:`project_configuration`, to also fetch those submodules, including nested ones,
+each as a shallow clone.
+
 .. _inputs_authentication:
 
 Authentication

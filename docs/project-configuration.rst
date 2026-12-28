@@ -69,6 +69,8 @@ Content of a ``scancode-config.yml`` file:
      - VCID-q4q6-yfng-aaag
      - CVE-2024-27351
      - GHSA-vm8q-m57g-pff3
+    fetch_git_submodules: false
+
 
 See the following :ref:`project_configuration_settings` section for the details about
 each setting.
