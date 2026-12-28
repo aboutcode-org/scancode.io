@@ -806,11 +806,9 @@ class ScanPipeViewsTest(TestCase):
         expected = ["Dir", "Zdir", "a", "z", "a.txt", "z.txt"]
         self.assertEqual(expected, [path.name for path in codebase_root])
 
-    @mock.patch.object(
-        Project, "license_policies_enabled", new_callable=mock.PropertyMock
-    )
+    @mock.patch.object(Project, "get_license_policy_index")
     def test_scanpipe_views_project_details_compliance_panel_availability(
-        self, mock_license_policies_enabled
+        self, mock_get_license_policy_index
     ):
         url = self.project1.get_absolute_url()
         make_package(
@@ -820,11 +818,11 @@ class ScanPipeViewsTest(TestCase):
         )
 
         expected_url = reverse("project_compliance_panel", args=[self.project1.slug])
-        mock_license_policies_enabled.return_value = False
+        mock_get_license_policy_index.return_value = {}
         response = self.client.get(url)
         self.assertNotContains(response, expected_url)
 
-        mock_license_policies_enabled.return_value = True
+        mock_get_license_policy_index.return_value = {"mit": {}}
         response = self.client.get(url)
         self.assertContains(response, expected_url)
 
@@ -1902,6 +1900,23 @@ class ScanPipeViewsTest(TestCase):
         response = self.client.get(url)
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Policies file format error")
+
+    def test_scanpipe_views_invalid_compliance_alert_in_settings(self):
+        policies = (
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error"
+        )
+        project1 = make_project(settings={"policies": policies})
+
+        response = self.client.get(project1.get_absolute_url())
+        self.assertContains(response, "Invalid compliance_alert")
+        self.assertEqual(0, project1.projectmessages.count())
+
+        # The settings page stays available to fix the value.
+        response = self.client.get(reverse("project_settings", args=[project1.slug]))
+        self.assertContains(response, "compliance_alert: Error")
+
+        response = self.client.get(reverse("project_licenses", args=[project1.slug]))
+        self.assertEqual(200, response.status_code)
 
     def test_scanpipe_views_codebase_resource_details_get_matched_snippet_annotations(
         self,

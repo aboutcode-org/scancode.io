@@ -609,7 +609,8 @@ worksheet::
 -----------------------------------------------
 
 Check for compliance issues in Project.
-Exit with a non-zero status if compliance issues are present in the project.
+Exit with a non-zero status if compliance issues are present in the project,
+or if its license policies are invalid.
 The compliance alert indicates how the license expression complies with provided
 policies.
 

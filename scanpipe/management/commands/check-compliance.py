@@ -22,6 +22,9 @@
 
 import sys
 
+from django.core.exceptions import ValidationError
+from django.core.management.base import CommandError
+
 from scanpipe.management.commands import ProjectCommand
 from scanpipe.pipes.compliance import get_project_compliance_alerts
 
@@ -29,7 +32,8 @@ from scanpipe.pipes.compliance import get_project_compliance_alerts
 class Command(ProjectCommand):
     help = (
         "Check for compliance issues in Project. Exit with a non-zero status if "
-        "compliance issues are present in the project."
+        "compliance issues are present in the project, or if its license policies are "
+        "invalid. "
         "The compliance alert indicates how the license expression complies with "
         "provided policies."
     )
@@ -60,6 +64,8 @@ class Command(ProjectCommand):
         super().handle(*args, **options)
         exit_code = 0
 
+        self.check_policies()
+
         if self.check_compliance(options["fail_level"]):
             exit_code = 1
 
@@ -67,6 +73,18 @@ class Command(ProjectCommand):
             exit_code = 1
 
         sys.exit(exit_code)
+
+    def check_policies(self):
+        """Raise a CommandError if the license policies of the project are invalid."""
+        # The alerts are computed during the scan, only when the policies are valid:
+        # without this check, the project would be reported as compliant.
+        try:
+            self.project.get_license_policy_index()
+        except ValidationError as error:
+            raise CommandError(
+                f"Invalid policies: {' '.join(error.messages)}\n"
+                "Fix the policies, reset the project, and run its pipelines again."
+            )
 
     def check_compliance(self, fail_level):
         alerts = get_project_compliance_alerts(self.project, fail_level)

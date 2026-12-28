@@ -894,6 +894,35 @@ class ScanPipeModelsTest(TestCase):
             expected_index_from_env, self.project1.get_license_policy_index()
         )
 
+    def test_scanpipe_models_license_policies_enabled_invalid_policies(self):
+        policies_file = self.project1.input_path / "policies.yml"
+        policies_file.write_text(
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error\n"
+        )
+
+        # The scan results are saved, without a compliance alert.
+        with patch.object(
+            self.project1,
+            "get_license_policy_index",
+            side_effect=self.project1.get_license_policy_index,
+        ) as mock_get_index:
+            make_resource_file(self.project1, path="file1")
+            resource2 = make_resource_file(self.project1, path="file2")
+            resource2.set_scan_results(
+                {"detected_license_expression": "gpl-3.0 AND mit"}
+            )
+        mock_get_index.assert_called_once()
+        resource2.refresh_from_db()
+        self.assertEqual("gpl-3.0 AND mit", resource2.detected_license_expression)
+        self.assertEqual("", resource2.compliance_alert)
+
+        # The error is reported once, also for another instance of the project.
+        project = Project.objects.get(uuid=self.project1.uuid)
+        self.assertFalse(project.license_policies_enabled)
+        message = project.projectmessages.get()
+        self.assertEqual("error", message.severity)
+        self.assertIn("Invalid compliance_alert", message.description)
+
     def test_scanpipe_models_license_policies_enabled(self):
         resource1 = make_resource_file(self.project1, path="example")
         package1 = make_package(self.project1, "pkg:type/a")

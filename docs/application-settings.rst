@@ -234,7 +234,7 @@ A valid policies file is required to enable compliance-related features.
 
 - Licenses are referenced by the ``license_key``.
 - A Policy is defined with ``label`` and ``compliance_alert``.
-- The ``compliance_alert`` accepts 3 values: '' for an empty string, warning, and error.
+- The ``compliance_alert`` accepts the values listed in :ref:`policies`.
 
 .. note::
     When the policy feature is enabled, the ``compliance_alert`` values are
