@@ -37,6 +37,7 @@ from packagedcode import plugin_package
 from aboutcode.pipeline import LoopProgress
 from scanpipe import pipes
 from scanpipe.pipes import flag
+from scanpipe.pipes import scancode
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,10 @@ def has_hash_diff(install_file, codebase_resource):
 
 def package_getter(root_dir, **kwargs):
     """Return installed package objects."""
-    packages = plugin_package.get_installed_packages(root_dir)
+    # No CPU to keep available: the main process only collects the results.
+    # At least one worker: it isolates the parsers and enforces their timeout.
+    max_workers = max(scancode.get_max_workers(keep_available=0), 1)
+    packages = plugin_package.get_installed_packages(root_dir, processes=max_workers)
     for package in packages:
         yield package.purl, package
 

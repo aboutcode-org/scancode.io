@@ -209,6 +209,26 @@ class ScanPipeRootfsPipesTest(TestCase):
         self.assertEqual("ignored-media-file", resource2.status)
         self.assertEqual("", resource3.status)
 
+    @mock.patch("scanpipe.pipes.scancode.get_max_workers")
+    @mock.patch("scanpipe.pipes.rootfs.plugin_package.get_installed_packages")
+    def test_scanpipe_pipes_rootfs_package_getter_processes(
+        self, mock_get_installed_packages, mock_get_max_workers
+    ):
+        package = PackageWithResources(type="deb", name="curl", version="1.0")
+        mock_get_installed_packages.return_value = [package]
+        mock_get_max_workers.return_value = 4
+
+        packages = list(rootfs.package_getter("/layer"))
+
+        self.assertEqual([("pkg:deb/curl@1.0", package)], packages)
+        mock_get_max_workers.assert_called_once_with(keep_available=0)
+        mock_get_installed_packages.assert_called_once_with("/layer", processes=4)
+
+        # Multiprocessing disabled in the settings
+        mock_get_max_workers.return_value = -1
+        list(rootfs.package_getter("/layer"))
+        mock_get_installed_packages.assert_called_with("/layer", processes=1)
+
     @mock.patch("scanpipe.pipes.rootfs.RootFs.get_installed_packages")
     def test_scanpipe_pipes_rootfs_scan_rootfs_for_system_packages(
         self, mock_get_installed_packages
