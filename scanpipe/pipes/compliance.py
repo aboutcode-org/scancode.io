@@ -146,8 +146,7 @@ SCORE_FIELDS = ["risk_score", "exploitability", "weighted_severity"]
 
 def get_highest(values, ordered_values):
     """Return the last of the ``ordered_values`` that is in ``values``."""
-    known_values = set(values).intersection(ordered_values)
-    return max(known_values, key=ordered_values.index, default="")
+    return next((value for value in reversed(ordered_values) if value in values), "")
 
 
 def get_identifiers(advisory):
@@ -247,9 +246,8 @@ def is_failing_vulnerability(
         ssvc_decision = vulnerability["ssvc_decision"]
         if not ssvc_decision:
             return not ignore_unscored
-        return (
-            ssvc_decision in SSVC_DECISIONS[SSVC_DECISIONS.index(min_ssvc_decision) :]
-        )
+        get_priority = SSVC_DECISIONS.index
+        return get_priority(ssvc_decision) >= get_priority(min_ssvc_decision)
 
     return True
 

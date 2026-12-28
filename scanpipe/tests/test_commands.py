@@ -1748,21 +1748,24 @@ class ScanPipeManagementCommandTest(TestCase):
         )
         self.assertEqual(expected, out_value)
 
+    def check_vulnerabilities(self, project, *options):
+        """Return the exit code and both outputs of ``check-vulnerabilities``."""
+        out, err = StringIO(), StringIO()
+        options = ["--project", project.name, *options]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
+        return cm.exception.code, out.getvalue(), err.getvalue()
+
     def test_scanpipe_management_command_check_vulnerabilities(self):
         project = make_project(name="my_project")
         package1 = make_package(project, package_url="pkg:pypi/django@5.0")
 
-        options = ["--project", project.name]
         run = project.add_pipeline("find_vulnerabilities")
         run.set_task_ended(exitcode=0)
-        out, err = StringIO(), StringIO()
-        with self.assertRaises(SystemExit) as cm:
-            call_command(
-                "check-vulnerabilities", *options, "--markdown", stdout=out, stderr=err
-            )
-        self.assertEqual(0, cm.exception.code)
-        self.assertEqual("No vulnerabilities found\n", err.getvalue())
-        self.assertEqual("## No vulnerabilities found\n", out.getvalue())
+        exit_code, out, err = self.check_vulnerabilities(project, "--markdown")
+        self.assertEqual(0, exit_code)
+        self.assertEqual("No vulnerabilities found\n", err)
+        self.assertEqual("## No vulnerabilities found\n", out)
 
         package1.update(
             affected_by_vulnerabilities=[
@@ -1796,10 +1799,8 @@ class ScanPipeManagementCommandTest(TestCase):
         django_row = "  CVE-2024-38875  risk 3.9  fixed by 5.0.7  PYSEC-2024-56\n"
 
         # Without criteria, any vulnerability fails the check
-        out, err = StringIO(), StringIO()
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
-        self.assertEqual(1, cm.exception.code)
+        exit_code, out, err = self.check_vulnerabilities(project)
+        self.assertEqual(1, exit_code)
         expected = (
             "Failing vulnerabilities: 2 of 2, in 2 of 2 packages\n"
             "Criteria: any vulnerability\n\n"
@@ -1807,14 +1808,12 @@ class ScanPipeManagementCommandTest(TestCase):
             "pkg:deb/curl@8.14.1\n"
             "  CVE-2025-1      no score  no fix\n"
         )
-        self.assertEqual(expected, err.getvalue())
-        self.assertEqual("", out.getvalue())
+        self.assertEqual(expected, err)
+        self.assertEqual("", out)
 
-        options += ["--only-fixed", "--markdown"]
-        out, err = StringIO(), StringIO()
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
-        self.assertEqual(1, cm.exception.code)
+        options = ["--only-fixed", "--markdown"]
+        exit_code, out, err = self.check_vulnerabilities(project, *options)
+        self.assertEqual(1, exit_code)
         expected = (
             "Failing vulnerabilities: 1 of 2, in 1 of 2 packages\n"
             "Criteria: unfixed ignored\n\n"
@@ -1822,59 +1821,53 @@ class ScanPipeManagementCommandTest(TestCase):
             "Other vulnerabilities: 1, in 1 packages\n"
             "  pkg:deb/curl@8.14.1  1  no score\n"
         )
-        self.assertEqual(expected, err.getvalue())
-        self.assertTrue(out.getvalue().startswith("## Failing vulnerabilities: 1 of 2"))
+        self.assertEqual(expected, err)
+        self.assertTrue(out.startswith("## Failing vulnerabilities: 1 of 2"))
 
         options += ["--min-risk-score", "4", "--ignore-unscored", "--verbosity", "0"]
-        out, err = StringIO(), StringIO()
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stdout=out, stderr=err)
-        self.assertEqual(0, cm.exception.code)
-        self.assertEqual("", err.getvalue())
-        self.assertTrue(out.getvalue().startswith("## Failing vulnerabilities: 0 of 2"))
+        exit_code, out, err = self.check_vulnerabilities(project, *options)
+        self.assertEqual(0, exit_code)
+        self.assertEqual("", err)
+        self.assertTrue(out.startswith("## Failing vulnerabilities: 0 of 2"))
 
     def test_scanpipe_management_command_check_vulnerabilities_pipeline(self):
         project = make_project(name="my_project")
         package = make_package(project, package_url="pkg:pypi/django@5.0")
-        options = ["--project", project.name, "--ignore-unscored"]
-        options += ["--min-risk-score", "7", "--verbosity", "0"]
+        options = ["--min-risk-score", "7", "--ignore-unscored"]
         expected = "the find_vulnerabilities pipeline was not executed"
 
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options)
+            self.check_vulnerabilities(project, *options)
 
         # Loaded from an SBOM, the other packages were not looked up
         package.update(affected_by_vulnerabilities=[{"advisory_uid": "ID-1"}])
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options)
+            self.check_vulnerabilities(project, *options)
 
         run1 = project.add_pipeline("find_vulnerabilities")
         run1.set_task_ended(exitcode=0)
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options)
-        self.assertEqual(0, cm.exception.code)
+        exit_code, _, _ = self.check_vulnerabilities(project, *options)
+        self.assertEqual(0, exit_code)
 
         project.add_pipeline("analyze_symbols_reachability")
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options)
-        self.assertEqual(0, cm.exception.code)
+        exit_code, _, _ = self.check_vulnerabilities(project, *options)
+        self.assertEqual(0, exit_code)
 
         # The packages added by those pipelines were not looked up
         for pipeline_name in ["scan_codebase", "find_origins", "match_to_matchcode"]:
             run = project.add_pipeline(pipeline_name)
             with self.assertRaisesMessage(CommandError, "needs to be executed again"):
-                call_command("check-vulnerabilities", *options)
+                self.check_vulnerabilities(project, *options)
             run.delete()
 
         run2 = project.add_pipeline("find_vulnerabilities")
         run2.set_task_ended(exitcode=1)
         expected = "the find_vulnerabilities pipeline was not successfully executed"
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options)
+            self.check_vulnerabilities(project, *options)
 
     def test_scanpipe_management_command_check_vulnerabilities_failed_scan(self):
         project = make_project(name="my_project")
-        options = ["--project", project.name, "--verbosity", "0"]
         scan_run = project.add_pipeline("scan_codebase")
         scan_run.set_task_ended(exitcode=1)
         run = project.add_pipeline("find_vulnerabilities")
@@ -1883,12 +1876,11 @@ class ScanPipeManagementCommandTest(TestCase):
         # Some packages can be missing from the project
         expected = "the scan_codebase pipeline was not successfully executed"
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options)
+            self.check_vulnerabilities(project)
 
         scan_run.update(task_exitcode=0)
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options)
-        self.assertEqual(0, cm.exception.code)
+        exit_code, _, _ = self.check_vulnerabilities(project)
+        self.assertEqual(0, exit_code)
 
     def test_scanpipe_management_command_check_vulnerabilities_criteria(self):
         project = make_project(name="my_project")
@@ -1909,7 +1901,6 @@ class ScanPipeManagementCommandTest(TestCase):
                 }
             ],
         )
-        options = ["--project", project.name, "--verbosity", "0"]
 
         failing_criteria = [
             ["--min-risk-score", "3.9"],
@@ -1921,9 +1912,8 @@ class ScanPipeManagementCommandTest(TestCase):
             ["--exclude-unreachable"],
         ]
         for criteria in failing_criteria:
-            with self.assertRaises(SystemExit) as cm:
-                call_command("check-vulnerabilities", *options, *criteria)
-            self.assertEqual(1, cm.exception.code, msg=criteria)
+            exit_code, _, _ = self.check_vulnerabilities(project, *criteria)
+            self.assertEqual(1, exit_code, msg=criteria)
 
         passing_criteria = [
             ["--min-risk-score", "4"],
@@ -1934,9 +1924,8 @@ class ScanPipeManagementCommandTest(TestCase):
             ["--exclude-package-type", "npm", "--exclude-package-type", "pypi"],
         ]
         for criteria in passing_criteria:
-            with self.assertRaises(SystemExit) as cm:
-                call_command("check-vulnerabilities", *options, *criteria)
-            self.assertEqual(0, cm.exception.code, msg=criteria)
+            exit_code, _, _ = self.check_vulnerabilities(project, *criteria)
+            self.assertEqual(0, exit_code, msg=criteria)
 
     def test_scanpipe_management_command_check_vulnerabilities_report(self):
         project = make_project(name="my_project")
@@ -1945,7 +1934,6 @@ class ScanPipeManagementCommandTest(TestCase):
             package_url="pkg:alpine/busybox@1.0",
             affected_by_vulnerabilities=[{"advisory_id": "ID-1"}],
         )
-        options = ["--project", project.name]
         criteria = [
             "--min-risk-score=3",
             "--min-weighted-severity=7.5",
@@ -1955,9 +1943,7 @@ class ScanPipeManagementCommandTest(TestCase):
             "--package-type=alpine",
         ]
 
-        out = StringIO()
-        with self.assertRaises(SystemExit):
-            call_command("check-vulnerabilities", *options, *criteria, stderr=out)
+        _, _, err = self.check_vulnerabilities(project, *criteria)
         expected = (
             "Failing vulnerabilities: 1 of 1, in 1 of 1 packages\n"
             "Criteria: risk score >= 3, weighted severity >= 7.5, "
@@ -1967,54 +1953,45 @@ class ScanPipeManagementCommandTest(TestCase):
             "  ID-1  no score  no weighted severity  no SSVC  reachable unknown  "
             "fix unknown\n"
         )
-        self.assertEqual(expected, out.getvalue())
+        self.assertEqual(expected, err)
 
-        out = StringIO()
         criteria = ["--min-weighted-severity=0", "--exclude-package-type=deb"]
-        with self.assertRaises(SystemExit):
-            call_command("check-vulnerabilities", *options, *criteria, stderr=out)
-        self.assertIn("unscored included, deb packages excluded\n", out.getvalue())
-        self.assertIn(
-            "  ID-1  no score  no weighted severity  fix unknown\n", out.getvalue()
-        )
+        _, _, err = self.check_vulnerabilities(project, *criteria)
+        self.assertIn("unscored included, deb packages excluded\n", err)
+        self.assertIn("  ID-1  no score  no weighted severity  fix unknown\n", err)
 
-        out = StringIO()
-        with self.assertRaises(SystemExit):
-            call_command("check-vulnerabilities", *options, verbosity=2, stderr=out)
+        _, _, err = self.check_vulnerabilities(project, "--verbosity=2")
         expected = "  ID-1  no score  no exploitability  no weighted severity  no SSVC"
-        self.assertIn(expected, out.getvalue())
+        self.assertIn(expected, err)
 
     def test_scanpipe_management_command_check_vulnerabilities_invalid_options(self):
         project = make_project(name="my_project")
-        options = ["--project", project.name]
 
         for value in ["11", "-1", "nan"]:
             expected = f"argument --min-risk-score: {value} is not between 0 and 10"
             with self.assertRaisesMessage(CommandError, expected):
-                call_command(
-                    "check-vulnerabilities", *options, f"--min-risk-score={value}"
-                )
+                self.check_vulnerabilities(project, f"--min-risk-score={value}")
 
         expected = "argument --min-risk-score: invalid score value: 'high'"
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options, "--min-risk-score=high")
+            self.check_vulnerabilities(project, "--min-risk-score=high")
 
         expected = "argument --min-exploitability: 3 is not between 0 and 2"
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options, "--min-exploitability=3")
+            self.check_vulnerabilities(project, "--min-exploitability=3")
 
         expected = "No package or dependency of type: debian"
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options, "--package-type=debian")
+            self.check_vulnerabilities(project, "--package-type=debian")
 
         expected = "not allowed with argument --package-type"
         package_types = ["--package-type=deb", "--exclude-package-type=deb"]
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options, *package_types)
+            self.check_vulnerabilities(project, *package_types)
 
         expected = "--ignore-unscored requires one of the --min-* options."
         with self.assertRaisesMessage(CommandError, expected):
-            call_command("check-vulnerabilities", *options, "--ignore-unscored")
+            self.check_vulnerabilities(project, "--ignore-unscored")
 
     def test_scanpipe_management_command_report(self):
         label1 = "label1"
