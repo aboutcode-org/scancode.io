@@ -86,7 +86,9 @@ class RootFS(Pipeline):
         """
         with self.save_errors(rootfs.DistroNotFound, rootfs.DistroNotSupported):
             for rfs in self.root_filesystems:
-                rootfs.scan_rootfs_for_system_packages(self.project, rfs)
+                rootfs.scan_rootfs_for_system_packages(
+                    self.project, rfs, progress_logger=self.log
+                )
 
     def flag_uninteresting_codebase_resources(self):
         """Flag files (not worth tracking) that don't belong to any system packages."""

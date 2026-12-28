@@ -126,6 +126,8 @@ Instructions
 .. code-block:: console
 
     >> Start the analyze_docker_image pipeline execution...
+       INFO 2026-12-28 10:21:05.120 Pipeline [analyze_docker_image] starting
+       [...]
        INFO Scan 70 codebase resources with scan_for_package_data
        [...]
        analyze_docker_image successfully executed on project staticbox

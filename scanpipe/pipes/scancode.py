@@ -535,7 +535,7 @@ def collect_and_create_license_detections(project):
     logger.info(f"Project {project} collect_license_detections:")
 
     for resource in project.codebaseresources.has_license_detections():
-        logger.info(f"  Processing: {resource.path} for licenses")
+        logger.debug(f"  Processing: {resource.path} for licenses")
 
         for detection_data in resource.license_detections:
             pipes.update_or_create_license_detection(
@@ -642,14 +642,14 @@ def assemble_package(resource, project, processed_paths):
     Process a single resource to assemble packages, dependencies, and related codebase
     resources.
     """
-    logger.info(f"  Processing: {resource.path}")
+    logger.debug(f"  Processing: {resource.path}")
 
     for mapping in resource.package_data:
         package_data = packagedcode_models.PackageData.from_dict(mapping=mapping)
-        logger.info(f"  Package data: {package_data.purl}")
+        logger.debug(f"  Package data: {package_data.purl}")
 
         handler = get_package_handler(package_data)
-        logger.info(f"  Selected package handler: {handler.__name__}")
+        logger.debug(f"  Selected package handler: {handler.__name__}")
 
         extracted_items = handler.assemble(
             package_data=package_data,
@@ -659,7 +659,7 @@ def assemble_package(resource, project, processed_paths):
         )
 
         for item in extracted_items:
-            logger.info(f"    Processing item: {item}")
+            logger.debug(f"    Processing item: {item}")
             if isinstance(item, packagedcode_models.Package):
                 pipes.update_or_create_package(project, item.to_dict())
             elif isinstance(item, packagedcode_models.Dependency):
@@ -681,7 +681,7 @@ def process_package_data(project, static_resolve=False):
     logger.info(f"Project {project} process_package_data:")
 
     for resource in project.codebaseresources.has_package_data():
-        logger.info(f"  Processing: {resource.path}")
+        logger.debug(f"  Processing: {resource.path}")
         for package_mapping in resource.package_data:
             create_packages_and_dependencies_from_mapping(
                 project=project,
@@ -715,7 +715,7 @@ def create_packages_and_dependencies_from_mapping(
     if not pd.can_assemble:
         return
 
-    logger.info(f"  Package data: {pd.purl}")
+    logger.debug(f"  Package data: {pd.purl}")
 
     package_data = pd.to_dict()
     dependencies = package_data.pop("dependencies")

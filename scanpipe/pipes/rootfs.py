@@ -34,6 +34,7 @@ from commoncode.system import py314
 from container_inspector.distro import Distro
 from packagedcode import plugin_package
 
+from aboutcode.pipeline import LoopProgress
 from scanpipe import pipes
 from scanpipe.pipes import flag
 
@@ -217,7 +218,7 @@ def _create_system_package(project, purl, package):
 
     # We have no files for this installed package, we cannot go further.
     if not installed_files:
-        logger.info(f"  No installed_files for: {purl}")
+        logger.debug(f"  No installed_files for: {purl}")
         return created_package
 
     missing_resources = created_package.missing_resources[:]
@@ -228,7 +229,7 @@ def _create_system_package(project, purl, package):
     for install_file in installed_files:
         install_file_path = install_file.get_path(strip_root=True)
         rootfs_path = pipes.normalize_path(install_file_path)
-        logger.info(f"   installed file rootfs_path: {rootfs_path}")
+        logger.debug(f"   installed file rootfs_path: {rootfs_path}")
 
         try:
             codebase_resource = codebase_resources.get(
@@ -237,13 +238,13 @@ def _create_system_package(project, purl, package):
         except ObjectDoesNotExist:
             if rootfs_path not in missing_resources:
                 missing_resources.append(rootfs_path)
-            logger.info(f"      installed file is missing: {rootfs_path}")
+            logger.debug(f"      installed file is missing: {rootfs_path}")
             continue
 
         if created_package not in codebase_resource.discovered_packages.all():
             codebase_resource.discovered_packages.add(created_package)
             codebase_resource.update(status=flag.SYSTEM_PACKAGE)
-            logger.info(f"      added as system-package to: {purl}")
+            logger.debug(f"      added as system-package to: {purl}")
 
         if has_hash_diff(install_file, codebase_resource):
             if install_file.path not in modified_resources:
@@ -257,7 +258,7 @@ def _create_system_package(project, purl, package):
     return created_package
 
 
-def scan_rootfs_for_system_packages(project, rootfs):
+def scan_rootfs_for_system_packages(project, rootfs, progress_logger=None):
     """
     Given a `project` Project and a `rootfs` RootFs, scan the `rootfs` for
     installed system packages, and create a DiscoveredPackage for each.
@@ -275,12 +276,13 @@ def scan_rootfs_for_system_packages(project, rootfs):
 
     logger.info(f"rootfs location: {rootfs.location}")
 
-    installed_packages = rootfs.get_installed_packages(package_getter)
+    installed_packages = list(rootfs.get_installed_packages(package_getter))
+    progress = LoopProgress(len(installed_packages), logger=progress_logger)
 
     created_system_packages = []
     seen_namespaces = []
-    for index, (purl, package) in enumerate(installed_packages):
-        logger.info(f"Creating package #{index}: {purl}")
+    for index, (purl, package) in enumerate(progress.iter(installed_packages)):
+        logger.debug(f"Creating package #{index}: {purl}")
         discovered_package = _create_system_package(project, purl, package)
         created_system_packages.append(discovered_package)
         if package.namespace:

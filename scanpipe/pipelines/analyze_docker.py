@@ -80,7 +80,9 @@ class Docker(RootFS):
         """Collect installed system packages for each layer based on the distro."""
         with self.save_errors(rootfs.DistroNotFound, rootfs.DistroNotSupported):
             for image in self.images:
-                docker.scan_image_for_system_packages(self.project, image)
+                docker.scan_image_for_system_packages(
+                    self.project, image, progress_logger=self.log
+                )
 
     def flag_uninteresting_codebase_resources(self):
         """Flag files that don't belong to any system package."""

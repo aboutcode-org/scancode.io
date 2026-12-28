@@ -2482,7 +2482,7 @@ def map_binaries_with_symbols(
             continue
 
         if logger:
-            logger(f"Mapping source files to binary at {to_resource.path}")
+            logger(f"Mapping source files to binary at {to_resource.path!r}")
 
         symbolmap.map_resources_with_symbols(
             project=project,
