@@ -1553,6 +1553,48 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertEqual("js_colocation", relation.map_type)
         self.assertEqual(from_main, relation.from_resource)
 
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_common_parent(self):
+        to_dir = self.project1.codebase_path / "to/app.jar-extract/adaptive_media/js"
+        to_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/to/main.js.map", to_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+        make_resource_file(self.project1, "from/app/adaptive_media/js/main.js")
+        # Sorts before "from/app/", so it is mapped first when not excluded
+        make_resource_file(self.project1, "from/app-1/adaptive_media/js/main.js")
+
+        # The common parent is "from/app", not "from/app/lib"
+        from_core = make_resource_file(self.project1, "from/app/libcore/a.js")
+        to_core = make_resource_file(self.project1, "to/app.jar-extract/a.js")
+        pipes.make_relation(from_core, to_core, "js_compiled")
+        from_ui = make_resource_file(self.project1, "from/app/libui/b.js")
+        to_ui = make_resource_file(self.project1, "to/app.jar-extract/b.js")
+        pipes.make_relation(from_ui, to_ui, "js_compiled")
+
+        d2d.map_javascript_colocation(self.project1)
+        relation = self.project1.codebaserelations.get(map_type="js_colocation")
+        self.assertEqual(
+            "from/app/adaptive_media/js/main.js", relation.from_resource.path
+        )
+
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_root_common_parent(self):
+        to_dir = self.project1.codebase_path / "to/app.jar-extract/adaptive_media/js"
+        to_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/to/main.js.map", to_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+        make_resource_file(self.project1, "from/library/adaptive_media/js/main.js")
+
+        # The common parent is the root directory "from", not "from/lib"
+        from_core = make_resource_file(self.project1, "from/libcore/a.js")
+        to_core = make_resource_file(self.project1, "to/app.jar-extract/a.js")
+        pipes.make_relation(from_core, to_core, "js_compiled")
+        from_ui = make_resource_file(self.project1, "from/libui/b.js")
+        to_ui = make_resource_file(self.project1, "to/app.jar-extract/b.js")
+        pipes.make_relation(from_ui, to_ui, "js_compiled")
+
+        d2d.map_javascript_colocation(self.project1)
+        relations = self.project1.codebaserelations.filter(map_type="js_colocation")
+        self.assertQuerySetEqual([], relations)
+
     def test_map_thirdparty_npm_packages(self):
         to_dir = (
             self.project1.codebase_path / "to/project.tar.zst-extract/osgi/marketplace/"
