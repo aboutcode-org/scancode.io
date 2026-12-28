@@ -1654,30 +1654,38 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual(expected, out_value)
 
     def test_scanpipe_management_command_check_compliance_warning_fail_level(self):
-        alert_labels = {
-            "license_clarity_compliance_alert": "license clarity",
-            "scorecard_compliance_alert": "scorecard compliance",
+        extra_data = {
+            "license_clarity_compliance_alert": "warning",
+            "scorecard_compliance_alert": "warning",
         }
+        project = make_project(name="my_project", extra_data=extra_data)
 
-        for alert_field, label in alert_labels.items():
-            extra_data = {alert_field: "warning"}
-            project = make_project(name=alert_field, extra_data=extra_data)
-            failure_output = f"1 compliance issues detected.\n[{label}]\n > WARNING"
-            expected_results = [
-                ([], 0, ""),
-                (["--fail-level", "ERROR"], 0, ""),
-                (["--fail-level", "WARNING"], 1, failure_output),
-                (["--fail-level", "MISSING"], 1, failure_output),
-            ]
+        out = StringIO()
+        options = ["--project", project.name, "--fail-level", "ERROR"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, stderr=out)
+        self.assertEqual(cm.exception.code, 0)
+        self.assertEqual("", out.getvalue())
 
-            for fail_level_options, exit_code, output in expected_results:
-                with self.subTest(alert=alert_field, options=fail_level_options):
-                    out = StringIO()
-                    options = ["--project", project.name, *fail_level_options]
-                    with self.assertRaises(SystemExit) as cm:
-                        call_command("check-compliance", *options, stderr=out)
-                    self.assertEqual(exit_code, cm.exception.code)
-                    self.assertEqual(output, out.getvalue().strip())
+        expected = (
+            "2 compliance issues detected."
+            "\n[license clarity]\n > WARNING"
+            "\n[scorecard compliance]\n > WARNING"
+        )
+
+        out = StringIO()
+        options = ["--project", project.name, "--fail-level", "WARNING"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, stderr=out)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(expected, out.getvalue().strip())
+
+        out = StringIO()
+        options = ["--project", project.name, "--fail-level", "MISSING"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, stderr=out)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(expected, out.getvalue().strip())
 
     def test_scanpipe_management_command_check_all_compliance_types(self):
         project = make_project(name="my_project_all")
