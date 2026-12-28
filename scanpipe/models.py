@@ -3199,6 +3199,9 @@ class CodebaseResource(
         `codebase` is not used in this context but required for compatibility
         with the commoncode.resource.VirtualCodebase class API.
         """
+        if self.is_file or self.is_symlink:
+            return self.project.codebaseresources.none()
+
         exactly_one_sub_directory = "[^/]+$"
         escaped_path = re.escape(self.path)
         children_regex = rf"^{escaped_path}/{exactly_one_sub_directory}"

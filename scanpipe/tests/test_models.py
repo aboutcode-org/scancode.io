@@ -2289,6 +2289,16 @@ class ScanPipeModelsTest(TestCase):
         ]
         self.assertEqual(expected, [resource.path for resource in children])
 
+    def test_scanpipe_codebase_resource_children_of_file(self):
+        file = make_resource_file(self.project1, path="file.txt")
+        symlink = make_resource_file(self.project1, path="link")
+        symlink.update(type=CodebaseResource.Type.SYMLINK)
+
+        with self.assertNumQueries(0):
+            self.assertEqual([], list(file.children()))
+            self.assertEqual([], list(file.walk()))
+            self.assertEqual([], list(symlink.children()))
+
     def test_scanpipe_codebase_resource_add_package(self):
         resource = CodebaseResource.objects.create(project=self.project1, path="file")
         package = DiscoveredPackage.create_from_data(self.project1, package_data1)

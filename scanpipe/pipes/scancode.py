@@ -496,9 +496,10 @@ def scan_for_application_packages(
         assemble_packages(project=project, progress_logger=progress_logger)
 
 
-def add_resource_to_package(package_uid, resource, project):
+def add_resource_to_package(package_uid, resource, project, packages_by_uid=None):
     """
     Relate a DiscoveredPackage to `resource` from `project` using `package_uid`.
+    The packages are fetched once when a `packages_by_uid` mapping is provided.
 
     Skip resources flagged as ``ignored-pattern``.
     Add a ProjectMessage when the DiscoveredPackage could not be fetched using the
@@ -510,18 +511,23 @@ def add_resource_to_package(package_uid, resource, project):
     if resource.status == flag.IGNORED_PATTERN:
         return
 
-    resource_package = resource.discovered_packages.filter(package_uid=package_uid)
-    if resource_package.exists():
-        return
+    if packages_by_uid is None:
+        packages_by_uid = {}
 
-    try:
-        package = project.discoveredpackages.get(package_uid=package_uid)
-    except ObjectDoesNotExist as error:
-        details = {"package_uid": str(package_uid)}
-        project.add_error(
-            error, model="assemble_package", details=details, object_instance=resource
-        )
-        return
+    package = packages_by_uid.get(package_uid)
+    if not package:
+        try:
+            package = project.discoveredpackages.get(package_uid=package_uid)
+        except ObjectDoesNotExist as error:
+            details = {"package_uid": str(package_uid)}
+            project.add_error(
+                error,
+                model="assemble_package",
+                details=details,
+                object_instance=resource,
+            )
+            return
+        packages_by_uid[package_uid] = package
 
     resource.discovered_packages.add(package)
 
@@ -643,6 +649,7 @@ def assemble_package(resource, project, processed_paths):
     resources.
     """
     logger.debug(f"  Processing: {resource.path}")
+    package_adder = partial(add_resource_to_package, packages_by_uid={})
 
     for mapping in resource.package_data:
         package_data = packagedcode_models.PackageData.from_dict(mapping=mapping)
@@ -655,7 +662,7 @@ def assemble_package(resource, project, processed_paths):
             package_data=package_data,
             resource=resource,
             codebase=project,
-            package_adder=add_resource_to_package,
+            package_adder=package_adder,
         )
 
         for item in extracted_items:
