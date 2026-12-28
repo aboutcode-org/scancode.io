@@ -2611,9 +2611,12 @@ class ScanPipeD2DPipesTest(TestCase):
             ).count(),
         )
 
+    @mock.patch(
+        "scanpipe.pipes.d2d.symbols.collect_and_store_tree_sitter_symbols_and_strings"
+    )
     @mock.patch("scanpipe.pipes.d2d.symbolmap.map_resources_with_symbols")
     def test_scanpipe_pipes_d2d_map_binaries_with_symbols_escapes_logged_path(
-        self, mock_map_resources
+        self, mock_map_resources, mock_collect_symbols
     ):
         make_resource_file(
             self.project1,
