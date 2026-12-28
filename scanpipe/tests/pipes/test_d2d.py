@@ -1595,6 +1595,21 @@ class ScanPipeD2DPipesTest(TestCase):
         relations = self.project1.codebaserelations.filter(map_type="js_colocation")
         self.assertQuerySetEqual([], relations)
 
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_no_from_resources(self):
+        to_dir = self.project1.codebase_path / "to/app.jar-extract/js"
+        to_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/to/main.js.map", to_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        # The "/test/" sources are mapped to classes but excluded from colocation
+        from_foo = make_resource_file(self.project1, "from/app/src/test/java/Foo.java")
+        to_foo = make_resource_file(self.project1, "to/app.jar-extract/Foo.class")
+        pipes.make_relation(from_foo, to_foo, "java_to_class")
+
+        d2d.map_javascript_colocation(self.project1)
+        relations = self.project1.codebaserelations.filter(map_type="js_colocation")
+        self.assertQuerySetEqual([], relations)
+
     def test_map_thirdparty_npm_packages(self):
         to_dir = (
             self.project1.codebase_path / "to/project.tar.zst-extract/osgi/marketplace/"

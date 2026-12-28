@@ -273,3 +273,10 @@ class ScanPipePathmapPipesTest(TestCase):
         match = pathmap.find_paths(lookup_path, index)
         expected = Match(matched_path_length=1, resource_ids=[5])
         self.assertEqual(expected, match)
+
+    def test_scanpipe_pipes_pathmap_find_paths_empty_index(self):
+        index = pathmap.build_index([], with_subpaths=True)
+        self.assertIsNone(pathmap.find_paths("samples/file.class", index))
+
+        index = pathmap.build_index([], with_subpaths=False)
+        self.assertIsNone(pathmap.find_paths("samples/file.class", index))
