@@ -3020,6 +3020,13 @@ class CodebaseResource(
             models.Index(fields=["is_binary"]),
             models.Index(fields=["is_text"]),
             models.Index(fields=["project", "parent_path"]),
+            models.Index(fields=["project", "rootfs_path"]),
+            # The default operator class cannot serve the path__startswith lookups.
+            models.Index(
+                name="scanpipe_res_path_prefix_idx",
+                fields=["project", "path"],
+                opclasses=["uuid_ops", "varchar_pattern_ops"],
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
