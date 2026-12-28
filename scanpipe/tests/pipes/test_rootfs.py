@@ -120,6 +120,9 @@ class ScanPipeRootfsPipesTest(TestCase):
             "/app/cvs/Entries",
             "/app/configure",
             "/app/thumbs/a.png",
+            "/app/m4/a.txt",
+            "/app/hs_err_pid42.log",
+            "/app/src/_MTN",
             "/app/spec/reports/a.xml",
             "/root/.ssh/config",
             "/app/System Volume Information/a.dat",
@@ -130,6 +133,8 @@ class ScanPipeRootfsPipesTest(TestCase):
             "/app/missing_data.py",
             "/app/configure.py",
             "/app/mythumbs/a.png",
+            "/app/parse_hs_err_pid.py",
+            "/usr/bin/m4",
             "/app/spec/reports_old/a.xml",
         ]
         for path in ignored_paths + kept_paths:
