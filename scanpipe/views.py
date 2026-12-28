@@ -867,7 +867,7 @@ class ProjectDetailView(ConditionalLoginRequired, generic.DetailView):
 
         license_policies_enabled = False
         try:
-            license_policies_enabled = project.license_policies_enabled
+            license_policies_enabled = bool(project.get_license_policy_index())
         except ValidationError as e:
             messages.error(self.request, str(e))
 

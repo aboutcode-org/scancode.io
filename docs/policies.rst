@@ -43,6 +43,7 @@ structure similar to the following:
   or **SPDX license identifiers** (e.g., "OFL-1.1",
   "LicenseRef-scancode-public-domain").
   These values are used to match against the licenses detected in scan results.
+  The ``license_key`` is required.
 
 - Each policy entry includes a ``label`` and a ``compliance_alert`` field.
   The ``label`` is a customizable description used for display or reporting purposes.
@@ -50,9 +51,15 @@ structure similar to the following:
 - The ``compliance_alert`` field determines the severity level for a license and
   supports the following values:
 
-  - ``''`` (empty string): No action needed; the license is approved.
+  - ``''`` (empty string) or ``ok``: No action needed; the license is approved.
+  - ``missing``: Handled as a license not included in the policies file.
   - ``warning``: Use with caution; the license may have some restrictions.
   - ``error``: The license is prohibited or incompatible with your policy.
+
+  The values are case-sensitive. Any other value, such as ``Error``, makes the policies
+  invalid: the compliance alerts are not computed and ``check-compliance`` fails.
+  Fix the policies, reset the project, and run its pipelines again.
+  An invalid app policies file prevents the application from starting.
 
 Creating Clarity Thresholds Files
 ---------------------------------

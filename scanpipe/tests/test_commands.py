@@ -1599,6 +1599,21 @@ class ScanPipeManagementCommandTest(TestCase):
         )
         self.assertEqual(expected, out_value)
 
+    def test_scanpipe_management_command_check_compliance_invalid_policies(self):
+        project = make_project(name="my_project")
+        policies_file = project.input_path / "policies.yml"
+        policies_file.write_text(
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error\n"
+        )
+        make_resource_file(
+            project, path="file", detected_license_expression="gpl-3.0 AND mit"
+        )
+
+        options = ["--project", project.name]
+        error_msg = "Invalid policies: Invalid compliance_alert for license 'gpl-3.0'"
+        with self.assertRaisesMessage(CommandError, error_msg):
+            call_command("check-compliance", *options)
+
     def test_scanpipe_management_command_check_clarity_compliance_only(self):
         project = make_project(name="my_project_clarity")
 
