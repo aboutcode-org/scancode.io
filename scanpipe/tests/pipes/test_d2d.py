@@ -1523,6 +1523,36 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertIn(expected, buffer.getvalue())
         self.assertEqual(from_expected, relation[0].from_resource)
 
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_common_name_prefix(self):
+        to_dir = self.project1.codebase_path / "to/app.tar-extract/adaptive_media/js"
+        to_dir.mkdir(parents=True)
+        to_input_locations = [
+            self.data / "d2d-javascript/to/main.js.map",
+            self.data / "d2d-javascript/to/main.js",
+        ]
+        copy_inputs(to_input_locations, to_dir)
+        from_dir = self.project1.codebase_path / "from/app/adaptive_media/js"
+        from_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/from/main.js", from_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        resources = self.project1.codebaseresources
+        from_main = resources.get(path="from/app/adaptive_media/js/main.js")
+        to_main = resources.get(path="to/app.tar-extract/adaptive_media/js/main.js")
+        pipes.make_relation(from_main, to_main, "js_compiled")
+
+        # Relation of another archive, unrelated to the content of app.tar
+        from_other = make_resource_file(self.project1, "from/other/index.js")
+        to_other = make_resource_file(self.project1, "to/app.tar.gz-extract/index.js")
+        pipes.make_relation(from_other, to_other, "js_compiled")
+
+        d2d.map_javascript_colocation(self.project1)
+        relation = self.project1.codebaserelations.get(
+            to_resource__path="to/app.tar-extract/adaptive_media/js/main.js.map"
+        )
+        self.assertEqual("js_colocation", relation.map_type)
+        self.assertEqual(from_main, relation.from_resource)
+
     def test_map_thirdparty_npm_packages(self):
         to_dir = (
             self.project1.codebase_path / "to/project.tar.zst-extract/osgi/marketplace/"

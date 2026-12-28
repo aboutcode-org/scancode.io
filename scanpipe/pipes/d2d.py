@@ -1459,7 +1459,7 @@ def _map_javascript_colocation_resource(
     coloaction_path, _ = path.rsplit("-extract/", 1)
 
     neighboring_relations = project.codebaserelations.filter(
-        to_resource__path__startswith=coloaction_path,
+        to_resource__path__startswith=f"{coloaction_path}-extract/",
         map_type__in=["java_to_class", "js_compiled"],
     )
 
