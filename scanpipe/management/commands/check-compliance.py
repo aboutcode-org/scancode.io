@@ -22,9 +22,9 @@
 
 import sys
 
+from scancodeio.console import escape_text
 from scanpipe.management.commands import ProjectCommand
 from scanpipe.pipes.compliance import get_project_compliance_alerts
-from scanpipe.pipes.vulnerability_report import escape_text
 
 
 class Command(ProjectCommand):
@@ -95,8 +95,7 @@ class Command(ProjectCommand):
                     self.stderr.write(f" > {severity.upper()}: {len(entries)}")
                     if self.verbosity > 1:
                         for entry in entries:
-                            entry_label = escape_text(entry, max_length=None)
-                            self.stderr.write(f"   {entry_label}")
+                            self.stderr.write(f"   {escape_text(entry)}")
 
             if has_clarity_issue:
                 self.stderr.write("[license clarity]")
@@ -116,10 +115,9 @@ class Command(ProjectCommand):
             if vulnerabilities_count:
                 self.stderr.write(f"{vulnerabilities_count} vulnerabilities found:")
                 for advisory_id, vulnerability_data in all_vulnerabilities.items():
-                    self.stderr.write(escape_text(advisory_id, max_length=None))
+                    self.stderr.write(escape_text(advisory_id))
                     for affected_obj in vulnerability_data.get("affects", []):
-                        affected_label = escape_text(affected_obj, max_length=None)
-                        self.stderr.write(f" > {affected_label}")
+                        self.stderr.write(f" > {escape_text(affected_obj)}")
             else:
                 self.stdout.write("No vulnerabilities found")
 

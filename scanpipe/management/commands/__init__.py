@@ -31,6 +31,8 @@ from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.template.defaultfilters import pluralize
 
+from scancodeio.console import escape_lines
+from scancodeio.console import escape_text
 from scanpipe import tasks
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredPackage
@@ -92,7 +94,7 @@ class RunStatusCommandMixin:
                 messages.append(msg)
                 if run.log:
                     for line in run.log.rstrip("\n").splitlines():
-                        messages.append(3 * " " + line)
+                        messages.append(3 * " " + escape_text(line))
 
         return messages
 
@@ -107,17 +109,18 @@ class RunStatusCommandMixin:
                 status_summary = count_group_by(queryset, "status")
                 for status, count in status_summary.items():
                     status = status or "(no status)"
-                    messages.append(f"   - {status}: {count}")
+                    messages.append(f"   - {escape_text(status)}: {count}")
 
         inputs_sources = project.get_inputs_with_source()
         if inputs_sources:
             messages.append("\nInputs:")
             for inputs_source in inputs_sources:
-                line = f" - {inputs_source.get('filename', '')} "
+                line = f" - {escape_text(inputs_source.get('filename', ''))} "
                 if inputs_source.get("is_uploaded"):
                     line += "[source=uploaded]"
                 else:
-                    line += f"[download_url={inputs_source.get('download_url')}]"
+                    download_url = escape_text(inputs_source.get("download_url"))
+                    line += f"[download_url={download_url}]"
                 if not inputs_source.get("exists"):
                     line += self.style.ERROR(" NOT ON DISK")
                 messages.append(line)
@@ -125,7 +128,7 @@ class RunStatusCommandMixin:
         return messages
 
     def display_status(self, project, verbosity):
-        project_label = project.name
+        project_label = escape_text(project.name)
         if project.is_archived:
             project_label += " [archived]"
 
@@ -352,7 +355,7 @@ def handle_input_files(project, input_files_data, command=None):
     if command and command.verbosity > 0:
         msg = f"File{pluralize(copied)} copied to the project inputs directory:"
         command.stdout.write(msg, command.style.SUCCESS)
-        msg = "\n".join(["- " + filename for filename in copied])
+        msg = "\n".join(["- " + escape_text(filename) for filename in copied])
         command.stdout.write(msg)
 
 
@@ -439,16 +442,16 @@ def execute_run(run, verbosity, command=None):
         traceback_str = traceback.format_exc()
         run.set_task_ended(exitcode=1, output=traceback_str)
         run.deliver_project_subscriptions()
-        raise CommandError(traceback_str)
+        raise CommandError(escape_lines(traceback_str))
 
     run.refresh_from_db()
 
     if not run.task_succeeded:
         msg = f"Error during {run.pipeline_name} execution:\n{run.task_output}"
-        raise CommandError(msg)
+        raise CommandError(escape_lines(msg))
     elif verbosity > 0:
         msg = f"{run.pipeline_name} successfully executed on project {run.project}"
-        command.stdout.write(msg, command.style.SUCCESS)
+        command.stdout.write(escape_text(msg), command.style.SUCCESS)
 
 
 def create_project(
@@ -498,7 +501,7 @@ def create_project(
 
     if command and verbosity > 0:
         msg = f"Project {name} created with work directory {project.work_directory}"
-        command.stdout.write(msg, command.style.SUCCESS)
+        command.stdout.write(escape_text(msg), command.style.SUCCESS)
 
     add_project_inputs(
         project=project,

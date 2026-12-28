@@ -643,6 +643,39 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertTrue(run3.task_stopped)
         self.assertEqual("", run3.task_output)
 
+    def test_scanpipe_management_command_execute_escape(self):
+        project = make_project(name="my_project")
+        run = project.add_pipeline("do_nothing")
+        run.set_task_ended(exitcode=0)
+        run.update(log="::error::log\n##vso[task]")
+        project.add_input_source(filename="##vso[file]", is_uploaded=True)
+
+        project.add_pipeline("do_nothing")
+        output = "##vso[task]\n::error::x\nTraceback:\n  line"
+        expected = (
+            "Error during do_nothing execution:\n"
+            "# #vso[task]\n: :error::x\nTraceback:\n  line"
+        )
+        with mock.patch("scanpipe.pipelines.Pipeline.execute") as mock_execute:
+            mock_execute.return_value = 1, output
+            with self.assertRaises(CommandError) as cm:
+                commands.execute_project(project)
+        self.assertEqual(expected, str(cm.exception))
+
+        project.add_pipeline("do_nothing")
+        exception = ValueError("\n::error::x ##vso[task]")
+        with mock.patch("scanpipe.tasks.execute_pipeline_task", side_effect=exception):
+            with self.assertRaises(CommandError) as cm:
+                commands.execute_project(project)
+        self.assertTrue(str(cm.exception).endswith("\n: :error::x # #vso[task]"))
+
+        out = StringIO()
+        options = ["--project", project.name, "--no-color"]
+        call_command("status", *options, verbosity=3, stdout=out)
+        self.assertIn("\n   : :error::log\n   # #vso[task]\n", out.getvalue())
+        self.assertIn("\n - # #vso[file] [source=uploaded]", out.getvalue())
+        self.assertNotIn("##vso[", out.getvalue())
+
     def test_scanpipe_management_command_execute_project_function(self):
         project = make_project(name="my_project")
 
@@ -1774,9 +1807,9 @@ class ScanPipeManagementCommandTest(TestCase):
             "1 compliance issues detected.\n"
             "[resources]\n"
             " > ERROR: 1\n"
-            "   : :error: :path\n"
+            "   : :error::path\n"
             "2 vulnerabilities found:\n"
-            ": :error: :x\\n# #vso[task]\n"
+            ": :error::x\\n# #vso[task]\n"
             " > pkg:generic/name@1.0\n"
             f"{'I' * 600}\n"
             " > # #[group]\n"
