@@ -150,7 +150,9 @@ class DeployToDevelop(Pipeline):
 
     def collect_and_create_codebase_resources(self):
         """Collect and create codebase resources."""
-        pipes.collect_and_create_codebase_resources(self.project)
+        pipes.collect_and_create_codebase_resources(
+            self.project, progress_logger=self.log
+        )
 
     def fingerprint_codebase_directories(self):
         """Compute directory fingerprints for matching"""

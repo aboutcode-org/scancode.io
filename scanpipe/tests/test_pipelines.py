@@ -1738,6 +1738,7 @@ class PipelinesIntegrationTest(TestCase):
         self.assertPipelineResultEqual(expected_file, result_file)
 
         run.refresh_from_db()
+        self.assertIn("Progress: 100% (510/510)", run.log)
         self.assertIn("Collecting system packages from layer 1/1", run.log)
 
     def test_scanpipe_docker_pipeline_does_not_report_errors_for_broken_symlinks(self):
@@ -1862,6 +1863,18 @@ class PipelinesIntegrationTest(TestCase):
         result_file = output.to_json(project1)
         expected_file = self.data / "rootfs" / "basic-rootfs_root_filesystems.json"
         self.assertPipelineResultEqual(expected_file, result_file)
+
+        run.refresh_from_db()
+        self.assertIn("Progress: 94% (16/17)", run.log)
+
+    @mock.patch("scanpipe.pipes.collect_and_create_codebase_resources")
+    def test_scanpipe_pipelines_codebase_resources_progress(self, mock_collect):
+        for pipeline_name in ["scan_codebase", "map_deploy_to_develop"]:
+            project1 = make_project()
+            run = project1.add_pipeline(pipeline_name)
+            pipeline = run.make_pipeline_instance()
+            pipeline.collect_and_create_codebase_resources()
+            mock_collect.assert_called_with(project1, progress_logger=pipeline.log)
 
     @mock.patch("scanpipe.pipes.rootfs.scan_rootfs_for_system_packages")
     def test_scanpipe_rootfs_pipeline_system_packages_progress(self, mock_scan_rootfs):

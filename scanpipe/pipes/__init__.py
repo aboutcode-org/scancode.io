@@ -36,6 +36,7 @@ from django.db.models import Count
 
 from packageurl import PackageURL
 
+from aboutcode.pipeline import LoopProgress
 from scanpipe.models import AbstractTaskFieldsModel
 from scanpipe.models import CodebaseRelation
 from scanpipe.models import CodebaseResource
@@ -137,7 +138,9 @@ def yield_resources_from_codebase(project):
         )
 
 
-def collect_and_create_codebase_resources(project, batch_size=5000):
+def collect_and_create_codebase_resources(
+    project, batch_size=5000, progress_logger=None
+):
     """
     Collect and create codebase resources including the "to/" and "from/" context using
     the resource tag field.
@@ -154,7 +157,9 @@ def collect_and_create_codebase_resources(project, batch_size=5000):
         )
 
     model_class = CodebaseResource
-    objs = yield_resources_from_codebase(project)
+    resource_count = sum(1 for _ in project.walk_codebase_path())
+    progress = LoopProgress(resource_count, logger=progress_logger)
+    objs = progress.iter(yield_resources_from_codebase(project))
 
     while True:
         batch = list(islice(objs, batch_size))

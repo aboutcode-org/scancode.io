@@ -707,6 +707,20 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         to_resource = p1.codebaseresources.get(path="to/a.txt")
         self.assertEqual("to", to_resource.tag)
 
+    def test_scanpipe_pipes_collect_and_create_codebase_resources_progress(self):
+        project = make_project()
+        for index in range(20):
+            (project.codebase_path / f"file{index}.txt").touch()
+
+        progress_logger = mock.Mock()
+        pipes.collect_and_create_codebase_resources(
+            project, progress_logger=progress_logger
+        )
+
+        self.assertEqual(20, project.codebaseresources.count())
+        self.assertEqual(10, progress_logger.call_count)
+        progress_logger.assert_called_with("Progress: 100% (20/20)")
+
     def test_scanpipe_pipes_collect_and_create_codebase_resources_existing(self):
         p1 = Project.objects.create(name="Analysis")
         input_location = self.data / "codebase" / "a.txt"

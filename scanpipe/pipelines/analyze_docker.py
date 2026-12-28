@@ -74,7 +74,9 @@ class Docker(RootFS):
     def collect_and_create_codebase_resources(self):
         """Collect and labels all image files as CodebaseResources."""
         for image in self.images:
-            docker.create_codebase_resources(self.project, image)
+            docker.create_codebase_resources(
+                self.project, image, progress_logger=self.log
+            )
 
     def collect_and_create_system_packages(self):
         """Collect installed system packages for each layer based on the distro."""

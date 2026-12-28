@@ -157,9 +157,12 @@ def get_resources(location, with_dir=False):
                 yield get_res(parent=top, fname=d)
 
 
-def create_codebase_resources(project, rootfs):
+def create_codebase_resources(project, rootfs, progress_logger=None):
     """Create the CodebaseResource for a `rootfs` in `project`."""
-    for resource in rootfs.get_resources(with_dir=True):
+    resource_count = sum(1 for _ in rootfs.get_resources(with_dir=True))
+    progress = LoopProgress(resource_count, logger=progress_logger)
+
+    for resource in progress.iter(rootfs.get_resources(with_dir=True)):
         pipes.make_codebase_resource(
             project=project,
             location=resource.location,

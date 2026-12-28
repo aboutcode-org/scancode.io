@@ -265,7 +265,7 @@ def get_layer_tag(image_id, layer_id, layer_index, id_length=6):
     return f"img-{short_image_id}-layer-{layer_index:02}-{short_layer_id}"
 
 
-def create_codebase_resources(project, image: Image) -> None:
+def create_codebase_resources(project, image: Image, progress_logger=None) -> None:
     """
     Create codebase resources for the provided image and its layers.
 
@@ -276,6 +276,7 @@ def create_codebase_resources(project, image: Image) -> None:
     Args:
         project: The project instance.
         image: The image object with the extracted_location attribute.
+        progress_logger: The function called with the progress messages.
 
     """
     pipes.make_codebase_resource(
@@ -283,10 +284,15 @@ def create_codebase_resources(project, image: Image) -> None:
         location=str(project.codebase_path / Path(image.extracted_location).name),
     )
 
+    resource_count = sum(
+        1 for layer in image.layers for _ in layer.get_resources(with_dir=True)
+    )
+    progress = LoopProgress(resource_count, logger=progress_logger)
+
     for layer_index, layer in enumerate(image.layers, start=1):
         layer_tag = get_layer_tag(image.image_id, layer.layer_id, layer_index)
 
-        for resource in layer.get_resources(with_dir=True):
+        for resource in progress.iter(layer.get_resources(with_dir=True)):
             pipes.make_codebase_resource(
                 project=project,
                 location=resource.location,

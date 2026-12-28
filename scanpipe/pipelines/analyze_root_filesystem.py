@@ -77,7 +77,9 @@ class RootFS(Pipeline):
     def collect_and_create_codebase_resources(self):
         """Collect and label all image files as CodebaseResource."""
         for rfs in self.root_filesystems:
-            rootfs.create_codebase_resources(self.project, rfs)
+            rootfs.create_codebase_resources(
+                self.project, rfs, progress_logger=self.log
+            )
 
     def collect_and_create_system_packages(self):
         """
