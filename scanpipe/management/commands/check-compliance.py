@@ -74,11 +74,13 @@ class Command(ProjectCommand):
             len(issues) for model in alerts.values() for issues in model.values()
         )
 
+        failing_alerts = ["error"] if fail_level == "ERROR" else ["error", "warning"]
+
         clarity_alert = self.project.get_license_clarity_compliance_alert()
-        has_clarity_issue = clarity_alert not in (None, "ok")
+        has_clarity_issue = clarity_alert in failing_alerts
 
         scorecard_alert = self.project.get_scorecard_compliance_alert()
-        has_scorecard_issue = scorecard_alert not in (None, "ok")
+        has_scorecard_issue = scorecard_alert in failing_alerts
 
         total_issues = (
             count + (1 if has_clarity_issue else 0) + (1 if has_scorecard_issue else 0)
