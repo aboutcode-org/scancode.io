@@ -21,6 +21,7 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from collections import defaultdict
+from itertools import chain
 
 from django.db.models import Q
 
@@ -132,3 +133,94 @@ def get_project_compliance_alerts(project, fail_level="error"):
     }
 
     return project_compliance_alerts
+
+
+# From the lowest to the highest priority
+SSVC_DECISIONS = ["Track", "Track*", "Attend", "Act"]
+
+
+def get_vulnerability_score(vulnerability, field_name):
+    """Return the score as a float, 0 when there is no value."""
+    # VulnerableCode provides strings for the packages with many vulnerabilities.
+    return float(vulnerability.get(field_name) or 0)
+
+
+def get_ssvc_decision(vulnerability):
+    """Return the highest priority SSVC decision, or an empty string without any."""
+    # The key differs for the packages with many vulnerabilities.
+    ssvc_trees = (
+        vulnerability.get("ssvc_trees") or vulnerability.get("related_ssvc_trees") or []
+    )
+    decisions = {ssvc_tree.get("decision") for ssvc_tree in ssvc_trees}
+    known_decisions = [decision for decision in SSVC_DECISIONS if decision in decisions]
+    return known_decisions[-1] if known_decisions else ""
+
+
+def is_failing_vulnerability(
+    vulnerability,
+    min_scores=None,
+    min_ssvc_decision=None,
+    only_fixed=False,
+    exclude_unreachable=False,
+    ignore_unscored=False,
+):
+    """Return True if the ``vulnerability`` matches all the provided criteria."""
+    # Unlike an empty list, a missing value means that the fixes are unknown.
+    has_no_fix = vulnerability.get("fixed_by_packages") == []
+    if only_fixed and has_no_fix:
+        return False
+
+    if exclude_unreachable and vulnerability.get("is_reachable") == "no":
+        return False
+
+    for field_name, min_score in (min_scores or {}).items():
+        score = get_vulnerability_score(vulnerability, field_name)
+        # VulnerableCode provides a 0 severity when there is no severity data.
+        if not score:
+            if ignore_unscored:
+                return False
+        elif score < min_score:
+            return False
+
+    if min_ssvc_decision:
+        ssvc_decision = get_ssvc_decision(vulnerability)
+        if not ssvc_decision:
+            return not ignore_unscored
+        return SSVC_DECISIONS.index(ssvc_decision) >= SSVC_DECISIONS.index(
+            min_ssvc_decision
+        )
+
+    return True
+
+
+def check_project_vulnerabilities(
+    project, package_types=None, excluded_package_types=None, **criteria
+):
+    """Return the ``(object, vulnerability, is_failing)`` entries by advisory."""
+    entries_by_advisory = defaultdict(list)
+    vulnerable_objects = chain(
+        project.discoveredpackages.vulnerable_ordered(),
+        project.discovereddependencies.vulnerable_ordered(),
+    )
+
+    # The scores and fixes of an advisory can differ between the affected objects.
+    for affected_object in vulnerable_objects:
+        object_type = affected_object.type
+        is_checked_type = (
+            not package_types or object_type in package_types
+        ) and object_type not in (excluded_package_types or [])
+
+        for vulnerability in affected_object.affected_by_vulnerabilities:
+            # The inventories exported before v38 only have a vulnerability_id.
+            advisory_uid = (
+                vulnerability.get("advisory_uid")
+                or vulnerability.get("vulnerability_id")
+                or "unknown"
+            )
+            is_failing = is_checked_type and is_failing_vulnerability(
+                vulnerability, **criteria
+            )
+            entry = (affected_object, vulnerability, is_failing)
+            entries_by_advisory[advisory_uid].append(entry)
+
+    return dict(entries_by_advisory)
