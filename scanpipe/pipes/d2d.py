@@ -40,7 +40,7 @@ from django.template.defaultfilters import pluralize
 
 from binary_inspector.binary import collect_and_parse_macho_symbols
 from binary_inspector.binary import collect_and_parse_winpe_symbols
-from commoncode.paths import common_prefix
+from commoncode.paths import common_path_prefix
 from elf_inspector.binary import collect_and_parse_elf_symbols
 from elf_inspector.dwarf import get_dwarf_paths
 from extractcode import EXTRACT_SUFFIX
@@ -1459,7 +1459,7 @@ def _map_javascript_colocation_resource(
     coloaction_path, _ = path.rsplit("-extract/", 1)
 
     neighboring_relations = project.codebaserelations.filter(
-        to_resource__path__startswith=coloaction_path,
+        to_resource__path__startswith=f"{coloaction_path}-extract/",
         map_type__in=["java_to_class", "js_compiled"],
     )
 
@@ -1469,13 +1469,16 @@ def _map_javascript_colocation_resource(
     common_parent = neighboring_relations[0].from_resource.path
     for relation in neighboring_relations:
         s2 = relation.from_resource.path
-        common_parent, _ = common_prefix(common_parent, s2)
+        common_parent, _ = common_path_prefix(common_parent, s2)
 
     # No colocation mapping if the common parent is the root directory.
     if not common_parent or len(Path(common_parent).parts) < 2:
         return 0
 
-    from_neighboring_resources = from_resources.filter(path__startswith=common_parent)
+    # The common parent is a file when all the relations have the same source.
+    from_neighboring_resources = from_resources.filter(
+        Q(path=common_parent) | Q(path__startswith=f"{common_parent}/")
+    )
 
     if sources := js.get_map_sources(to_resource):
         with suppress(MultipleObjectsReturned, ObjectDoesNotExist):
@@ -1611,7 +1614,7 @@ def _map_thirdparty_npm_packages(package_json, to_resources, project):
 
     package = next(NpmPackageJsonHandler.parse(package_json.location))
 
-    package_resources = to_resources.filter(path__startswith=path_parent)
+    package_resources = to_resources.filter(path__startswith=f"{path_parent}/")
 
     purl_in_package = all([package, package.type, package.name, package.version])
 
