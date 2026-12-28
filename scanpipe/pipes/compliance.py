@@ -30,6 +30,7 @@ from scanpipe.models import ComplianceAlertMixin
 from scanpipe.pipes import flag
 from scanpipe.pipes import scancode
 from scanpipe.pipes.vulnerablecode import get_plain_purl
+from scanpipe.templatetags.scanpipe_tags import is_http_url
 
 """
 A common compliance pattern for images is to store known licenses in a /licenses
@@ -138,6 +139,9 @@ def get_project_compliance_alerts(project, fail_level="error"):
 
 # From the lowest to the highest priority
 SSVC_DECISIONS = ["Track", "Track*", "Attend", "Act"]
+REACHABLE_VALUES = ["no", "unknown", "yes"]
+
+SCORE_FIELDS = ["risk_score", "exploitability", "weighted_severity"]
 
 
 def get_highest(values, ordered_values):
@@ -152,14 +156,91 @@ def get_vulnerability_score(vulnerability, field_name):
     return float(vulnerability.get(field_name) or 0)
 
 
-def get_ssvc_decision(vulnerability):
-    """Return the highest priority SSVC decision, or an empty string without any."""
+def get_ssvc_trees(vulnerability):
     # The key differs for the packages with many vulnerabilities.
-    ssvc_trees = (
+    return (
         vulnerability.get("ssvc_trees") or vulnerability.get("related_ssvc_trees") or []
     )
+
+
+def get_ssvc_decision(vulnerability):
+    """Return the highest priority SSVC decision, or an empty string without any."""
+    ssvc_trees = get_ssvc_trees(vulnerability)
     decisions = {ssvc_tree.get("decision") for ssvc_tree in ssvc_trees}
     return get_highest(decisions, SSVC_DECISIONS)
+
+
+def get_identifiers(advisory):
+    """Return the main identifier of the ``advisory``, followed by its aliases."""
+    # The inventories exported before v38 only have a vulnerability_id.
+    main_identifier = (
+        advisory.get("advisory_id")
+        or advisory.get("advisory_uid")
+        or advisory.get("vulnerability_id")
+        or "unknown"
+    )
+    aliases = [alias for alias in advisory.get("aliases") or [] if alias]
+    return [main_identifier, *aliases]
+
+
+def group_advisories(advisories):
+    """Group the ``advisories`` sharing an identifier."""
+    parents = {}
+
+    def get_root(identifier):
+        parents.setdefault(identifier, identifier)
+        while parents[identifier] != identifier:
+            parents[identifier] = parents[parents[identifier]]
+            identifier = parents[identifier]
+        return identifier
+
+    for advisory in advisories:
+        main_identifier, *aliases = get_identifiers(advisory)
+        for alias in aliases:
+            parents[get_root(alias)] = get_root(main_identifier)
+
+    groups = defaultdict(list)
+    for advisory in advisories:
+        groups[get_root(get_identifiers(advisory)[0])].append(advisory)
+    return list(groups.values())
+
+
+def merge_advisories(advisories):
+    """Return a single vulnerability, with the highest scores and all the fixes."""
+    identifiers = dict.fromkeys(chain.from_iterable(map(get_identifiers, advisories)))
+    cve_identifiers = sorted(
+        identifier for identifier in identifiers if identifier.startswith("CVE-")
+    )
+    # The CVE is the main identifier when there is one.
+    identifiers = list(dict.fromkeys([*cve_identifiers[:1], *identifiers]))
+
+    max_scores = {
+        field_name: max(
+            get_vulnerability_score(advisory, field_name) for advisory in advisories
+        )
+        for field_name in SCORE_FIELDS
+    }
+    reachable_values = {
+        advisory.get("is_reachable") or "unknown" for advisory in advisories
+    }
+
+    fixes = [advisory.get("fixed_by_packages") for advisory in advisories]
+    fixed_by_packages = list(
+        dict.fromkeys(chain.from_iterable(purls or [] for purls in fixes))
+    )
+    has_unknown_fixes = not fixed_by_packages and None in fixes
+
+    urls = [advisory.get("resource_url") for advisory in advisories]
+    http_urls = [url for url in urls if is_http_url(url)]
+
+    return {
+        "identifiers": identifiers,
+        **max_scores,
+        "ssvc_trees": list(chain.from_iterable(map(get_ssvc_trees, advisories))),
+        "is_reachable": get_highest(reachable_values, REACHABLE_VALUES),
+        "fixed_by_packages": None if has_unknown_fixes else fixed_by_packages,
+        "resource_url": http_urls[0] if http_urls else "",
+    }
 
 
 def is_failing_vulnerability(
@@ -171,7 +252,7 @@ def is_failing_vulnerability(
     ignore_unscored=False,
 ):
     """Return True if the ``vulnerability`` matches all the provided criteria."""
-    # Unlike an empty list, a missing value means that the fixes are unknown.
+    # Unlike an empty list, a missing value or None means that the fixes are unknown.
     has_no_fix = vulnerability.get("fixed_by_packages") == []
     if only_fixed and has_no_fix:
         return False
@@ -202,7 +283,11 @@ def is_failing_vulnerability(
 def check_project_vulnerabilities(
     project, package_types=None, excluded_package_types=None, **criteria
 ):
-    """Return the ``locations`` and checked ``advisories`` of each vulnerable PURL."""
+    """
+    Return the ``locations`` and checked ``vulnerabilities`` of each vulnerable PURL.
+    The criteria apply to the vulnerabilities merged from the advisories sharing an
+    identifier: one advisory can have the score, or the fix, missing from another.
+    """
     packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
     dependencies = project.discovereddependencies.vulnerable_ordered(
         extra=["datafile_resource__path"]
@@ -212,28 +297,38 @@ def check_project_vulnerabilities(
         ((dependency, [dependency.datafile_path]) for dependency in dependencies),
     )
 
-    checked_packages = {}
+    vulnerable_packages = {}
     for affected_object, locations in located_objects:
-        object_type = affected_object.type
-        is_checked_type = (
-            not package_types or object_type in package_types
-        ) and object_type not in (excluded_package_types or [])
-
         # The qualifiers and subpath are ignored by the vulnerabilities lookup.
         package_url = affected_object.package_url
         label = get_plain_purl(package_url) if package_url else str(affected_object)
-        checked_package = checked_packages.setdefault(
-            label, {"locations": {}, "advisories": []}
+        vulnerable_package = vulnerable_packages.setdefault(
+            label, {"type": affected_object.type, "locations": {}, "advisories": []}
         )
-
+        vulnerable_package["advisories"] += affected_object.affected_by_vulnerabilities
         for location in locations:
             if location:
-                checked_package["locations"][location] = None
+                vulnerable_package["locations"][location] = None
 
-        for vulnerability in affected_object.affected_by_vulnerabilities:
-            is_failing = is_checked_type and is_failing_vulnerability(
+    checked_packages = {}
+    for label, vulnerable_package in vulnerable_packages.items():
+        package_type = vulnerable_package["type"]
+        is_checked_type = (
+            not package_types or package_type in package_types
+        ) and package_type not in (excluded_package_types or [])
+
+        vulnerabilities = [
+            merge_advisories(advisories)
+            for advisories in group_advisories(vulnerable_package["advisories"])
+        ]
+        for vulnerability in vulnerabilities:
+            vulnerability["is_failing"] = is_checked_type and is_failing_vulnerability(
                 vulnerability, **criteria
             )
-            checked_package["advisories"].append((vulnerability, is_failing))
+
+        checked_packages[label] = {
+            "locations": list(vulnerable_package["locations"]),
+            "vulnerabilities": vulnerabilities,
+        }
 
     return checked_packages

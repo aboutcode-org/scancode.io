@@ -643,8 +643,8 @@ The other vulnerabilities are counted by package. Use ``--verbosity 2`` to list 
 to include all the values available for each vulnerability.
 
 The advisories of a package that share an identifier are reported as a single
-vulnerability, with the highest scores. It fails the check when at least one of its
-advisories does, including an advisory without a score.
+vulnerability, with the highest scores and all the fixed versions. The criteria apply to
+these merged values: a vulnerability has a score as soon as one of its advisories does.
 
 Optional arguments:
 
