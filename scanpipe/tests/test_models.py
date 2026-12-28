@@ -959,7 +959,8 @@ class ScanPipeModelsTest(TestCase):
                 "GHSA-vm8q-m57g-pff3",
             ],
         }
-        self.assertEqual(expected, self.project1.get_env())
+        with self.assertNoLogs("scanpipe.models", level="INFO"):
+            self.assertEqual(expected, self.project1.get_env())
 
         config = {"ignored_patterns": None}
         self.project1.settings = config

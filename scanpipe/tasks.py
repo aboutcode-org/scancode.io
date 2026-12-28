@@ -58,7 +58,7 @@ def execute_pipeline_task(run_pk, start_next_run=True):
     Execute the pipeline of the ``run_pk`` Run, then start the next Run of the
     project on success, unless ``start_next_run`` is False.
     """
-    info(f"Enter `execute_pipeline_task` Run.pk={run_pk}", run_pk)
+    logger.debug(f"Run[{run_pk}] Enter `execute_pipeline_task`")
 
     run = get_run_instance(run_pk)
     project = run.project
@@ -72,7 +72,7 @@ def execute_pipeline_task(run_pk, start_next_run=True):
     pipeline = run.make_pipeline_instance()
     exitcode, output = pipeline.execute()
 
-    info("Update Run instance with exitcode, output, and end_date", run_pk)
+    logger.debug(f"Run[{run_pk}] Update with exitcode, output, and end_date")
     run.set_task_ended(exitcode, output)
 
     next_run = project.get_next_run()

@@ -729,10 +729,8 @@ class ScanPipeScancodePipesTest(TestCase):
         project_scan_location = self.data / "scancode" / filename
         input.load_inventory_from_toolkit_scan(project, project_scan_location)
 
-        with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
             scancode.assemble_packages(project, progress_logger=None)
-        expected = ["INFO:scanpipe.pipes:Project Analysis assemble_packages:"]
-        self.assertEqual(expected, logs.output)
 
         with self.assertLogs("scanpipe.pipes", level="DEBUG") as logs:
             scancode.assemble_packages(project, progress_logger=None)
@@ -747,11 +745,9 @@ class ScanPipeScancodePipesTest(TestCase):
         license_detections = [{"identifier": "mit-1"}]
         make_resource_file(project, "file.txt", license_detections=license_detections)
 
-        with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
             scancode.collect_and_create_license_detections(project)
 
-        expected = ["INFO:scanpipe.pipes:Project Analysis collect_license_detections:"]
-        self.assertEqual(expected, logs.output)
         mock_update_or_create.assert_called_once()
 
     def test_scanpipe_pipes_scancode_assemble_packages_excludes_ignored_resources(
@@ -832,11 +828,9 @@ class ScanPipeScancodePipesTest(TestCase):
         copy_input(package_json_location, project1.codebase_path)
         collect_and_create_codebase_resources(project1)
         scancode.scan_for_application_packages(project1, assemble=False)
-        with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
             scancode.process_package_data(project1)
 
-        expected = [f"INFO:scanpipe.pipes:Project {project1} process_package_data:"]
-        self.assertEqual(expected, logs.output)
         self.assertEqual(1, project1.discoveredpackages.count())
         self.assertEqual(6, project1.discovereddependencies.count())
 

@@ -383,7 +383,7 @@ def scan_resources(
             save_func(resource, scan_results, scan_errors)
         return
 
-    logger.info(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
+    logger.debug(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
 
     package_only = scan_func_kwargs.get("package_only", False)
     uses_license_index = scan_func in [scan_file, scan_for_package_data]
@@ -532,7 +532,7 @@ def collect_and_create_license_detections(project):
     license detections present in the CodebaseResources and
     DiscoveredPackages of `project`.
     """
-    logger.info(f"Project {project} collect_license_detections:")
+    logger.debug(f"Project {project} collect_license_detections:")
 
     for resource in project.codebaseresources.has_license_detections():
         logger.debug(f"  Processing: {resource.path} for licenses")
@@ -622,7 +622,7 @@ def assemble_packages(project, progress_logger):
     from the parsed package data present in the CodebaseResources of `project`,
     using the respective package handlers for each package manifest type.
     """
-    logger.info(f"Project {project} assemble_packages:")
+    logger.debug(f"Project {project} assemble_packages:")
     processed_paths = set()
 
     resources_with_package = project.codebaseresources.has_package_data()
@@ -678,7 +678,7 @@ def process_package_data(project, static_resolve=False):
     Here package assembly though package handlers are not performed, instead
     package/dependency objects are created directly from package data.
     """
-    logger.info(f"Project {project} process_package_data:")
+    logger.debug(f"Project {project} process_package_data:")
 
     for resource in project.codebaseresources.has_package_data():
         logger.debug(f"  Processing: {resource.path}")
@@ -754,7 +754,7 @@ def resolve_dependencies(project):
     Match and merge resolved dependencies to create a dependency graph of
     direct dependency relations between resolved packages.
     """
-    logger.info(f"Project {project} resolve_dependencies:")
+    logger.debug(f"Project {project} resolve_dependencies:")
     for resource in project.codebaseresources.has_package_data():
         for package_mapping in resource.package_data:
             create_packages_and_dependencies_from_mapping(
