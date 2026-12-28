@@ -1553,6 +1553,36 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertEqual(1, self.project1.discoveredpackages.count())
         self.assertEqual("npm-package-lookup", package_json.status)
 
+    def test_scanpipe_pipes_d2d_map_thirdparty_npm_packages_common_name_prefix(self):
+        # Unlike "commander", "cors" sorts after "co/" when the collation ignores "/".
+        co_dir = self.project1.codebase_path / "to/node_modules/co"
+        co_dir.mkdir(parents=True)
+        (co_dir / "package.json").write_text('{"name": "co", "version": "4.6.0"}')
+        (co_dir / "index.js").write_text("co")
+        cors_dir = self.project1.codebase_path / "to/node_modules/cors"
+        cors_dir.mkdir(parents=True)
+        (cors_dir / "package.json").write_text('{"name": "cors", "version": "2.8.5"}')
+        (cors_dir / "index.js").write_text("cors")
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        buffer = io.StringIO()
+        d2d.map_thirdparty_npm_packages(self.project1, logger=buffer.write)
+        self.assertIn("4 resources mapped", buffer.getvalue())
+
+        self.assertEqual(2, self.project1.discoveredpackages.count())
+        co_package = self.project1.discoveredpackages.get(name="co")
+        self.assertQuerySetEqual(
+            ["to/node_modules/co/index.js", "to/node_modules/co/package.json"],
+            co_package.codebase_resources.values_list("path", flat=True),
+            ordered=False,
+        )
+        cors_package = self.project1.discoveredpackages.get(name="cors")
+        self.assertQuerySetEqual(
+            ["to/node_modules/cors/index.js", "to/node_modules/cors/package.json"],
+            cors_package.codebase_resources.values_list("path", flat=True),
+            ordered=False,
+        )
+
     def test_scanpipe_pipes_d2d_get_project_resources_qs(self):
         package_resource = make_resource_file(
             self.project1, "package.jar", is_archive=True

@@ -1611,7 +1611,7 @@ def _map_thirdparty_npm_packages(package_json, to_resources, project):
 
     package = next(NpmPackageJsonHandler.parse(package_json.location))
 
-    package_resources = to_resources.filter(path__startswith=path_parent)
+    package_resources = to_resources.filter(path__startswith=f"{path_parent}/")
 
     purl_in_package = all([package, package.type, package.name, package.version])
 
