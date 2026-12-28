@@ -22,6 +22,7 @@
 
 import logging
 from collections import defaultdict
+from itertools import chain
 
 from django.conf import settings
 
@@ -282,6 +283,9 @@ def fetch_vulnerabilities(
     empty list, only once all the lookups succeeded.
     """
     packages_by_plain_purl = get_packages_by_plain_purl(packages)
+    if not packages_by_plain_purl:
+        return
+
     vulnerabilities_by_plain_purl = get_vulnerabilities_by_plain_purl(
         plain_purls=list(packages_by_plain_purl),
         chunk_size=chunk_size,
@@ -300,14 +304,19 @@ def fetch_vulnerabilities(
             package.affected_by_vulnerabilities = affected_by
             unsaved_objects.append(package)
 
+    checked_packages = list(chain.from_iterable(packages_by_plain_purl.values()))
+    model_class = checked_packages[0].__class__
     if unsaved_objects:
-        model_class = unsaved_objects[0].__class__
         model_class.objects.bulk_update(
             objs=unsaved_objects,
             fields=["affected_by_vulnerabilities"],
             batch_size=1000,
         )
-        logger(
-            f"{len(unsaved_objects)} {model_class._meta.verbose_name_plural} updated "
-            f"with vulnerability data."
-        )
+
+    vulnerable_count = sum(
+        1 for package in checked_packages if package.affected_by_vulnerabilities
+    )
+    logger(
+        f"{vulnerable_count:,d} vulnerable out of {len(checked_packages):,d} "
+        f"{model_class._meta.verbose_name_plural} checked."
+    )

@@ -105,7 +105,7 @@ class ScanPipeVulnerableCodeTest(TestCase):
             django_5_0.affected_by_vulnerabilities,
         )
         self.assertEqual(
-            "1 discovered packages updated with vulnerability data.", buffer.getvalue()
+            "1 vulnerable out of 1 discovered packages checked.", buffer.getvalue()
         )
 
         fetch_vulnerabilities(packages=[django_5_0], ignore_set={"PYSEC-2024-28"})
@@ -540,5 +540,5 @@ class ScanPipeVulnerableCodeTest(TestCase):
         self.assertEqual([], ignored.affected_by_vulnerabilities)
         self.assertEqual(stale_vulnerabilities, unknown.affected_by_vulnerabilities)
         self.assertEqual(
-            "2 discovered packages updated with vulnerability data.", buffer.getvalue()
+            "1 vulnerable out of 3 discovered packages checked.", buffer.getvalue()
         )
