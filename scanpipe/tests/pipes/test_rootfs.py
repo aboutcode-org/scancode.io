@@ -122,7 +122,7 @@ class ScanPipeRootfsPipesTest(TestCase):
             "/app/thumbs/a.png",
             "/app/m4/a.txt",
             "/app/hs_err_pid42.log",
-            "/app/src/_MTN",
+            "/_MTN",
             "/app/spec/reports/a.xml",
             "/root/.ssh/config",
             "/app/System Volume Information/a.dat",
