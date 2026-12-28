@@ -585,6 +585,23 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         scancode.add_resource_to_package(package1.package_uid, resource1, project1)
         self.assertEqual(len(resource1.for_packages), 1)
 
+    def test_scanpipe_add_resource_to_package_ignored_pattern(self):
+        project1 = Project.objects.create(name="Analysis")
+        ignored_resource = make_resource_file(
+            project=project1, path="ignored.ext", status=flag.IGNORED_PATTERN
+        )
+        package1 = pipes.update_or_create_package(project1, package_data1)
+
+        scancode.add_resource_to_package(
+            package1.package_uid, ignored_resource, project1
+        )
+        self.assertFalse(ignored_resource.for_packages)
+        self.assertEqual(0, package1.codebase_resources.count())
+        self.assertEqual(0, project1.projectmessages.count())
+
+        scancode.add_resource_to_package("not_available", ignored_resource, project1)
+        self.assertEqual(0, project1.projectmessages.count())
+
     def test_scanpipe_loop_progress_as_context_manager(self):
         total_iterations = 100
         progress_step = 10
