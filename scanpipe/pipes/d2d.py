@@ -643,7 +643,8 @@ def get_project_resources_qs(project, resources):
             # This is done to capture the extracted contents of the archive we
             # matched to. Generally, the archive contents are in a directory
             # that is the archive path with `-extract` at the end.
-            lookups |= Q(path__startswith=resource.path)
+            extract_path = f"{resource.path}{EXTRACT_SUFFIX}"
+            lookups |= Q(path=extract_path) | Q(path__startswith=f"{extract_path}/")
         elif resource.is_dir:
             # We add a trailing slash to avoid matching on directories we do not
             # intend to. For example, if we have matched on the directory with

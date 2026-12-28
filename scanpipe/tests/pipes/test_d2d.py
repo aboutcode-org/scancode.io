@@ -1656,8 +1656,14 @@ class ScanPipeD2DPipesTest(TestCase):
         package_resource = make_resource_file(
             self.project1, "package.jar", is_archive=True
         )
-        make_resource_directory(self.project1, "package.jar-extract/")
+        make_resource_directory(self.project1, "package.jar-extract")
         make_resource_file(self.project1, "package.jar-extract/foo.class")
+
+        # Those siblings of the archive should not be returned
+        make_resource_file(self.project1, "package.jar.sha1")
+        make_resource_file(self.project1, "package.jar2")
+        make_resource_file(self.project1, "package.jar-backup/bar.class")
+        make_resource_file(self.project1, "package.jar-extract2/bar.class")
 
         directory_resource = make_resource_directory(self.project1, "directory1")
         make_resource_file(self.project1, "directory1/foo.txt")
@@ -1670,7 +1676,7 @@ class ScanPipeD2DPipesTest(TestCase):
         resources_qs = d2d.get_project_resources_qs(self.project1, resources=resources)
         expected_paths = [
             "package.jar",
-            "package.jar-extract/",
+            "package.jar-extract",
             "package.jar-extract/foo.class",
             "directory1",
             "directory1/foo.txt",
