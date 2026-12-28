@@ -30,6 +30,7 @@ from collections import namedtuple
 from contextlib import contextmanager
 from contextlib import nullcontext
 from itertools import batched
+from itertools import tee
 from pathlib import Path
 
 from commoncode.system import py314
@@ -41,6 +42,7 @@ from aboutcode.pipeline import LoopProgress
 from scanpipe import pipes
 from scanpipe.pipes import flag
 from scanpipe.pipes import rootfs
+from scanpipe.pipes import scancode
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +269,36 @@ def get_layer_tag(image_id, layer_id, layer_index, id_length=6):
     return f"img-{short_image_id}-layer-{layer_index:02}-{short_layer_id}"
 
 
+def get_image_resources(image):
+    """Yield each file and directory of the image layers along its layer tag."""
+    for layer_index, layer in enumerate(image.layers, start=1):
+        layer_tag = get_layer_tag(image.image_id, layer.layer_id, layer_index)
+        for resource in layer.get_resources(with_dir=True):
+            yield resource, layer_tag
+
+
+def yield_codebase_resources(project, image, progress_logger=None):
+    """Yield an unsaved CodebaseResource for each file and directory of the layers."""
+    resource_count = sum(1 for _ in get_image_resources(image))
+    progress = LoopProgress(resource_count, logger=progress_logger)
+
+    image_resources, resources_to_read = tee(get_image_resources(image))
+    locations = (resource.location for resource, _ in resources_to_read)
+    resources_info = scancode.get_resources_info(locations)
+
+    for (resource, layer_tag), resource_info in progress.iter(
+        zip(image_resources, resources_info, strict=True)
+    ):
+        yield pipes.make_codebase_resource(
+            project=project,
+            location=resource.location,
+            save=False,
+            resource_info=resource_info,
+            rootfs_path=resource.path,
+            tag=layer_tag,
+        )
+
+
 def create_codebase_resources(project, image: Image, progress_logger=None) -> None:
     """
     Create codebase resources for the provided image and its layers.
@@ -286,22 +318,11 @@ def create_codebase_resources(project, image: Image, progress_logger=None) -> No
         location=str(project.codebase_path / Path(image.extracted_location).name),
     )
 
-    resource_count = sum(
-        1 for layer in image.layers for _ in layer.get_resources(with_dir=True)
-    )
-    progress = LoopProgress(resource_count, logger=progress_logger)
+    codebase_resources = yield_codebase_resources(project, image, progress_logger)
+    pipes.bulk_create_codebase_resources(codebase_resources)
 
     for layer_index, layer in enumerate(image.layers, start=1):
         layer_tag = get_layer_tag(image.image_id, layer.layer_id, layer_index)
-
-        for resource in progress.iter(layer.get_resources(with_dir=True)):
-            pipes.make_codebase_resource(
-                project=project,
-                location=resource.location,
-                rootfs_path=resource.path,
-                tag=layer_tag,
-            )
-
         layer_data = layer.to_dict()
         layer_data.pop("extracted_location", None)
         layer_data.pop("archive_location", None)

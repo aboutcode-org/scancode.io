@@ -559,6 +559,49 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         self.assertEqual("CodebaseResource", error.model)
         self.assertEqual({"resource_path": "notice.NOTICE"}, error.details)
 
+    @mock.patch("scanpipe.pipes.scancode.get_resource_info")
+    def test_scanpipe_pipes_make_codebase_resource_with_info(self, mock_get_info):
+        project = make_project()
+        resource = pipes.make_codebase_resource(
+            project,
+            location=str(project.codebase_path / "notice.NOTICE"),
+            resource_info={"type": "file", "name": "notice.NOTICE", "size": 12},
+            tag="layer",
+        )
+
+        mock_get_info.assert_not_called()
+        resource.refresh_from_db()
+        self.assertEqual("notice.NOTICE", resource.path)
+        self.assertEqual(12, resource.size)
+        self.assertEqual("layer", resource.tag)
+
+    def test_scanpipe_pipes_bulk_create_codebase_resources(self):
+        project = make_project()
+        CodebaseResource.objects.create(project=project, path="a.txt", tag="existing")
+        paths = ["a.txt", "b.txt", "c.txt", "c.txt"]
+        resources = [CodebaseResource(project=project, path=path) for path in paths]
+
+        with self.assertNumQueries(6):
+            pipes.bulk_create_codebase_resources(iter(resources), batch_size=2)
+
+        created_paths = list(project.codebaseresources.values_list("path", flat=True))
+        self.assertEqual(["a.txt", "b.txt", "c.txt"], created_paths)
+        self.assertEqual("existing", project.codebaseresources.get(path="a.txt").tag)
+        self.assertEqual(0, project.projectmessages.count())
+
+    def test_scanpipe_pipes_bulk_create_codebase_resources_invalid_path(self):
+        project = make_project()
+        # Name of a file that is not encoded in UTF-8, as returned by os.walk().
+        invalid_path = "caf\udce9.txt"
+        paths = ["a.txt", invalid_path, "b.txt"]
+        resources = [CodebaseResource(project=project, path=path) for path in paths]
+
+        pipes.bulk_create_codebase_resources(resources)
+
+        created_paths = list(project.codebaseresources.values_list("path", flat=True))
+        self.assertEqual(["a.txt", "b.txt"], created_paths)
+        self.assertEqual(0, project.projectmessages.count())
+
     def test_scanpipe_add_resource_to_package(self):
         project1 = Project.objects.create(name="Analysis")
         resource1 = make_resource_file(project=project1, path="filename.ext")

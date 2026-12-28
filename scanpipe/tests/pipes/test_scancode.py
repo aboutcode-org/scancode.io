@@ -25,6 +25,7 @@ import multiprocessing
 import os
 import sys
 import tempfile
+from concurrent import futures
 from pathlib import Path
 from unittest import expectedFailure
 from unittest import mock
@@ -676,6 +677,57 @@ class ScanPipeScancodePipesTest(TestCase):
             (key_file["path"], key_file["content"]) for key_file in summary["key_files"]
         ]
         self.assertEqual([("NOTICE", "Notice text\n")], key_files)
+
+    @mock.patch("scanpipe.pipes.scancode.get_max_workers")
+    def test_scanpipe_pipes_scancode_get_resources_info(self, mock_get_max_workers):
+        locations = [
+            str(self.data / "aboutcode" / "notice.NOTICE"),
+            str(self.data / "aboutcode"),
+        ]
+        expected = [scancode.get_resource_info(location) for location in locations]
+        self.assertEqual(
+            "7ffbed4ff93b4da01f2ba5c271c851d419aa25b8", expected[0]["sha1"]
+        )
+        self.assertEqual("directory", expected[1]["type"])
+
+        mock_get_max_workers.return_value = 0
+        self.assertEqual(expected, list(scancode.get_resources_info(locations)))
+
+        mock_get_max_workers.return_value = 2
+        # The start method of the platform may not support the project functions.
+        with mock.patch(
+            "scanpipe.pipes.scancode.futures.ProcessPoolExecutor",
+            futures.ThreadPoolExecutor,
+        ):
+            self.assertEqual(expected, list(scancode.get_resources_info(locations)))
+
+    @mock.patch("scanpipe.pipes.scancode.get_resource_info")
+    def test_scanpipe_pipes_scancode_get_resources_info_in_batches(self, mock_get_info):
+        mock_get_info.return_value = {"type": "file"}
+        locations = iter(["file.txt"] * 25)
+
+        with (
+            mock.patch("scanpipe.pipes.scancode.get_max_workers", return_value=2),
+            mock.patch(
+                "scanpipe.pipes.scancode.futures.ProcessPoolExecutor",
+                futures.ThreadPoolExecutor,
+            ),
+        ):
+            resources_info = scancode.get_resources_info(locations, batch_size=10)
+            self.assertEqual({"type": "file"}, next(resources_info))
+            resources_info.close()
+
+        # Only the first batch was consumed.
+        self.assertEqual(15, len(list(locations)))
+
+    @mock.patch("scanpipe.pipes.scancode.get_resource_info")
+    def test_scanpipe_pipes_scancode_get_resource_info_or_empty(self, mock_get_info):
+        mock_get_info.side_effect = PermissionError("Permission denied")
+        self.assertEqual({}, scancode.get_resource_info_or_empty("file.txt"))
+
+        mock_get_info.side_effect = None
+        mock_get_info.return_value = {"type": "file"}
+        self.assertEqual({"type": "file"}, scancode.get_resource_info_or_empty("file"))
 
     def test_scanpipe_pipes_scancode_assemble_package_function(self):
         project = Project.objects.create(name="Analysis")

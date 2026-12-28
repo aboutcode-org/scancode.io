@@ -29,6 +29,7 @@ import warnings
 from collections import defaultdict
 from concurrent import futures
 from functools import partial
+from itertools import batched
 from pathlib import Path
 
 from django.apps import apps
@@ -205,6 +206,32 @@ def get_resource_info(location):
     file_info.update(other_info)
 
     return file_info
+
+
+def get_resource_info_or_empty(location):
+    """Return the resource info of the `location`, empty when it cannot be read."""
+    try:
+        return get_resource_info(location)
+    except OSError:
+        return {}
+
+
+def get_resources_info(locations, batch_size=20000):
+    """
+    Yield the resource info of each of the `locations`, in the same order.
+    The `locations` are consumed in batches to limit the memory usage.
+    Batches larger than the database ones keep the workers busy during the inserts.
+
+    Multiprocessing is controlled through the SCANCODEIO_PROCESSES setting.
+    """
+    max_workers = get_max_workers(keep_available=1)
+    if max_workers <= 1:
+        yield from map(get_resource_info_or_empty, locations)
+        return
+
+    with futures.ProcessPoolExecutor(max_workers) as executor:
+        for batch in batched(locations, batch_size):
+            yield from executor.map(get_resource_info_or_empty, batch, chunksize=64)
 
 
 def _scan_resource(

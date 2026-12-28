@@ -32,6 +32,7 @@ from django.apps import apps
 from django.test import TestCase
 
 from container_inspector.distro import Distro
+from container_inspector.image import Layer
 from packagedcode.models import PackageWithResources
 
 from scanpipe.models import CodebaseResource
@@ -428,6 +429,35 @@ class ScanPipeDockerPipesTest(TestCase):
                 project, layer, ["/curl", "/git", "/missing", "/git"], batch_size=1
             )
         self.assertEqual({"/curl": [curl], "/git": [git]}, layer_resources)
+
+    def test_scanpipe_pipes_docker_create_codebase_resources(self):
+        project = make_project()
+        layer_location = project.codebase_path / "img" / "layer1"
+        (layer_location / "bin").mkdir(parents=True)
+        curl_location = layer_location / "bin" / "curl"
+        curl_location.write_text("content")
+        # The layer ID is the SHA256 of the archive, any file will do.
+        layer = Layer(
+            archive_location=str(curl_location), extracted_location=str(layer_location)
+        )
+        image = SimpleNamespace(
+            image_id="image1", extracted_location="img", layers=[layer]
+        )
+
+        docker.create_codebase_resources(project, image)
+
+        tag = "img-image1-layer-01-ed7002"
+        expected = [
+            ("img", "", "", "", "directory"),
+            ("img/layer1", "img", "", tag, "directory"),
+            ("img/layer1/bin", "img/layer1", "/bin", tag, "directory"),
+            ("img/layer1/bin/curl", "img/layer1/bin", "/bin/curl", tag, "file"),
+        ]
+        fields = ["path", "parent_path", "rootfs_path", "tag", "type"]
+        resources = project.codebaseresources.all()
+        self.assertEqual(expected, list(resources.values_list(*fields)))
+        self.assertEqual("9a0364b9e99bb480dd25e1f0284c8555", resources[3].md5)
+        self.assertEqual(layer.layer_id, resources[1].extra_data["layer"]["layer_id"])
 
     def test_pipes_docker_get_layers_data(self):
         p1 = Project.objects.create(name="Analysis")
