@@ -33,6 +33,7 @@ from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import rootfs
 from scanpipe.pipes.rootfs import RootFs
+from scanpipe.tests import make_installed_packages
 from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_file
 
@@ -265,3 +266,29 @@ class ScanPipeRootfsPipesTest(TestCase):
         self.assertEqual(0, package_qs.filter(namespace="ubuntu").count())
         # All namespaces updated to "debian" as the most common namespace
         self.assertEqual(4, package_qs.filter(namespace="debian").count())
+
+    @mock.patch("scanpipe.pipes.rootfs.RootFs.get_installed_packages")
+    def test_scanpipe_pipes_rootfs_scan_rootfs_for_system_packages_progress(
+        self, mock_get_installed_packages
+    ):
+        project = make_project()
+        rootfs_instance = RootFs(location="")
+        rootfs_instance.distro = Distro(identifier="debian")
+        resource = make_resource_file(project, "bin/curl", rootfs_path="/bin/curl")
+        installed_packages = make_installed_packages(["bin/curl", "bin/missing"])
+        mock_get_installed_packages.return_value = iter(installed_packages)
+        progress_logger = mock.Mock()
+
+        with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
+            rootfs.scan_rootfs_for_system_packages(
+                project, rootfs_instance, progress_logger
+            )
+
+        self.assertEqual(["INFO:scanpipe.pipes.rootfs:rootfs location: "], logs.output)
+        self.assertEqual(20, project.discoveredpackages.count())
+        curl_package = project.discoveredpackages.get(name="curl")
+        self.assertEqual(["/bin/missing"], curl_package.missing_resources)
+        self.assertEqual([resource], list(curl_package.codebase_resources.all()))
+        self.assertEqual(10, progress_logger.call_count)
+        first_message = progress_logger.call_args_list[0].args[0]
+        self.assertTrue(first_message.startswith("Progress: 10% (2/20)"))

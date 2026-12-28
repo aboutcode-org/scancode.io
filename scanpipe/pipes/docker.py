@@ -35,6 +35,7 @@ from container_inspector.image import Image
 from container_inspector.utils import extract_tar
 from extractcode import EXTRACT_SUFFIX
 
+from aboutcode.pipeline import LoopProgress
 from scanpipe import pipes
 from scanpipe.pipes import flag
 from scanpipe.pipes import rootfs
@@ -264,7 +265,7 @@ def get_layer_tag(image_id, layer_id, layer_index, id_length=6):
     return f"img-{short_image_id}-layer-{layer_index:02}-{short_layer_id}"
 
 
-def create_codebase_resources(project, image: Image) -> None:
+def create_codebase_resources(project, image: Image, progress_logger=None) -> None:
     """
     Create codebase resources for the provided image and its layers.
 
@@ -275,6 +276,7 @@ def create_codebase_resources(project, image: Image) -> None:
     Args:
         project: The project instance.
         image: The image object with the extracted_location attribute.
+        progress_logger: The function called with the progress messages.
 
     """
     pipes.make_codebase_resource(
@@ -282,10 +284,15 @@ def create_codebase_resources(project, image: Image) -> None:
         location=str(project.codebase_path / Path(image.extracted_location).name),
     )
 
+    resource_count = sum(
+        1 for layer in image.layers for _ in layer.get_resources(with_dir=True)
+    )
+    progress = LoopProgress(resource_count, logger=progress_logger)
+
     for layer_index, layer in enumerate(image.layers, start=1):
         layer_tag = get_layer_tag(image.image_id, layer.layer_id, layer_index)
 
-        for resource in layer.get_resources(with_dir=True):
+        for resource in progress.iter(layer.get_resources(with_dir=True)):
             pipes.make_codebase_resource(
                 project=project,
                 location=resource.location,
@@ -317,7 +324,7 @@ def create_system_package(project, purl, package, layer, layer_tag):
 
     # We have no files for this installed package, we cannot go further.
     if not installed_files:
-        logger.info(f"  No installed_files for: {purl}")
+        logger.debug(f"  No installed_files for: {purl}")
         return
 
     missing_resources = created_package.missing_resources[:]
@@ -332,8 +339,8 @@ def create_system_package(project, purl, package, layer, layer_tag):
             layer.layer_id,
             install_file_path.strip("/"),
         )
-        logger.info(f"   installed file rootfs_path: {install_file_path}")
-        logger.info(f"   layer rootfs_path: {layer_rootfs_path}")
+        logger.debug(f"   installed file rootfs_path: {install_file_path}")
+        logger.debug(f"   layer rootfs_path: {layer_rootfs_path}")
         resource_qs = codebase_resources.filter(
             path__endswith=layer_rootfs_path,
             rootfs_path=install_file_path,
@@ -344,7 +351,7 @@ def create_system_package(project, purl, package, layer, layer_tag):
             if created_package not in resource.discovered_packages.all():
                 resource.discovered_packages.add(created_package)
                 resource.update(status=flag.SYSTEM_PACKAGE)
-                logger.info(f"      added as system-package to: {purl}")
+                logger.debug(f"      added as system-package to: {purl}")
 
             if rootfs.has_hash_diff(install_file, resource):
                 if install_file.path not in modified_resources:
@@ -352,7 +359,7 @@ def create_system_package(project, purl, package, layer, layer_tag):
 
         if not found_resource and install_file_path not in missing_resources:
             missing_resources.append(install_file_path)
-            logger.info(f"      installed file is missing: {install_file_path}")
+            logger.debug(f"      installed file is missing: {install_file_path}")
 
     created_package.update(
         missing_resources=missing_resources,
@@ -360,7 +367,7 @@ def create_system_package(project, purl, package, layer, layer_tag):
     )
 
 
-def scan_image_for_system_packages(project, image):
+def scan_image_for_system_packages(project, image, progress_logger=None):
     """
     Given a `project` and an `image` - this scans the `image` layer by layer for
     installed system packages and creates a DiscoveredPackage for each.
@@ -376,16 +383,26 @@ def scan_image_for_system_packages(project, image):
     if distro_id not in rootfs.SUPPORTED_DISTROS:
         raise rootfs.DistroNotSupported(f'Distro "{distro_id}" is not supported.')
 
-    layer_index_mapping = {
-        layer.layer_id: index for index, layer in enumerate(image.layers, start=1)
-    }
-
-    installed_packages = image.get_installed_packages(rootfs.package_getter)
-    for package_index, (purl, package, layer) in enumerate(installed_packages):
-        logger.info(f"Creating package #{package_index}: {purl}")
-        layer_index = layer_index_mapping.get(layer.layer_id)
+    seen_purls = set()
+    for layer_index, layer in enumerate(image.layers, start=1):
         layer_tag = get_layer_tag(image.image_id, layer.layer_id, layer_index)
-        create_system_package(project, purl, package, layer, layer_tag)
+        if progress_logger:
+            progress_logger(
+                f"Collecting system packages from layer {layer_index}/"
+                f"{len(image.layers)}"
+            )
+
+        # A package is assigned to the first layer where it is installed.
+        layer_packages = []
+        for purl, package in layer.get_installed_packages(rootfs.package_getter):
+            if purl not in seen_purls:
+                seen_purls.add(purl)
+                layer_packages.append((purl, package))
+
+        progress = LoopProgress(len(layer_packages), logger=progress_logger)
+        for purl, package in progress.iter(layer_packages):
+            logger.debug(f"Creating package: {purl}")
+            create_system_package(project, purl, package, layer, layer_tag)
 
 
 def flag_whiteout_codebase_resources(project):

@@ -2611,6 +2611,33 @@ class ScanPipeD2DPipesTest(TestCase):
             ).count(),
         )
 
+    @mock.patch(
+        "scanpipe.pipes.d2d.symbols.collect_and_store_tree_sitter_symbols_and_strings"
+    )
+    @mock.patch("scanpipe.pipes.d2d.symbolmap.map_resources_with_symbols")
+    def test_scanpipe_pipes_d2d_map_binaries_with_symbols_escapes_logged_path(
+        self, mock_map_resources, mock_collect_symbols
+    ):
+        make_resource_file(
+            self.project1,
+            path="to/app\nINFO forged \x1b[31m",
+            extra_data={"elf_symbols": ["main"]},
+        )
+        logger = mock.Mock()
+
+        d2d.map_binaries_with_symbols(
+            project=self.project1,
+            from_resources=self.project1.codebaseresources.from_codebase(),
+            to_resources=self.project1.codebaseresources.to_codebase(),
+            map_types=["elf_symbols"],
+            logger=logger,
+        )
+
+        mock_map_resources.assert_called_once()
+        logger.assert_called_with(
+            "Mapping source files to binary at 'to/app\\nINFO forged \\x1b[31m'"
+        )
+
     @skipIf(sys.platform == "darwin", "Test is failing on macOS")
     def test_scanpipe_pipes_d2d_extract_binary_symbols_from_resources(self):
         input_dir = self.project1.input_path

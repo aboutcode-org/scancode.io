@@ -1025,7 +1025,7 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         if not config_file:
             return
 
-        logger.info(f"Loading env from {config_file.relative_to(self.work_path)}")
+        logger.debug(f"Loading env from {config_file.relative_to(self.work_path)}")
         try:
             return saneyaml.load(config_file.read_text())
         except (saneyaml.YAMLError, Exception):

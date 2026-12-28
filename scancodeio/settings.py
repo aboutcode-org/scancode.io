@@ -237,6 +237,16 @@ LOGGING = {
             "level": SCANCODEIO_LOG_LEVEL,
             "propagate": False,
         },
+        # Steps and progress of the pipeline runs.
+        "aboutcode.pipeline": {
+            "handlers": ["null"] if IS_TESTS else ["console"],
+            "level": SCANCODEIO_LOG_LEVEL,
+            "propagate": False,
+        },
+        # Its warnings do not name the file, and are repeated for each decoded text.
+        "bs4.dammit": {
+            "level": "ERROR",
+        },
         "django": {
             "handlers": ["null"] if IS_TESTS else ["console"],
             "propagate": False,

@@ -273,7 +273,8 @@ to provide some progress about pipeline run execution.
 Default: ``INFO``
 
 The ``DEBUG`` value can be provided to this setting to see all ScanCode.io debug
-messages to help track down configuration issues for example.
+messages, including the details of each processed file, package, and dependency, to
+help track down configuration issues for example.
 This mode can be enabled globally through the ``.env`` file::
 
     SCANCODEIO_LOG_LEVEL=DEBUG

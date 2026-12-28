@@ -31,11 +31,17 @@ from unittest import mock
 from django.apps import apps
 from django.test import TestCase
 
+from container_inspector.distro import Distro
+from packagedcode.models import PackageWithResources
+
 from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import docker
 from scanpipe.pipes.input import copy_inputs
 from scanpipe.tests import FIXTURES_REGEN
+from scanpipe.tests import make_installed_packages
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 scanpipe_app = apps.get_app_config("scanpipe")
 
@@ -333,6 +339,47 @@ class ScanPipeDockerPipesTest(TestCase):
         self.assertEqual(3, len(tarballs))
         for path in tarballs:
             self.assertTrue(path.name.endswith(expected_extensions))
+
+    def test_scanpipe_pipes_docker_scan_image_for_system_packages(self):
+        project = make_project()
+        resource = make_resource_file(
+            project, path="img/layer1/usr/bin/curl", rootfs_path="/usr/bin/curl"
+        )
+        layer1_packages = make_installed_packages(["usr/bin/curl", "usr/bin/missing"])
+        new_package = PackageWithResources(type="deb", name="git", version="2.0")
+        # The packages of the first layer are also installed in the second one.
+        layer2_packages = [*layer1_packages, ("pkg:deb/git@2.0", new_package)]
+        layers = [
+            SimpleNamespace(
+                layer_id="layer1",
+                get_installed_packages=mock.Mock(return_value=iter(layer1_packages)),
+            ),
+            SimpleNamespace(
+                layer_id="layer2",
+                get_installed_packages=mock.Mock(return_value=iter(layer2_packages)),
+            ),
+        ]
+        image = SimpleNamespace(
+            distro=Distro(identifier="debian"), image_id="image1", layers=layers
+        )
+        progress_logger = mock.Mock()
+
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            docker.scan_image_for_system_packages(project, image, progress_logger)
+
+        self.assertEqual(21, project.discoveredpackages.count())
+        curl_package = project.discoveredpackages.get(name="curl")
+        self.assertEqual("img-image1-layer-01-layer1", curl_package.tag)
+        self.assertEqual(["/usr/bin/missing"], curl_package.missing_resources)
+        self.assertEqual([resource], list(curl_package.codebase_resources.all()))
+        git_package = project.discoveredpackages.get(name="git")
+        self.assertEqual("img-image1-layer-02-layer2", git_package.tag)
+
+        messages = [call.args[0] for call in progress_logger.call_args_list]
+        self.assertEqual(12, len(messages))
+        self.assertEqual("Collecting system packages from layer 1/2", messages[0])
+        self.assertTrue(messages[1].startswith("Progress: 10% (2/20)"))
+        self.assertEqual("Collecting system packages from layer 2/2", messages[11])
 
     def test_pipes_docker_get_layers_data(self):
         p1 = Project.objects.create(name="Analysis")
