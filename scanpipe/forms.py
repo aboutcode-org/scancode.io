@@ -660,6 +660,9 @@ class ProjectSettingsForm(forms.ModelForm):
             validate_policies(policies_dict)
         return policies
 
+    def clean_fetch_git_submodules(self):
+        return self.cleaned_data.get("fetch_git_submodules") or None
+
 
 class ProjectCloneForm(forms.Form):
     clone_name = forms.CharField(widget=forms.TextInput(attrs={"class": "input"}))

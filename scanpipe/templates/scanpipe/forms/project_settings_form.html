@@ -148,13 +148,17 @@
         </div>
       </div>
 
+    </div>
+  </div>
+
+  <div class="panel is-dark">
+    <p id="inputs" class="panel-heading">Inputs</p>
+    <div class="panel-block is-block px-4">
       <div class="field">
-        <label class="label" for="{{ form.fetch_git_submodules.id_for_label }}">
+        <label class="checkbox" for="{{ form.fetch_git_submodules.id_for_label }}-clone">
+          <input type="checkbox" name="{{ form.fetch_git_submodules.html_name }}" id="{{ form.fetch_git_submodules.id_for_label }}-clone">
           {{ form.fetch_git_submodules.label }}
         </label>
-        <div class="control">
-          {{ form.fetch_git_submodules }}
-        </div>
         <div class="help">
           {{ form.fetch_git_submodules.help_text|safe|linebreaksbr }}
         </div>
