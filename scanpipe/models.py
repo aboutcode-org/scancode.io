@@ -3031,6 +3031,13 @@ class CodebaseResource(
             models.Index(fields=["is_binary"]),
             models.Index(fields=["is_text"]),
             models.Index(fields=["project", "parent_path"]),
+            models.Index(fields=["project", "rootfs_path"]),
+            # The default operator class cannot serve the path__startswith lookups.
+            models.Index(
+                name="scanpipe_res_path_prefix_idx",
+                fields=["project", "path"],
+                opclasses=["uuid_ops", "varchar_pattern_ops"],
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -3203,6 +3210,9 @@ class CodebaseResource(
         `codebase` is not used in this context but required for compatibility
         with the commoncode.resource.VirtualCodebase class API.
         """
+        if self.is_file or self.is_symlink:
+            return self.project.codebaseresources.none()
+
         exactly_one_sub_directory = "[^/]+$"
         escaped_path = re.escape(self.path)
         children_regex = rf"^{escaped_path}/{exactly_one_sub_directory}"

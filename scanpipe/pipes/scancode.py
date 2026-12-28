@@ -207,6 +207,29 @@ def get_resource_info(location):
     return file_info
 
 
+def get_resource_info_or_empty(location):
+    """Return the resource info of the `location`, empty when it cannot be read."""
+    try:
+        return get_resource_info(location)
+    except OSError:
+        return {}
+
+
+def get_resources_info(locations):
+    """
+    Yield the resource info of each of the `locations`, in the same order.
+
+    Multiprocessing is controlled through the SCANCODEIO_PROCESSES setting.
+    """
+    max_workers = get_max_workers(keep_available=1)
+    if max_workers <= 1:
+        yield from map(get_resource_info_or_empty, locations)
+        return
+
+    with futures.ProcessPoolExecutor(max_workers) as executor:
+        yield from executor.map(get_resource_info_or_empty, locations, chunksize=64)
+
+
 def _scan_resource(
     location,
     scanners,
@@ -510,12 +533,8 @@ def add_resource_to_package(package_uid, resource, project):
     if resource.status == flag.IGNORED_PATTERN:
         return
 
-    resource_package = resource.discovered_packages.filter(package_uid=package_uid)
-    if resource_package.exists():
-        return
-
     try:
-        package = project.discoveredpackages.get(package_uid=package_uid)
+        package = project.discoveredpackages.only("pk").get(package_uid=package_uid)
     except ObjectDoesNotExist as error:
         details = {"package_uid": str(package_uid)}
         project.add_error(

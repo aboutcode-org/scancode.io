@@ -21,13 +21,14 @@
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import logging
-import posixpath
 import re
 import tarfile
 import threading
+from collections import defaultdict
 from collections import namedtuple
 from contextlib import contextmanager
 from contextlib import nullcontext
+from itertools import batched
 from pathlib import Path
 
 from commoncode.system import py314
@@ -39,6 +40,7 @@ from aboutcode.pipeline import LoopProgress
 from scanpipe import pipes
 from scanpipe.pipes import flag
 from scanpipe.pipes import rootfs
+from scanpipe.pipes import scancode
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +267,9 @@ def get_layer_tag(image_id, layer_id, layer_index, id_length=6):
     return f"img-{short_image_id}-layer-{layer_index:02}-{short_layer_id}"
 
 
-def create_codebase_resources(project, image: Image, progress_logger=None) -> None:
+def create_codebase_resources(
+    project, image: Image, progress_logger=None, batch_size=20000
+) -> None:
     """
     Create codebase resources for the provided image and its layers.
 
@@ -277,6 +281,7 @@ def create_codebase_resources(project, image: Image, progress_logger=None) -> No
         project: The project instance.
         image: The image object with the extracted_location attribute.
         progress_logger: The function called with the progress messages.
+        batch_size: The number of resources of a layer held in memory at once.
 
     """
     pipes.make_codebase_resource(
@@ -292,13 +297,24 @@ def create_codebase_resources(project, image: Image, progress_logger=None) -> No
     for layer_index, layer in enumerate(image.layers, start=1):
         layer_tag = get_layer_tag(image.image_id, layer.layer_id, layer_index)
 
-        for resource in progress.iter(layer.get_resources(with_dir=True)):
-            pipes.make_codebase_resource(
-                project=project,
-                location=resource.location,
-                rootfs_path=resource.path,
-                tag=layer_tag,
+        for resources in batched(layer.get_resources(with_dir=True), batch_size):
+            resources_info = scancode.get_resources_info(
+                [resource.location for resource in resources]
             )
+            codebase_resources = (
+                pipes.make_codebase_resource(
+                    project=project,
+                    location=resource.location,
+                    save=False,
+                    resource_info=resource_info,
+                    rootfs_path=resource.path,
+                    tag=layer_tag,
+                )
+                for resource, resource_info in progress.iter(
+                    zip(resources, resources_info, strict=True)
+                )
+            )
+            pipes.bulk_create_codebase_resources(codebase_resources)
 
         layer_data = layer.to_dict()
         layer_data.pop("extracted_location", None)
@@ -330,36 +346,36 @@ def create_system_package(project, purl, package, layer, layer_tag):
     missing_resources = created_package.missing_resources[:]
     modified_resources = created_package.modified_resources[:]
 
-    codebase_resources = project.codebaseresources.all()
+    install_file_paths = [
+        pipes.normalize_path(install_file.get_path(strip_root=True))
+        for install_file in installed_files
+    ]
+    layer_resources = project.codebaseresources.filter(
+        path__contains=f"{layer.layer_id}/",
+        rootfs_path__in=install_file_paths,
+    )
+    created_package.add_resources(layer_resources)
 
-    for install_file in installed_files:
-        install_file_path = install_file.get_path(strip_root=True)
-        install_file_path = pipes.normalize_path(install_file_path)
-        layer_rootfs_path = posixpath.join(
-            layer.layer_id,
-            install_file_path.strip("/"),
-        )
+    resources_by_rootfs_path = defaultdict(list)
+    for resource in layer_resources:
+        resources_by_rootfs_path[resource.rootfs_path].append(resource)
+
+    for install_file, install_file_path in zip(
+        installed_files, install_file_paths, strict=True
+    ):
         logger.debug(f"   installed file rootfs_path: {install_file_path}")
-        logger.debug(f"   layer rootfs_path: {layer_rootfs_path}")
-        resource_qs = codebase_resources.filter(
-            path__endswith=layer_rootfs_path,
-            rootfs_path=install_file_path,
-        )
-        found_resource = False
-        for resource in resource_qs:
-            found_resource = True
-            if created_package not in resource.discovered_packages.all():
-                resource.discovered_packages.add(created_package)
-                resource.update(status=flag.SYSTEM_PACKAGE)
-                logger.debug(f"      added as system-package to: {purl}")
+        resources = resources_by_rootfs_path[install_file_path]
 
+        for resource in resources:
             if rootfs.has_hash_diff(install_file, resource):
                 if install_file.path not in modified_resources:
                     modified_resources.append(install_file.path)
 
-        if not found_resource and install_file_path not in missing_resources:
+        if not resources and install_file_path not in missing_resources:
             missing_resources.append(install_file_path)
             logger.debug(f"      installed file is missing: {install_file_path}")
+
+    layer_resources.update(status=flag.SYSTEM_PACKAGE)
 
     created_package.update(
         missing_resources=missing_resources,

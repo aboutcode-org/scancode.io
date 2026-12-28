@@ -144,6 +144,9 @@ To disable both multiprocessing and threading, use "-1"::
     Multiprocessing and threading are disabled by default on operating system
     where the multiprocessing start method is not "fork", such as on macOS.
 
+.. note::
+    The scan of the system packages always runs in at least one separate process.
+
 .. _scancodeio_settings_async:
 
 SCANCODEIO_ASYNC

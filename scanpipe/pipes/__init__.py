@@ -28,9 +28,11 @@ import time
 import uuid
 from contextlib import suppress
 from datetime import datetime
+from itertools import batched
 from itertools import islice
 from pathlib import Path
 
+from django.db import DatabaseError
 from django.db import transaction
 from django.db.models import Count
 
@@ -53,7 +55,9 @@ class CodebaseResourcesExistError(Exception):
     """The project already has codebase resources."""
 
 
-def make_codebase_resource(project, location, save=True, **extra_fields):
+def make_codebase_resource(
+    project, location, save=True, resource_info=None, **extra_fields
+):
     """
     Create a CodebaseResource instance in the database for the given ``project``.
 
@@ -75,6 +79,8 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
 
     All paths use the POSIX separators.
 
+    The ``resource_info`` is collected from the ``location`` when not provided.
+
     If a CodebaseResource already exists in the ``project`` with the same path,
     the error raised on save() is not stored in the database and the creation is
     skipped.
@@ -87,7 +93,9 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
         parent_path = ""
 
     try:
-        resource_data = scancode.get_resource_info(location=str(location))
+        resource_data = resource_info or scancode.get_resource_info(
+            location=str(location)
+        )
     except OSError as error:
         logger.error(
             f"Failed to read resource at {location}: "
@@ -113,6 +121,21 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
     if save:
         codebase_resource.save(save_error=False)
     return codebase_resource
+
+
+def bulk_create_codebase_resources(codebase_resources, batch_size=5000):
+    """
+    Create the ``codebase_resources`` in batches.
+    The resources that cannot be saved, such as a duplicated path, are skipped.
+    """
+    for batch in batched(codebase_resources, batch_size):
+        try:
+            with transaction.atomic():
+                CodebaseResource.objects.bulk_create(batch, ignore_conflicts=True)
+        except (DatabaseError, ValueError):
+            # One invalid resource rejects its whole batch.
+            for codebase_resource in batch:
+                codebase_resource.save(save_error=False)
 
 
 def get_resource_codebase_root(project, resource_path):
