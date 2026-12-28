@@ -20,7 +20,6 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
-import math
 from collections import defaultdict
 from itertools import chain
 
@@ -142,45 +141,13 @@ def get_project_compliance_alerts(project, fail_level="error"):
 SSVC_DECISIONS = ["Track", "Track*", "Attend", "Act"]
 REACHABLE_VALUES = ["no", "unknown", "yes"]
 
-SCORE_LABELS = {
-    "risk_score": "risk score",
-    "exploitability": "exploitability",
-    "weighted_severity": "weighted severity",
-}
+SCORE_FIELDS = ["risk_score", "exploitability", "weighted_severity"]
 
 
 def get_highest(values, ordered_values):
     """Return the last of the ``ordered_values`` that is in ``values``."""
-    known_values = [value for value in ordered_values if value in values]
-    return known_values[-1] if known_values else ""
-
-
-def get_vulnerability_score(vulnerability, field_name):
-    """Return the score as a float, 0 when there is no value."""
-    # VulnerableCode provides strings for the packages with many vulnerabilities.
-    try:
-        score = float(vulnerability.get(field_name) or 0)
-    except (TypeError, ValueError, OverflowError):
-        score = math.nan
-
-    # The value can come from an imported file: it is kept out of the error message.
-    if not math.isfinite(score):
-        raise ValueError(f"Invalid {field_name} value in the vulnerabilities data.")
-    return score
-
-
-def get_ssvc_trees(vulnerability):
-    # The key differs for the packages with many vulnerabilities.
-    return (
-        vulnerability.get("ssvc_trees") or vulnerability.get("related_ssvc_trees") or []
-    )
-
-
-def get_ssvc_decision(vulnerability):
-    """Return the highest priority SSVC decision, or an empty string without any."""
-    ssvc_trees = get_ssvc_trees(vulnerability)
-    decisions = {ssvc_tree.get("decision") for ssvc_tree in ssvc_trees}
-    return get_highest(decisions, SSVC_DECISIONS)
+    known_values = set(values).intersection(ordered_values)
+    return max(known_values, key=ordered_values.index, default="")
 
 
 def get_identifiers(advisory):
@@ -190,102 +157,64 @@ def get_identifiers(advisory):
         advisory.get("advisory_id")
         or advisory.get("advisory_uid")
         or advisory.get("vulnerability_id")
+        or "unknown"
     )
-    aliases = advisory.get("aliases") or []
-    return [identifier for identifier in [main_identifier, *aliases] if identifier]
+    return [main_identifier, *(advisory.get("aliases") or [])]
 
 
 def get_cve_identifiers(identifiers):
     return {identifier for identifier in identifiers if identifier.startswith("CVE-")}
 
 
-def get_group_keys(advisories):
-    """Return the group of each identifier of the ``advisories`` without a CVE."""
-    parents = {}
-    cves_by_identifier = defaultdict(set)
-
-    def get_root(identifier):
-        parents.setdefault(identifier, identifier)
-        while parents[identifier] != identifier:
-            parents[identifier] = parents[parents[identifier]]
-            identifier = parents[identifier]
-        return identifier
-
+def group_advisories(advisories):
+    """Return the ``advisories`` grouped by CVE."""
+    groups = defaultdict(list)
     for advisory in advisories:
         identifiers = get_identifiers(advisory)
         cve_identifiers = get_cve_identifiers(identifiers)
-        for identifier in identifiers:
-            cves_by_identifier[identifier] |= cve_identifiers
-            if not cve_identifiers:
-                parents[get_root(identifier)] = get_root(identifiers[0])
-
-    roots = {identifier: get_root(identifier) for identifier in list(parents)}
-    cves_by_root = defaultdict(set)
-    for identifier, root in roots.items():
-        cves_by_root[root] |= cves_by_identifier[identifier]
-
-    # An advisory without a CVE belongs to the CVE it leads to, when there is only one.
-    return {
-        identifier: min(cves_by_root[root]) if len(cves_by_root[root]) == 1 else root
-        for identifier, root in roots.items()
-    }
-
-
-def group_advisories(advisories):
-    """Group the ``advisories`` sharing an identifier, without mixing several CVEs."""
-    group_keys = get_group_keys(advisories)
-    groups = defaultdict(list)
-    for index, advisory in enumerate(advisories):
-        identifiers = get_identifiers(advisory)
-        cve_identifiers = get_cve_identifiers(identifiers)
-        if len(cve_identifiers) == 1:
-            group_key = min(cve_identifiers)
-        elif cve_identifiers:
-            # Its score must not replace the missing score of one of those CVEs.
-            group_key = tuple(identifiers)
-        elif identifiers:
-            group_key = group_keys[identifiers[0]]
-        else:
-            # The advisories without identifier are not related to each other.
-            group_key = index
+        # An advisory covering several CVEs is not merged with the ones of each CVE:
+        # its score must not replace a missing one.
+        has_single_cve = len(cve_identifiers) == 1
+        group_key = frozenset(cve_identifiers if has_single_cve else identifiers)
         groups[group_key].append(advisory)
-    return list(groups.values())
+    return groups
 
 
 def merge_advisories(advisories):
     """Return a single vulnerability, with the highest scores and all the fixes."""
-    identifiers = dict.fromkeys(chain.from_iterable(map(get_identifiers, advisories)))
+    identifiers = list(chain.from_iterable(map(get_identifiers, advisories)))
     cve_identifiers = get_cve_identifiers(identifiers)
-    # The CVE is the main identifier, unless there are several ones.
     if len(cve_identifiers) == 1:
-        identifiers = dict.fromkeys([*cve_identifiers, *identifiers])
+        identifiers = [*cve_identifiers, *identifiers]
 
+    # The values are strings for the packages with many vulnerabilities.
     max_scores = {
-        field_name: max(
-            get_vulnerability_score(advisory, field_name) for advisory in advisories
-        )
-        for field_name in SCORE_LABELS
+        field_name: max(float(advisory.get(field_name) or 0) for advisory in advisories)
+        for field_name in SCORE_FIELDS
+    }
+    # The key differs for the packages with many vulnerabilities.
+    ssvc_decisions = {
+        ssvc_tree.get("decision")
+        for advisory in advisories
+        for ssvc_tree in advisory.get("ssvc_trees")
+        or advisory.get("related_ssvc_trees")
+        or []
     }
     reachable_values = {
         advisory.get("is_reachable") or "unknown" for advisory in advisories
     }
-
     fixes = [advisory.get("fixed_by_packages") for advisory in advisories]
-    fixed_by_packages = list(
-        dict.fromkeys(chain.from_iterable(purls or [] for purls in fixes))
-    )
-    has_unknown_fixes = not fixed_by_packages and None in fixes
-
+    fixed_by_packages = list(dict.fromkeys(chain.from_iterable(filter(None, fixes))))
     urls = [advisory.get("resource_url") for advisory in advisories]
-    http_urls = [url for url in urls if is_http_url(url)]
 
     return {
-        "identifiers": list(identifiers) or ["unknown"],
+        "identifiers": list(dict.fromkeys(identifiers)),
         **max_scores,
-        "ssvc_trees": list(chain.from_iterable(map(get_ssvc_trees, advisories))),
-        "is_reachable": get_highest(reachable_values, REACHABLE_VALUES),
-        "fixed_by_packages": None if has_unknown_fixes else fixed_by_packages,
-        "resource_url": http_urls[0] if http_urls else "",
+        "ssvc_decision": get_highest(ssvc_decisions, SSVC_DECISIONS),
+        "reachable": get_highest(reachable_values, REACHABLE_VALUES),
+        "fixed_by_packages": fixed_by_packages,
+        "has_unknown_fixes": not fixed_by_packages and None in fixes,
+        "resource_url": next(filter(is_http_url, urls), ""),
     }
 
 
@@ -297,30 +226,28 @@ def is_failing_vulnerability(
     exclude_unreachable=False,
     ignore_unscored=False,
 ):
-    """Return True if the ``vulnerability`` matches all the provided criteria."""
-    # Unlike an empty list, a missing value or None means that the fixes are unknown.
-    has_no_fix = vulnerability.get("fixed_by_packages") == []
-    if only_fixed and has_no_fix:
+    """Return True if the merged ``vulnerability`` matches all the criteria."""
+    has_fix = vulnerability["fixed_by_packages"] or vulnerability["has_unknown_fixes"]
+    if only_fixed and not has_fix:
         return False
 
-    if exclude_unreachable and vulnerability.get("is_reachable") == "no":
+    if exclude_unreachable and vulnerability["reachable"] == "no":
         return False
 
     for field_name, min_score in (min_scores or {}).items():
-        score = get_vulnerability_score(vulnerability, field_name)
+        score = vulnerability[field_name]
         # VulnerableCode provides a 0 severity when there is no severity data.
-        if not score:
-            if ignore_unscored:
-                return False
-        elif score < min_score:
+        if not score and ignore_unscored:
+            return False
+        if score and score < min_score:
             return False
 
     if min_ssvc_decision:
-        ssvc_decision = get_ssvc_decision(vulnerability)
+        ssvc_decision = vulnerability["ssvc_decision"]
         if not ssvc_decision:
             return not ignore_unscored
-        return SSVC_DECISIONS.index(ssvc_decision) >= SSVC_DECISIONS.index(
-            min_ssvc_decision
+        return (
+            ssvc_decision in SSVC_DECISIONS[SSVC_DECISIONS.index(min_ssvc_decision) :]
         )
 
     return True
@@ -329,7 +256,7 @@ def is_failing_vulnerability(
 def check_project_vulnerabilities(
     project, package_types=None, excluded_package_types=None, **criteria
 ):
-    """Return the ``locations`` and ``vulnerabilities`` of each vulnerable PURL."""
+    """Return the vulnerable packages, with their checked vulnerabilities."""
     packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
     dependencies = project.discovereddependencies.vulnerable_ordered(
         extra=["datafile_resource__path"]
@@ -337,57 +264,46 @@ def check_project_vulnerabilities(
     # The first datafile is enough to locate a package: the Debian ones also have their
     # ".list" and ".md5sums" files.
     located_objects = chain(
-        ((package, package.datafile_paths[:1]) for package in packages),
-        ((dependency, [dependency.datafile_path]) for dependency in dependencies),
+        ((package, "".join(package.datafile_paths[:1])) for package in packages),
+        ((dependency, dependency.datafile_path) for dependency in dependencies),
     )
 
     vulnerable_packages = {}
-    for affected_object, locations in located_objects:
+    for affected_object, location in located_objects:
         # The qualifiers and subpath are ignored by the vulnerabilities lookup.
         package_url = affected_object.package_url
         label = get_plain_purl(package_url) if package_url else str(affected_object)
         vulnerable_package = vulnerable_packages.setdefault(
-            label, {"locations": {}, "advisories": [], "failing_advisories": set()}
+            label, {"locations": set(), "advisories": [], "failing_keys": set()}
         )
-        for location in locations:
-            if location:
-                vulnerable_package["locations"][location] = None
-
         advisories = affected_object.affected_by_vulnerabilities
         vulnerable_package["advisories"] += advisories
-        try:
-            vulnerabilities = [
-                (group, merge_advisories(group))
-                for group in group_advisories(advisories)
-            ]
-        except ValueError as error:
-            raise ValueError(f"{label}: {error}") from None
+        if location:
+            vulnerable_package["locations"].add(location)
 
-        object_type = affected_object.type
-        is_checked_type = (
-            not package_types or object_type in package_types
-        ) and object_type not in (excluded_package_types or [])
-        if not is_checked_type:
+        is_excluded = affected_object.type in (excluded_package_types or [])
+        if is_excluded or (package_types and affected_object.type not in package_types):
             continue
 
         # Checked for each object on its own: the score of an imported one must not
         # replace the missing score of a scanned one.
-        for group, vulnerability in vulnerabilities:
-            if is_failing_vulnerability(vulnerability, **criteria):
-                vulnerable_package["failing_advisories"].update(map(id, group))
+        for group_key, group in group_advisories(advisories).items():
+            if is_failing_vulnerability(merge_advisories(group), **criteria):
+                vulnerable_package["failing_keys"].add(group_key)
 
-    checked_packages = {}
-    for label, vulnerable_package in vulnerable_packages.items():
-        failing_advisories = vulnerable_package["failing_advisories"]
-        checked_packages[label] = {
-            "locations": list(vulnerable_package["locations"]),
+    return [
+        {
+            "label": label,
+            "locations": sorted(vulnerable_package["locations"]),
             "vulnerabilities": [
                 {
                     **merge_advisories(group),
-                    "is_failing": not failing_advisories.isdisjoint(map(id, group)),
+                    "is_failing": group_key in vulnerable_package["failing_keys"],
                 }
-                for group in group_advisories(vulnerable_package["advisories"])
+                for group_key, group in group_advisories(
+                    vulnerable_package["advisories"]
+                ).items()
             ],
         }
-
-    return checked_packages
+        for label, vulnerable_package in vulnerable_packages.items()
+    ]

@@ -643,90 +643,6 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertTrue(run3.task_stopped)
         self.assertEqual("", run3.task_output)
 
-    def test_scanpipe_management_command_execute_escape(self):
-        project = make_project(name="my_project")
-        run = project.add_pipeline("do_nothing")
-        run.set_task_ended(exitcode=0)
-        run.update(log="::error::log\n##vso[task]")
-        project.add_input_source(filename="##vso[file]", is_uploaded=True)
-
-        project.add_pipeline("do_nothing")
-        output = "##vso[task]\n::error::x\nTraceback:\n  line"
-        expected = (
-            "Error during do_nothing execution:\n"
-            "# #vso[task]\n: :error::x\nTraceback:\n  line"
-        )
-        with mock.patch("scanpipe.pipelines.Pipeline.execute") as mock_execute:
-            mock_execute.return_value = 1, output
-            with self.assertRaises(CommandError) as cm:
-                commands.execute_project(project)
-        self.assertEqual(expected, str(cm.exception))
-
-        project.add_pipeline("do_nothing")
-        exception = ValueError("\n::error::x ##vso[task]")
-        with mock.patch("scanpipe.tasks.execute_pipeline_task", side_effect=exception):
-            with self.assertRaises(CommandError) as cm:
-                commands.execute_project(project)
-        self.assertTrue(str(cm.exception).endswith("\n: :error::x # #vso[task]"))
-
-        out = StringIO()
-        options = ["--project", project.name, "--no-color"]
-        call_command("status", *options, verbosity=3, stdout=out)
-        self.assertIn("\n   : :error::log\n   # #vso[task]\n", out.getvalue())
-        self.assertIn("\n - # #vso[file] [source=uploaded]", out.getvalue())
-        self.assertNotIn("##vso[", out.getvalue())
-
-    def test_scanpipe_management_command_escape_values(self):
-        project = make_project(name="##vso[name]")
-        make_resource_file(project, path="path", status="##vso[status]")
-        project.add_input_source(download_url="https://host/##vso[url]")
-        project.add_pipeline("do_nothing")
-
-        out = StringIO()
-        with mock.patch("scanpipe.tasks.execute_pipeline_task", task_success):
-            call_command("execute", "--project", project.name, stdout=out)
-        options = ["--project", project.name, "--no-color"]
-        call_command("status", *options, verbosity=3, stdout=out)
-        self.assertIn("successfully executed on project # #vso[name]", out.getvalue())
-        self.assertIn("   - # #vso[status]: 1\n", out.getvalue())
-        self.assertIn("[download_url=https://host/# #vso[url]]", out.getvalue())
-        call_command("flush-projects", "--dry-run", stdout=out)
-        self.assertIn("\n- # #vso[name]\n", out.getvalue())
-        self.assertNotIn("##vso[", out.getvalue())
-
-        out = StringIO()
-        with tempfile.TemporaryDirectory() as directory:
-            input_file = Path(directory) / "##vso[file]"
-            input_file.write_text("content")
-            options = ["--input-file", str(input_file)]
-            options += ["--input-url", "https://host/##vso[url]"]
-            call_command("create-project", "##vso[other]", *options, stdout=out)
-        self.assertIn("Project # #vso[other] created", out.getvalue())
-        self.assertIn("\n- # #vso[file]\n", out.getvalue())
-        self.assertIn("\n- https://host/# #vso[url]\n", out.getvalue())
-        self.assertNotIn("##vso[", out.getvalue())
-
-    @mock.patch("scanpipe.pipes.purldb.update_status")
-    @mock.patch("scanpipe.pipes.purldb.get_next_download_url")
-    def test_scanpipe_management_command_purldb_scan_worker_escape(
-        self, mock_download_url, mock_update_status
-    ):
-        mock_download_url.return_value = {
-            "scannable_uri_uuid": "::error::uuid",
-            "download_url": "https://host/##vso[url]",
-            "pipelines": ["::error::pipeline"],
-            "webhook_url": "",
-        }
-        out = StringIO()
-        options = ["--max-loops", 1]
-        call_command("purldb-scan-worker", *options, stdout=out, stderr=out)
-        self.assertIn("\n\t\t: :error::uuid\n", out.getvalue())
-        self.assertIn("\n\t\thttps://host/# #vso[url]\n", out.getvalue())
-        self.assertIn("\n\t\t: :error::pipeline\n", out.getvalue())
-        self.assertIn("Exception occurred during scan project:", out.getvalue())
-        self.assertNotIn("##vso[", out.getvalue())
-        mock_update_status.assert_called_once()
-
     def test_scanpipe_management_command_execute_project_function(self):
         project = make_project(name="my_project")
 
@@ -1832,41 +1748,6 @@ class ScanPipeManagementCommandTest(TestCase):
         )
         self.assertEqual(expected, out_value)
 
-    def test_scanpipe_management_command_check_compliance_escape(self):
-        project = make_project(name="my_project")
-        make_package(
-            project,
-            package_url="pkg:generic/name@1.0",
-            affected_by_vulnerabilities=[{"advisory_uid": "::error::x\n##vso[task]"}],
-        )
-        make_dependency(
-            project,
-            dependency_uid="##[group]",
-            affected_by_vulnerabilities=[{"advisory_uid": "I" * 600}],
-        )
-        resource = make_resource_file(project, path="::error::path")
-        CodebaseResource.objects.filter(pk=resource.pk).update(
-            compliance_alert=CodebaseResource.Compliance.ERROR
-        )
-
-        out = StringIO()
-        options = ["--project", project.name, "--fail-on-vulnerabilities"]
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-compliance", *options, verbosity=2, stderr=out)
-        self.assertEqual(1, cm.exception.code)
-        expected = (
-            "1 compliance issues detected.\n"
-            "[resources]\n"
-            " > ERROR: 1\n"
-            "   : :error::path\n"
-            "2 vulnerabilities found:\n"
-            ": :error::x\\n# #vso[task]\n"
-            " > pkg:generic/name@1.0\n"
-            f"{'I' * 600}\n"
-            " > # #[group]\n"
-        )
-        self.assertEqual(expected, out.getvalue())
-
     def test_scanpipe_management_command_check_vulnerabilities(self):
         project = make_project(name="my_project")
         package1 = make_package(project, package_url="pkg:pypi/django@5.0")
@@ -1985,11 +1866,6 @@ class ScanPipeManagementCommandTest(TestCase):
                 call_command("check-vulnerabilities", *options)
             run.delete()
 
-        run = project.add_pipeline("scan_for_virus")
-        run.update(pipeline_name="not_available_anymore")
-        with self.assertRaisesMessage(CommandError, "needs to be executed again"):
-            call_command("check-vulnerabilities", *options)
-
         run2 = project.add_pipeline("find_vulnerabilities")
         run2.set_task_ended(exitcode=1)
         expected = "the find_vulnerabilities pipeline was not successfully executed"
@@ -2077,7 +1953,6 @@ class ScanPipeManagementCommandTest(TestCase):
             "--only-fixed",
             "--exclude-unreachable",
             "--package-type=alpine",
-            "--exclude-package-type=deb",
         ]
 
         out = StringIO()
@@ -2087,7 +1962,7 @@ class ScanPipeManagementCommandTest(TestCase):
             "Failing vulnerabilities: 1 of 1, in 1 of 1 packages\n"
             "Criteria: risk score >= 3, weighted severity >= 7.5, "
             "SSVC decision >= Attend, unscored included, unfixed ignored, "
-            "unreachable ignored, only alpine packages, deb packages excluded\n\n"
+            "unreachable ignored, only alpine packages\n\n"
             "pkg:alpine/busybox@1.0\n"
             "  ID-1  no score  no weighted severity  no SSVC  reachable unknown  "
             "fix unknown\n"
@@ -2095,9 +1970,10 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual(expected, out.getvalue())
 
         out = StringIO()
-        criteria = ["--min-weighted-severity=0"]
+        criteria = ["--min-weighted-severity=0", "--exclude-package-type=deb"]
         with self.assertRaises(SystemExit):
             call_command("check-vulnerabilities", *options, *criteria, stderr=out)
+        self.assertIn("unscored included, deb packages excluded\n", out.getvalue())
         self.assertIn(
             "  ID-1  no score  no weighted severity  fix unknown\n", out.getvalue()
         )
@@ -2107,40 +1983,6 @@ class ScanPipeManagementCommandTest(TestCase):
             call_command("check-vulnerabilities", *options, verbosity=2, stderr=out)
         expected = "  ID-1  no score  no exploitability  no weighted severity  no SSVC"
         self.assertIn(expected, out.getvalue())
-
-        out = StringIO()
-        options = ["--project", project.name, "--verbosity", "0"]
-        options += ["--package-type", "debian", "--package-type", "alpine"]
-        with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stderr=out)
-        self.assertEqual(1, cm.exception.code)
-        expected = "Warning: No package or dependency of type: debian\n"
-        self.assertEqual(expected, out.getvalue())
-
-    def test_scanpipe_management_command_check_vulnerabilities_invalid_score(self):
-        project = make_project(name="my_project")
-        package = make_package(project, package_url="pkg:pypi/django@5.0")
-        options = ["--project", project.name]
-
-        for value in ["##vso[task.setvariable variable=X]y", "nan", ["1"], 10**400]:
-            vulnerability = {"advisory_id": "CVE-1", "risk_score": value}
-            package.update(affected_by_vulnerabilities=[vulnerability])
-            with self.assertRaises(CommandError) as cm:
-                call_command("check-vulnerabilities", *options)
-            expected = (
-                "pkg:pypi/django@5.0: "
-                "Invalid risk_score value in the vulnerabilities data."
-            )
-            self.assertEqual(expected, str(cm.exception))
-
-        package.update(affected_by_vulnerabilities=[])
-        make_dependency(
-            project,
-            dependency_uid="##vso[task]",
-            affected_by_vulnerabilities=[vulnerability],
-        )
-        with self.assertRaisesMessage(CommandError, "# #vso[task]: Invalid risk_score"):
-            call_command("check-vulnerabilities", *options)
 
     def test_scanpipe_management_command_check_vulnerabilities_invalid_options(self):
         project = make_project(name="my_project")
@@ -2165,7 +2007,7 @@ class ScanPipeManagementCommandTest(TestCase):
         with self.assertRaisesMessage(CommandError, expected):
             call_command("check-vulnerabilities", *options, "--package-type=debian")
 
-        expected = "The same type is provided to --package-type and"
+        expected = "not allowed with argument --package-type"
         package_types = ["--package-type=deb", "--exclude-package-type=deb"]
         with self.assertRaisesMessage(CommandError, expected):
             call_command("check-vulnerabilities", *options, *package_types)
@@ -2323,12 +2165,6 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual(expected, sorted(names))
         for project in Project.objects.all():
             self.assertEqual(1, project.inputsources.count())
-
-        mock_get_images.return_value = ["::error::x", "##vso[image]"]
-        out = StringIO()
-        with self.assertRaises(SystemExit):
-            call_command("analyze-kubernetes", "name", "--dry-run", stdout=out)
-        self.assertIn("\n: :error::x\n# #vso[image]\n", out.getvalue())
 
 
 class ScanPipeManagementCommandMixinTest(TestCase):

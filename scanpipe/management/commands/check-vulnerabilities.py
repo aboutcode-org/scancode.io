@@ -25,14 +25,12 @@ import sys
 
 from django.core.management.base import CommandError
 
-from scancodeio.console import escape_text
 from scanpipe.management.commands import ProjectCommand
-from scanpipe.pipes.compliance import SCORE_LABELS
+from scanpipe.pipes.compliance import SCORE_FIELDS
 from scanpipe.pipes.compliance import SSVC_DECISIONS
 from scanpipe.pipes.compliance import check_project_vulnerabilities
 from scanpipe.pipes.vulnerability_report import DETAIL_LABELS
 from scanpipe.pipes.vulnerability_report import get_markdown_report
-from scanpipe.pipes.vulnerability_report import get_report_packages
 from scanpipe.pipes.vulnerability_report import get_text_report
 
 # The other addon pipelines do not add packages to the project.
@@ -41,13 +39,8 @@ ADDONS_ADDING_PACKAGES = ["find_origins", "match_to_matchcode"]
 
 def can_add_packages(run):
     """Return True if the pipeline of the ``run`` can add packages to the project."""
-    pipeline_class = run.pipeline_class
-    # The class is missing when the pipeline is not available anymore.
-    return (
-        not pipeline_class
-        or not pipeline_class.is_addon
-        or run.pipeline_name in ADDONS_ADDING_PACKAGES
-    )
+    is_addon = run.pipeline_class.is_addon
+    return not is_addon or run.pipeline_name in ADDONS_ADDING_PACKAGES
 
 
 def bounded_score(maximum):
@@ -124,7 +117,8 @@ class Command(ProjectCommand):
                 "beforehand."
             ),
         )
-        parser.add_argument(
+        package_type_group = parser.add_mutually_exclusive_group()
+        package_type_group.add_argument(
             "--package-type",
             action="append",
             dest="package_types",
@@ -134,7 +128,7 @@ class Command(ProjectCommand):
                 "`pypi`. This option can be provided multiple times."
             ),
         )
-        parser.add_argument(
+        package_type_group.add_argument(
             "--exclude-package-type",
             action="append",
             dest="excluded_package_types",
@@ -166,7 +160,7 @@ class Command(ProjectCommand):
 
         min_scores = {
             field_name: options[f"min_{field_name}"]
-            for field_name in SCORE_LABELS
+            for field_name in SCORE_FIELDS
             if options[f"min_{field_name}"] is not None
         }
 
@@ -174,34 +168,23 @@ class Command(ProjectCommand):
         if options["ignore_unscored"] and not has_min_option:
             raise CommandError("--ignore-unscored requires one of the --min-* options.")
 
-        package_types = options["package_types"] or []
-        excluded_package_types = options["excluded_package_types"] or []
-        if set(package_types) & set(excluded_package_types):
-            raise CommandError(
-                "The same type is provided to --package-type and "
-                "--exclude-package-type."
-            )
-        self.check_package_types(package_types)
+        if options["package_types"]:
+            self.check_package_types(options["package_types"])
 
-        try:
-            checked_packages = check_project_vulnerabilities(
-                project=self.project,
-                package_types=package_types,
-                excluded_package_types=excluded_package_types,
-                min_scores=min_scores,
-                min_ssvc_decision=options["min_ssvc_decision"],
-                only_fixed=options["only_fixed"],
-                exclude_unreachable=options["exclude_unreachable"],
-                ignore_unscored=options["ignore_unscored"],
-            )
-        except ValueError as error:
-            raise CommandError(escape_text(error)) from None
-
-        packages = get_report_packages(checked_packages)
+        packages = check_project_vulnerabilities(
+            project=self.project,
+            package_types=options["package_types"],
+            excluded_package_types=options["excluded_package_types"],
+            min_scores=min_scores,
+            min_ssvc_decision=options["min_ssvc_decision"],
+            only_fixed=options["only_fixed"],
+            exclude_unreachable=options["exclude_unreachable"],
+            ignore_unscored=options["ignore_unscored"],
+        )
         has_failing_vulnerability = any(
-            vulnerability.is_failing
+            vulnerability["is_failing"]
             for package in packages
-            for vulnerability in package.vulnerabilities
+            for vulnerability in package["vulnerabilities"]
         )
 
         if not has_failing_vulnerability:
@@ -212,24 +195,14 @@ class Command(ProjectCommand):
 
     def check_package_types(self, package_types):
         """Raise an error when none of the ``package_types`` is in the project."""
-        packages = self.project.discoveredpackages.order_by()
-        dependencies = self.project.discovereddependencies.order_by()
-        project_types = {
-            *packages.values_list("type", flat=True).distinct(),
-            *dependencies.values_list("type", flat=True).distinct(),
-        }
-        unknown_types = [
-            package_type
-            for package_type in package_types
-            if package_type not in project_types
-        ]
-        if not unknown_types:
-            return
-
-        message = f"No package or dependency of type: {', '.join(unknown_types)}"
-        if unknown_types == package_types:
-            raise CommandError(message)
-        self.stderr.write(f"Warning: {message}")
+        packages = self.project.discoveredpackages.filter(type__in=package_types)
+        dependencies = self.project.discovereddependencies.filter(
+            type__in=package_types
+        )
+        if not packages.exists() and not dependencies.exists():
+            raise CommandError(
+                f"No package or dependency of type: {', '.join(package_types)}"
+            )
 
     def check_pipeline_executed(self):
         """Raise an error when some packages can be missing from the last lookup."""
@@ -291,7 +264,7 @@ class Command(ProjectCommand):
     def get_criteria_label(min_scores, options):
         """Return a description of the provided criteria."""
         criteria = [
-            f"{SCORE_LABELS[field_name]} >= {min_score:g}"
+            f"{field_name.replace('_', ' ')} >= {min_score:g}"
             for field_name, min_score in min_scores.items()
         ]
         if min_ssvc_decision := options["min_ssvc_decision"]:

@@ -26,7 +26,6 @@ from scanpipe.models import CodebaseResource
 from scanpipe.pipes.compliance import check_project_vulnerabilities
 from scanpipe.pipes.compliance import flag_compliance_files
 from scanpipe.pipes.compliance import get_project_compliance_alerts
-from scanpipe.pipes.compliance import get_ssvc_decision
 from scanpipe.pipes.compliance import group_advisories
 from scanpipe.pipes.compliance import is_failing_vulnerability
 from scanpipe.pipes.compliance import merge_advisories
@@ -35,6 +34,11 @@ from scanpipe.tests import make_package
 from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_directory
 from scanpipe.tests import make_resource_file
+
+
+def is_failing_advisory(advisory, *args, **criteria):
+    vulnerability = merge_advisories([advisory])
+    return is_failing_vulnerability(vulnerability, *args, **criteria)
 
 
 class ScanPipeCompliancePipesTest(TestCase):
@@ -113,44 +117,36 @@ class ScanPipeCompliancePipesTest(TestCase):
         }
         self.assertEqual(expected, compliance_alerts)
 
-    def test_scanpipe_compliance_get_ssvc_decision(self):
-        self.assertEqual("", get_ssvc_decision({}))
-        self.assertEqual("", get_ssvc_decision({"ssvc_trees": None}))
-        self.assertEqual("", get_ssvc_decision({"ssvc_trees": [{"decision": "Other"}]}))
-
-        ssvc_trees = [{"decision": "Attend"}, {"decision": "Track"}]
-        self.assertEqual("Attend", get_ssvc_decision({"ssvc_trees": ssvc_trees}))
-
     def test_scanpipe_compliance_is_failing_vulnerability_min_scores(self):
         vulnerability = {
             "risk_score": 3.9,
             "exploitability": 0.5,
             "weighted_severity": 7.8,
         }
-        self.assertTrue(is_failing_vulnerability(vulnerability))
+        self.assertTrue(is_failing_advisory(vulnerability))
 
         min_scores = {"risk_score": 3.9}
-        self.assertTrue(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertTrue(is_failing_advisory(vulnerability, min_scores))
         min_scores = {"risk_score": 4.0}
-        self.assertFalse(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertFalse(is_failing_advisory(vulnerability, min_scores))
 
         # All the criteria need to match
         min_scores = {"weighted_severity": 7.0, "exploitability": 0.5}
-        self.assertTrue(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertTrue(is_failing_advisory(vulnerability, min_scores))
         min_scores = {"weighted_severity": 7.0, "exploitability": 1.0}
-        self.assertFalse(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertFalse(is_failing_advisory(vulnerability, min_scores))
 
     def test_scanpipe_compliance_is_failing_vulnerability_min_ssvc_decision(self):
         vulnerability = {"ssvc_trees": [{"decision": "Track*"}]}
 
         for decision in ["Track", "Track*"]:
             self.assertTrue(
-                is_failing_vulnerability(vulnerability, min_ssvc_decision=decision)
+                is_failing_advisory(vulnerability, min_ssvc_decision=decision)
             )
 
         for decision in ["Attend", "Act"]:
             self.assertFalse(
-                is_failing_vulnerability(vulnerability, min_ssvc_decision=decision)
+                is_failing_advisory(vulnerability, min_ssvc_decision=decision)
             )
 
     def test_scanpipe_compliance_is_failing_vulnerability_unscored(self):
@@ -168,16 +164,14 @@ class ScanPipeCompliancePipesTest(TestCase):
             {"min_ssvc_decision": "Act"},
         ]
         for criteria in unscored_criteria:
-            self.assertTrue(is_failing_vulnerability(vulnerability, **criteria))
+            self.assertTrue(is_failing_advisory(vulnerability, **criteria))
             self.assertFalse(
-                is_failing_vulnerability(
-                    vulnerability, ignore_unscored=True, **criteria
-                )
+                is_failing_advisory(vulnerability, ignore_unscored=True, **criteria)
             )
 
         min_scores = {"exploitability": 0.5}
         self.assertTrue(
-            is_failing_vulnerability(vulnerability, min_scores, ignore_unscored=True)
+            is_failing_advisory(vulnerability, min_scores, ignore_unscored=True)
         )
 
     def test_scanpipe_compliance_is_failing_vulnerability_paginated_data(self):
@@ -191,18 +185,18 @@ class ScanPipeCompliancePipesTest(TestCase):
         }
 
         min_scores = {"risk_score": 3.9}
-        self.assertTrue(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertTrue(is_failing_advisory(vulnerability, min_scores))
         min_scores = {"risk_score": 4.0}
-        self.assertFalse(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertFalse(is_failing_advisory(vulnerability, min_scores))
 
         min_scores = {"weighted_severity": 7.0}
-        self.assertTrue(is_failing_vulnerability(vulnerability, min_scores))
+        self.assertTrue(is_failing_advisory(vulnerability, min_scores))
         self.assertFalse(
-            is_failing_vulnerability(vulnerability, min_scores, ignore_unscored=True)
+            is_failing_advisory(vulnerability, min_scores, ignore_unscored=True)
         )
 
         self.assertTrue(
-            is_failing_vulnerability(
+            is_failing_advisory(
                 vulnerability, min_ssvc_decision="Act", ignore_unscored=True
             )
         )
@@ -211,30 +205,28 @@ class ScanPipeCompliancePipesTest(TestCase):
         for is_reachable in ["yes", "unknown"]:
             vulnerability = {"is_reachable": is_reachable}
             self.assertTrue(
-                is_failing_vulnerability(vulnerability, exclude_unreachable=True)
+                is_failing_advisory(vulnerability, exclude_unreachable=True)
             )
 
-        self.assertTrue(is_failing_vulnerability({}, exclude_unreachable=True))
+        self.assertTrue(is_failing_advisory({}, exclude_unreachable=True))
         vulnerability = {"is_reachable": "no"}
-        self.assertTrue(is_failing_vulnerability(vulnerability))
-        self.assertFalse(
-            is_failing_vulnerability(vulnerability, exclude_unreachable=True)
-        )
+        self.assertTrue(is_failing_advisory(vulnerability))
+        self.assertFalse(is_failing_advisory(vulnerability, exclude_unreachable=True))
 
     def test_scanpipe_compliance_is_failing_vulnerability_only_fixed(self):
         vulnerability = {"fixed_by_packages": ["pkg:pypi/django@5.0.7"]}
-        self.assertTrue(is_failing_vulnerability(vulnerability, only_fixed=True))
+        self.assertTrue(is_failing_advisory(vulnerability, only_fixed=True))
 
         vulnerability = {"fixed_by_packages": []}
-        self.assertFalse(is_failing_vulnerability(vulnerability, only_fixed=True))
-        self.assertTrue(is_failing_vulnerability(vulnerability))
+        self.assertFalse(is_failing_advisory(vulnerability, only_fixed=True))
+        self.assertTrue(is_failing_advisory(vulnerability))
 
         # The fixes are unknown, for example when loaded from an SBOM
-        self.assertTrue(is_failing_vulnerability({}, only_fixed=True))
+        self.assertTrue(is_failing_advisory({}, only_fixed=True))
 
     def test_scanpipe_compliance_check_project_vulnerabilities(self):
         project = make_project()
-        self.assertEqual({}, check_project_vulnerabilities(project))
+        self.assertEqual([], check_project_vulnerabilities(project))
 
         curl_vulnerability = {"advisory_uid": "debian/curl/1", "risk_score": 9.0}
         make_package(
@@ -260,19 +252,15 @@ class ScanPipeCompliancePipesTest(TestCase):
         )
 
         def get_failing_labels(**criteria):
-            checked_packages = check_project_vulnerabilities(project, **criteria)
             return [
-                label
-                for label, checked_package in checked_packages.items()
-                if checked_package["vulnerabilities"][0]["is_failing"]
+                package["label"]
+                for package in check_project_vulnerabilities(project, **criteria)
+                if package["vulnerabilities"][0]["is_failing"]
             ]
 
         with self.assertNumQueries(2):
-            checked_packages = check_project_vulnerabilities(project)
-        locations = {
-            label: checked_package["locations"]
-            for label, checked_package in checked_packages.items()
-        }
+            packages = check_project_vulnerabilities(project)
+        locations = {package["label"]: package["locations"] for package in packages}
         curl, django = "pkg:deb/debian/curl@8.14.1", "pkg:pypi/django@5.0"
         expected = {
             curl: ["var/lib/dpkg/status"],
@@ -282,7 +270,7 @@ class ScanPipeCompliancePipesTest(TestCase):
         self.assertEqual(expected, locations)
         self.assertEqual(
             [{**merge_advisories([curl_vulnerability]), "is_failing": True}],
-            checked_packages[curl]["vulnerabilities"],
+            packages[0]["vulnerabilities"],
         )
 
         self.assertEqual([curl, "dependency2", django], get_failing_labels())
@@ -311,12 +299,11 @@ class ScanPipeCompliancePipesTest(TestCase):
             datafile_paths=["b.ABOUT"],
         )
 
-        checked_packages = check_project_vulnerabilities(project, only_fixed=True)
-        self.assertEqual(["pkg:pypi/a@1.0"], list(checked_packages))
-        checked_package = checked_packages["pkg:pypi/a@1.0"]
-        self.assertCountEqual(["a.ABOUT", "b.ABOUT"], checked_package["locations"])
-        self.assertEqual(1, len(checked_package["vulnerabilities"]))
-        self.assertTrue(checked_package["vulnerabilities"][0]["is_failing"])
+        (checked_package,) = check_project_vulnerabilities(project, only_fixed=True)
+        self.assertEqual("pkg:pypi/a@1.0", checked_package["label"])
+        self.assertEqual(["a.ABOUT", "b.ABOUT"], checked_package["locations"])
+        (vulnerability,) = checked_package["vulnerabilities"]
+        self.assertTrue(vulnerability["is_failing"])
 
     def test_scanpipe_compliance_check_project_vulnerabilities_merged_values(self):
         project = make_project()
@@ -341,8 +328,8 @@ class ScanPipeCompliancePipesTest(TestCase):
         )
 
         def is_failing(**criteria):
-            checked_packages = check_project_vulnerabilities(project, **criteria)
-            (vulnerability,) = checked_packages["pkg:pypi/a@1.0"]["vulnerabilities"]
+            (checked_package,) = check_project_vulnerabilities(project, **criteria)
+            (vulnerability,) = checked_package["vulnerabilities"]
             return vulnerability["is_failing"]
 
         # The score of an advisory applies to the ones without a score
@@ -350,23 +337,6 @@ class ScanPipeCompliancePipesTest(TestCase):
         # The score and the fix are provided by different advisories
         criteria = {"only_fixed": True, "ignore_unscored": True}
         self.assertTrue(is_failing(min_scores={"risk_score": 2.0}, **criteria))
-
-    def test_scanpipe_compliance_group_advisories(self):
-        advisories = [
-            {"advisory_id": "A", "aliases": ["B", ""]},
-            {"advisory_id": "C", "aliases": ["D", ""]},
-            {"advisory_id": "D", "aliases": ["B"]},
-            {"advisory_uid": "E", "aliases": None},
-            {"vulnerability_id": "VCID-1"},
-            {"summary": "No identifier", "risk_score": None},
-            {"summary": "No identifier", "risk_score": 0.1},
-        ]
-        merged_identifiers = [
-            merge_advisories(group)["identifiers"]
-            for group in group_advisories(advisories)
-        ]
-        expected = [["A", "B", "C", "D"], ["E"], ["VCID-1"], ["unknown"], ["unknown"]]
-        self.assertEqual(expected, merged_identifiers)
 
     def test_scanpipe_compliance_check_project_vulnerabilities_imported_score(self):
         project = make_project()
@@ -387,10 +357,10 @@ class ScanPipeCompliancePipesTest(TestCase):
             affected_by_vulnerabilities=[{**imported, "risk_score": 0.1}],
         )
 
-        checked_packages = check_project_vulnerabilities(
+        (checked_package,) = check_project_vulnerabilities(
             project, min_scores={"risk_score": 3.0}
         )
-        (vulnerability,) = checked_packages["pkg:deb/curl@8.14.1"]["vulnerabilities"]
+        (vulnerability,) = checked_package["vulnerabilities"]
         self.assertEqual(["CVE-1", "X"], vulnerability["identifiers"])
         self.assertTrue(vulnerability["is_failing"])
 
@@ -411,12 +381,12 @@ class ScanPipeCompliancePipesTest(TestCase):
                 affected_by_vulnerabilities=advisories,
             )
 
-        checked_packages = check_project_vulnerabilities(
+        (checked_package,) = check_project_vulnerabilities(
             project, min_scores={"risk_score": 3.0}
         )
         vulnerabilities = [
             (vulnerability["identifiers"], vulnerability["is_failing"])
-            for vulnerability in checked_packages["pkg:pypi/a@1.0"]["vulnerabilities"]
+            for vulnerability in checked_package["vulnerabilities"]
         ]
         expected = [
             (["CVE-1"], True),
@@ -425,41 +395,37 @@ class ScanPipeCompliancePipesTest(TestCase):
         ]
         self.assertEqual(expected, vulnerabilities)
 
-    def test_scanpipe_compliance_group_advisories_several_cves(self):
-        several_cves = {"advisory_id": "GHSA-X", "aliases": ["CVE-1", "CVE-2"]}
-        advisory1 = {"advisory_id": "PYSEC-1", "aliases": ["CVE-1", "GHSA-X"]}
-        advisory2 = {"advisory_id": "PYSEC-2", "aliases": ["CVE-2", "GHSA-X"]}
-        related_to_both = {"advisory_id": "A", "aliases": ["GHSA-X"]}
-        related_to_first = {"advisory_id": "B", "aliases": ["PYSEC-1"]}
-        advisories = [
-            several_cves,
-            advisory1,
-            advisory2,
-            related_to_both,
-            related_to_first,
-        ]
+    def test_scanpipe_compliance_group_advisories(self):
+        cve1_pypa = {"advisory_id": "PYSEC-1", "aliases": ["CVE-1", "GHSA-1"]}
+        cve1_github = {"advisory_id": "GHSA-1", "aliases": ["CVE-1"]}
+        several_cves = {"advisory_id": "GHSA-2", "aliases": ["CVE-1", "CVE-2"]}
+        cve2 = {"advisory_id": "CVE-2", "aliases": ["GHSA-2"]}
+        no_cve = {"advisory_uid": "A", "aliases": ["B"]}
+        same_no_cve = {"vulnerability_id": "B", "aliases": ["A"]}
+        advisories = [cve1_pypa, several_cves, cve1_github, cve2, no_cve, same_no_cve]
         expected = [
+            [cve1_pypa, cve1_github],
             [several_cves],
-            [advisory1, related_to_first],
-            [advisory2],
-            [related_to_both],
+            [cve2],
+            [no_cve, same_no_cve],
         ]
-        self.assertEqual(expected, group_advisories(advisories))
+        self.assertEqual(expected, list(group_advisories(advisories).values()))
 
     def test_scanpipe_compliance_merge_advisories(self):
         advisories = [
             {
                 "advisory_id": "GHSA-1",
-                "aliases": ["CVE-2", "CVE-1"],
+                "aliases": ["CVE-1"],
                 "risk_score": "2.5",
                 "exploitability": 1.0,
                 "is_reachable": "no",
                 "fixed_by_packages": [],
-                "related_ssvc_trees": [{"decision": "Track"}],
+                "related_ssvc_trees": [{"decision": "Track"}, {"decision": "Other"}],
                 "resource_url": "javascript:alert(1)",
             },
             {
                 "advisory_id": "PYSEC-1",
+                "aliases": ["CVE-1"],
                 "risk_score": 3.6,
                 "exploitability": 0.5,
                 "ssvc_trees": [{"decision": "Attend"}],
@@ -467,20 +433,22 @@ class ScanPipeCompliancePipesTest(TestCase):
             },
         ]
         expected = {
-            "identifiers": ["GHSA-1", "CVE-2", "CVE-1", "PYSEC-1"],
+            "identifiers": ["CVE-1", "GHSA-1", "PYSEC-1"],
             "risk_score": 3.6,
             "exploitability": 1.0,
             "weighted_severity": 0.0,
-            "ssvc_trees": [{"decision": "Track"}, {"decision": "Attend"}],
-            "is_reachable": "unknown",
-            "fixed_by_packages": None,
+            "ssvc_decision": "Attend",
+            "reachable": "unknown",
+            "fixed_by_packages": [],
+            "has_unknown_fixes": True,
             "resource_url": "https://host/PYSEC-1",
         }
         self.assertEqual(expected, merge_advisories(advisories))
 
         advisories[1]["fixed_by_packages"] = ["pkg:pypi/a@1.1"]
-        merged_vulnerability = merge_advisories(advisories)
-        self.assertEqual(["pkg:pypi/a@1.1"], merged_vulnerability["fixed_by_packages"])
-        merged_vulnerability = merge_advisories(advisories[:1])
-        self.assertEqual([], merged_vulnerability["fixed_by_packages"])
-        self.assertEqual("no", merged_vulnerability["is_reachable"])
+        vulnerability = merge_advisories(advisories)
+        self.assertEqual(["pkg:pypi/a@1.1"], vulnerability["fixed_by_packages"])
+        self.assertFalse(vulnerability["has_unknown_fixes"])
+        vulnerability = merge_advisories(advisories[:1])
+        self.assertFalse(vulnerability["has_unknown_fixes"])
+        self.assertEqual("no", vulnerability["reachable"])

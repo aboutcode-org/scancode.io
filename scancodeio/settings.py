@@ -218,7 +218,6 @@ LOGGING = {
     "disable_existing_loggers": False,
     "formatters": {
         "simple": {
-            "class": "scancodeio.console.EscapedFormatter",
             "format": "{levelname} {message}",
             "style": "{",
         },

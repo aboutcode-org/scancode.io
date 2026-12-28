@@ -643,10 +643,10 @@ their risk score, the versions fixing them, and the location of the package.
 The other vulnerabilities are counted by package. Use ``--verbosity 2`` to list them, and
 to include all the values available for each vulnerability.
 
-The advisories of a package that share an identifier are reported as a single
-vulnerability, with the highest scores and all the fixed versions. The criteria apply to
-these merged values: a vulnerability has a score as soon as one of its advisories does.
-An advisory covering several CVEs is reported on its own, next to those CVEs.
+The advisories of a package for the same CVE are reported as a single vulnerability, with
+the highest scores and all the fixed versions. The criteria apply to these merged values:
+a vulnerability has a score as soon as one of its advisories does.
+An advisory without a CVE, or covering several CVEs, is reported on its own.
 When the same package is found several times with different values, such as in a scan and
 in an imported SBOM, one of them is enough to fail the check.
 
@@ -680,7 +680,8 @@ Optional arguments:
   types must be in the project.
 
 - ``--exclude-package-type TYPE`` Do not fail on the packages and dependencies of this
-  PURL type, such as ``deb``. This option can be provided multiple times.
+  PURL type, such as ``deb``. This option can be provided multiple times, but not together
+  with ``--package-type``.
 
 - ``--ignore-unscored`` Do not fail on the vulnerabilities without a value for one of
   the provided ``--min-*`` options.

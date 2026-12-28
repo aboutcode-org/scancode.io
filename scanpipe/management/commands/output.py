@@ -22,7 +22,6 @@
 
 from django.core.management.base import CommandError
 
-from scancodeio.console import escape_lines
 from scanpipe.management.commands import ProjectCommand
 from scanpipe.pipes import output
 
@@ -133,7 +132,7 @@ class Command(ProjectCommand):
         try:
             output_file = output_function(self.project, **output_kwargs)
         except Exception as e:
-            raise CommandError(escape_lines(e))
+            raise CommandError(e)
 
         if isinstance(output_file, list):
             output_file = "\n".join([str(path) for path in output_file])
