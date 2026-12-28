@@ -232,42 +232,48 @@ class Command(ProjectCommand):
         self.stderr.write(f"Warning: {message}")
 
     def check_pipeline_executed(self):
-        """Raise an error when the last vulnerabilities lookup is not successful."""
-        runs = self.project.runs.filter(pipeline_name="find_vulnerabilities")
-        last_run = runs.order_by("created_date").last()
-        if not last_run or last_run.task_exitcode != 0:
+        """Raise an error when some packages can be missing from the last lookup."""
+        runs = self.project.runs.order_by("created_date")
+        last_runs = {run.pipeline_name: run for run in runs}
+        lookup_run = last_runs.pop("find_vulnerabilities", None)
+        packages_runs = [run for run in last_runs.values() if can_add_packages(run)]
+
+        if not lookup_run:
             raise CommandError(
                 "The check cannot pass: the find_vulnerabilities pipeline was not "
-                "successfully executed on this project."
+                "executed on this project."
             )
 
-        later_runs = self.project.runs.filter(created_date__gt=last_run.created_date)
-        if any(can_add_packages(run) for run in later_runs):
-            raise CommandError(
-                "The check cannot pass: the find_vulnerabilities pipeline needs to be "
-                "executed again, as another pipeline was added after it."
-            )
+        for run in [lookup_run, *packages_runs]:
+            if run.created_date > lookup_run.created_date:
+                raise CommandError(
+                    "The check cannot pass: the find_vulnerabilities pipeline needs to "
+                    "be executed again, as another pipeline was added after it."
+                )
+            if run.task_exitcode != 0:
+                raise CommandError(
+                    f"The check cannot pass: the {run.pipeline_name} pipeline was not "
+                    f"successfully executed on this project."
+                )
 
     def write_reports(self, packages, min_scores, options):
         """Write the text report, and the Markdown one when requested."""
-        if not packages:
-            text_report = "No vulnerabilities found"
-            markdown_report = f"## {text_report}"
-        else:
-            show_all = self.verbosity > 1
-            report_options = {
-                "packages": packages,
-                "criteria": self.get_criteria_label(min_scores, options),
-                "detail_fields": self.get_detail_fields(min_scores, options),
-                "show_all": show_all,
-            }
-            text_report = get_text_report(**report_options)
-            markdown_report = get_markdown_report(**report_options)
+        no_vulnerabilities = "No vulnerabilities found"
+        report_options = {
+            "packages": packages,
+            "criteria": self.get_criteria_label(min_scores, options),
+            "detail_fields": self.get_detail_fields(min_scores, options),
+            "show_all": self.verbosity > 1,
+        }
 
         if self.verbosity > 0:
-            self.stderr.write(text_report)
+            text_report = get_text_report(**report_options)
+            self.stderr.write(text_report if packages else no_vulnerabilities)
         if options["markdown"]:
-            self.stdout.write(markdown_report)
+            markdown_report = get_markdown_report(**report_options)
+            self.stdout.write(
+                markdown_report if packages else f"## {no_vulnerabilities}"
+            )
 
     def get_detail_fields(self, min_scores, options):
         """Return the fields used by the criteria, or all of them when verbose."""

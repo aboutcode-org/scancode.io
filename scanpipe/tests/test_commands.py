@@ -1838,7 +1838,7 @@ class ScanPipeManagementCommandTest(TestCase):
         package = make_package(project, package_url="pkg:pypi/django@5.0")
         options = ["--project", project.name, "--ignore-unscored"]
         options += ["--min-risk-score", "7", "--verbosity", "0"]
-        expected = "the find_vulnerabilities pipeline was not successfully executed"
+        expected = "the find_vulnerabilities pipeline was not executed"
 
         with self.assertRaisesMessage(CommandError, expected):
             call_command("check-vulnerabilities", *options)
@@ -1873,8 +1873,27 @@ class ScanPipeManagementCommandTest(TestCase):
 
         run2 = project.add_pipeline("find_vulnerabilities")
         run2.set_task_ended(exitcode=1)
+        expected = "the find_vulnerabilities pipeline was not successfully executed"
         with self.assertRaisesMessage(CommandError, expected):
             call_command("check-vulnerabilities", *options)
+
+    def test_scanpipe_management_command_check_vulnerabilities_failed_scan(self):
+        project = make_project(name="my_project")
+        options = ["--project", project.name, "--verbosity", "0"]
+        scan_run = project.add_pipeline("scan_codebase")
+        scan_run.set_task_ended(exitcode=1)
+        run = project.add_pipeline("find_vulnerabilities")
+        run.set_task_ended(exitcode=0)
+
+        # Some packages can be missing from the project
+        expected = "the scan_codebase pipeline was not successfully executed"
+        with self.assertRaisesMessage(CommandError, expected):
+            call_command("check-vulnerabilities", *options)
+
+        scan_run.update(task_exitcode=0)
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-vulnerabilities", *options)
+        self.assertEqual(0, cm.exception.code)
 
     def test_scanpipe_management_command_check_vulnerabilities_criteria(self):
         project = make_project(name="my_project")
@@ -1984,7 +2003,7 @@ class ScanPipeManagementCommandTest(TestCase):
         package = make_package(project, package_url="pkg:pypi/django@5.0")
         options = ["--project", project.name]
 
-        for value in ["##vso[task.setvariable variable=X]y", "nan", ["1"]]:
+        for value in ["##vso[task.setvariable variable=X]y", "nan", ["1"], 10**400]:
             vulnerability = {"advisory_id": "CVE-1", "risk_score": value}
             package.update(affected_by_vulnerabilities=[vulnerability])
             with self.assertRaises(CommandError) as cm:

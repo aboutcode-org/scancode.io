@@ -160,7 +160,7 @@ def get_vulnerability_score(vulnerability, field_name):
     # VulnerableCode provides strings for the packages with many vulnerabilities.
     try:
         score = float(vulnerability.get(field_name) or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         score = math.nan
 
     # The value can come from an imported file: it is kept out of the error message.
@@ -190,10 +190,9 @@ def get_identifiers(advisory):
         advisory.get("advisory_id")
         or advisory.get("advisory_uid")
         or advisory.get("vulnerability_id")
-        or "unknown"
     )
-    aliases = [alias for alias in advisory.get("aliases") or [] if alias]
-    return [main_identifier, *aliases]
+    aliases = advisory.get("aliases") or []
+    return [identifier for identifier in [main_identifier, *aliases] if identifier]
 
 
 def group_advisories(advisories):
@@ -208,13 +207,16 @@ def group_advisories(advisories):
         return identifier
 
     for advisory in advisories:
-        main_identifier, *aliases = get_identifiers(advisory)
-        for alias in aliases:
-            parents[get_root(alias)] = get_root(main_identifier)
+        identifiers = get_identifiers(advisory)
+        for alias in identifiers[1:]:
+            parents[get_root(alias)] = get_root(identifiers[0])
 
     groups = defaultdict(list)
-    for advisory in advisories:
-        groups[get_root(get_identifiers(advisory)[0])].append(advisory)
+    for index, advisory in enumerate(advisories):
+        identifiers = get_identifiers(advisory)
+        # The advisories without identifier are not related to each other.
+        group_key = get_root(identifiers[0]) if identifiers else index
+        groups[group_key].append(advisory)
     return list(groups.values())
 
 
@@ -247,7 +249,7 @@ def merge_advisories(advisories):
     http_urls = [url for url in urls if is_http_url(url)]
 
     return {
-        "identifiers": identifiers,
+        "identifiers": identifiers or ["unknown"],
         **max_scores,
         "ssvc_trees": list(chain.from_iterable(map(get_ssvc_trees, advisories))),
         "is_reachable": get_highest(reachable_values, REACHABLE_VALUES),

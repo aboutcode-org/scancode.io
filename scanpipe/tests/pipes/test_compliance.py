@@ -358,13 +358,14 @@ class ScanPipeCompliancePipesTest(TestCase):
             {"advisory_id": "D", "aliases": ["B"]},
             {"advisory_uid": "E", "aliases": None},
             {"vulnerability_id": "VCID-1"},
-            {"summary": "No identifier"},
+            {"summary": "No identifier", "risk_score": None},
+            {"summary": "No identifier", "risk_score": 0.1},
         ]
         merged_identifiers = [
             vulnerability["identifiers"]
             for vulnerability in get_merged_vulnerabilities(advisories)
         ]
-        expected = [["A", "B", "C", "D"], ["E"], ["VCID-1"], ["unknown"]]
+        expected = [["A", "B", "C", "D"], ["E"], ["VCID-1"], ["unknown"], ["unknown"]]
         self.assertEqual(expected, merged_identifiers)
 
     def test_scanpipe_compliance_check_project_vulnerabilities_imported_score(self):

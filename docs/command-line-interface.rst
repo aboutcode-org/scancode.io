@@ -636,6 +636,7 @@ Exit with a non-zero status if at least one vulnerability matches **all** the pr
 criteria. Without criteria, any vulnerability matches.
 Requires the ``find_vulnerabilities`` pipeline to be executed beforehand: the check does
 not pass without a successful execution, after the pipelines that discover the packages.
+Those pipelines also need to be successful.
 
 The report starts with the vulnerabilities that fail the check, grouped by package, with
 their risk score, the versions fixing them, and the location of the package.
