@@ -116,9 +116,10 @@ class Command(ProjectCommand):
             if vulnerabilities_count:
                 self.stderr.write(f"{vulnerabilities_count} vulnerabilities found:")
                 for advisory_id, vulnerability_data in all_vulnerabilities.items():
-                    self.stderr.write(escape_text(advisory_id))
+                    self.stderr.write(escape_text(advisory_id, max_length=None))
                     for affected_obj in vulnerability_data.get("affects", []):
-                        self.stderr.write(f" > {escape_text(affected_obj)}")
+                        affected_label = escape_text(affected_obj, max_length=None)
+                        self.stderr.write(f" > {affected_label}")
             else:
                 self.stdout.write("No vulnerabilities found")
 

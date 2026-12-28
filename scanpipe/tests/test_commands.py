@@ -1758,7 +1758,7 @@ class ScanPipeManagementCommandTest(TestCase):
         make_dependency(
             project,
             dependency_uid="##[group]",
-            affected_by_vulnerabilities=[{"advisory_uid": "ID-2"}],
+            affected_by_vulnerabilities=[{"advisory_uid": "I" * 600}],
         )
         resource = make_resource_file(project, path="::error::path")
         CodebaseResource.objects.filter(pk=resource.pk).update(
@@ -1778,7 +1778,7 @@ class ScanPipeManagementCommandTest(TestCase):
             "2 vulnerabilities found:\n"
             ": :error: :x\\n# #vso[task]\n"
             " > pkg:generic/name@1.0\n"
-            "ID-2\n"
+            f"{'I' * 600}\n"
             " > # #[group]\n"
         )
         self.assertEqual(expected, out.getvalue())
