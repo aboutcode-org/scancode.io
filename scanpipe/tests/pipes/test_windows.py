@@ -27,6 +27,9 @@ from django.test import TestCase
 from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import windows
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_directory
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeWindowsPipesTest(TestCase):
@@ -259,3 +262,28 @@ class ScanPipeWindowsPipesTest(TestCase):
         self.assertEqual("installed-package", resource4.status)
         self.assertEqual("", resource5.status)
         self.assertEqual("", resource6.status)
+
+    def test_scanpipe_pipes_windows_flag_program_files_common_name_prefix(self):
+        project = make_project()
+        git_directory = make_resource_directory(
+            project, "Program Files/Git", rootfs_path="/Program Files/Git"
+        )
+        git_file = make_resource_file(
+            project,
+            "Program Files/Git/git.exe",
+            rootfs_path="/Program Files/Git/git.exe",
+        )
+        github_file = make_resource_file(
+            project,
+            "Program Files/GitHub CLI/gh.exe",
+            rootfs_path="/Program Files/GitHub CLI/gh.exe",
+        )
+
+        windows.flag_program_files(project)
+        self.assertEqual(2, project.discoveredpackages.count())
+        git_package = project.discoveredpackages.get(name="Git")
+        self.assertQuerySetEqual(
+            [git_directory, git_file], git_package.codebase_resources.all()
+        )
+        github_package = project.discoveredpackages.get(name="GitHub CLI")
+        self.assertQuerySetEqual([github_file], github_package.codebase_resources.all())

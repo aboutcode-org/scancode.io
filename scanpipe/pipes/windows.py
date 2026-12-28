@@ -93,12 +93,14 @@ def flag_uninteresting_windows_codebase_resources(project):
 
 def flag_installed_package_files(project, root_dir_pattern, package, q_objects=None):
     """
-    For all CodebaseResources from `project` whose `rootfs_path` starts with
-    `root_dir_pattern`, add `package` to the discovered_packages of each
-    CodebaseResource and set the status.
+    For all CodebaseResources from `project` whose `rootfs_path` is
+    `root_dir_pattern` or is located under it, add `package` to the
+    discovered_packages of each CodebaseResource and set the status.
     """
     qs = project.codebaseresources.no_status()
-    lookup = Q(rootfs_path__startswith=root_dir_pattern)
+    lookup = Q(rootfs_path=root_dir_pattern) | Q(
+        rootfs_path__startswith=f"{root_dir_pattern}/"
+    )
 
     # If there are Q() objects in `q_objects`, then those Q() objects are chained
     # to the initial query `lookup` using AND to allow a more specific query for
@@ -107,8 +109,8 @@ def flag_installed_package_files(project, root_dir_pattern, package, q_objects=N
         lookup &= q_object
 
     installed_package_files = qs.filter(lookup)
-    # If we find files whose names start with `root_dir_pattern`, we consider
-    # these files to be part of the Package `package` and tag these files as such.
+    # If we find files under `root_dir_pattern`, we consider these files to be
+    # part of the Package `package` and tag these files as such.
     if installed_package_files:
         created_package = pipes.update_or_create_package(project, package.to_dict())
         for installed_package_file in installed_package_files:
