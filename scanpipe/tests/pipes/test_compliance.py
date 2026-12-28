@@ -25,9 +25,9 @@ from django.test import TestCase
 from scanpipe.models import CodebaseResource
 from scanpipe.pipes.compliance import check_project_vulnerabilities
 from scanpipe.pipes.compliance import flag_compliance_files
+from scanpipe.pipes.compliance import get_merged_vulnerabilities
 from scanpipe.pipes.compliance import get_project_compliance_alerts
 from scanpipe.pipes.compliance import get_ssvc_decision
-from scanpipe.pipes.compliance import group_advisories
 from scanpipe.pipes.compliance import is_failing_vulnerability
 from scanpipe.pipes.compliance import merge_advisories
 from scanpipe.tests import make_dependency
@@ -351,7 +351,7 @@ class ScanPipeCompliancePipesTest(TestCase):
         criteria = {"only_fixed": True, "ignore_unscored": True}
         self.assertTrue(is_failing(min_scores={"risk_score": 2.0}, **criteria))
 
-    def test_scanpipe_compliance_group_advisories(self):
+    def test_scanpipe_compliance_get_merged_vulnerabilities(self):
         advisories = [
             {"advisory_id": "A", "aliases": ["B", ""]},
             {"advisory_id": "C", "aliases": ["D", ""]},
@@ -361,11 +361,38 @@ class ScanPipeCompliancePipesTest(TestCase):
             {"summary": "No identifier"},
         ]
         merged_identifiers = [
-            merge_advisories(group)["identifiers"]
-            for group in group_advisories(advisories)
+            vulnerability["identifiers"]
+            for vulnerability in get_merged_vulnerabilities(advisories)
         ]
         expected = [["A", "B", "C", "D"], ["E"], ["VCID-1"], ["unknown"]]
         self.assertEqual(expected, merged_identifiers)
+
+    def test_scanpipe_compliance_check_project_vulnerabilities_imported_score(self):
+        project = make_project()
+        purl_data = {"type": "deb", "name": "curl", "version": "8.14.1"}
+        make_package(
+            project,
+            package_url="pkg:deb/curl@8.14.1",
+            affected_by_vulnerabilities=[
+                {"advisory_id": "CVE-1", "risk_score": None},
+                {"advisory_id": "CVE-2", "risk_score": None},
+            ],
+        )
+        # The unpinned dependencies are not looked up, those values are imported
+        imported = {"advisory_id": "X", "aliases": ["CVE-1", "CVE-2"]}
+        make_dependency(
+            project,
+            **purl_data,
+            dependency_uid="dependency1",
+            affected_by_vulnerabilities=[{**imported, "risk_score": 0.1}],
+        )
+
+        checked_packages = check_project_vulnerabilities(
+            project, min_scores={"risk_score": 3.0}
+        )
+        (vulnerability,) = checked_packages["pkg:deb/curl@8.14.1"]["vulnerabilities"]
+        self.assertEqual(["CVE-1", "CVE-2", "X"], vulnerability["identifiers"])
+        self.assertTrue(vulnerability["is_failing"])
 
     def test_scanpipe_compliance_merge_advisories(self):
         advisories = [

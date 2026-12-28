@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import math
 from collections import defaultdict
 from itertools import chain
 
@@ -141,7 +142,11 @@ def get_project_compliance_alerts(project, fail_level="error"):
 SSVC_DECISIONS = ["Track", "Track*", "Attend", "Act"]
 REACHABLE_VALUES = ["no", "unknown", "yes"]
 
-SCORE_FIELDS = ["risk_score", "exploitability", "weighted_severity"]
+SCORE_LABELS = {
+    "risk_score": "risk score",
+    "exploitability": "exploitability",
+    "weighted_severity": "weighted severity",
+}
 
 
 def get_highest(values, ordered_values):
@@ -153,7 +158,15 @@ def get_highest(values, ordered_values):
 def get_vulnerability_score(vulnerability, field_name):
     """Return the score as a float, 0 when there is no value."""
     # VulnerableCode provides strings for the packages with many vulnerabilities.
-    return float(vulnerability.get(field_name) or 0)
+    try:
+        score = float(vulnerability.get(field_name) or 0)
+    except (TypeError, ValueError):
+        score = math.nan
+
+    # The value can come from an imported file: it is kept out of the error message.
+    if not math.isfinite(score):
+        raise ValueError(f"Invalid {field_name} value in the vulnerabilities data.")
+    return score
 
 
 def get_ssvc_trees(vulnerability):
@@ -218,7 +231,7 @@ def merge_advisories(advisories):
         field_name: max(
             get_vulnerability_score(advisory, field_name) for advisory in advisories
         )
-        for field_name in SCORE_FIELDS
+        for field_name in SCORE_LABELS
     }
     reachable_values = {
         advisory.get("is_reachable") or "unknown" for advisory in advisories
@@ -241,6 +254,11 @@ def merge_advisories(advisories):
         "fixed_by_packages": None if has_unknown_fixes else fixed_by_packages,
         "resource_url": http_urls[0] if http_urls else "",
     }
+
+
+def get_merged_vulnerabilities(advisories):
+    """Return the vulnerabilities merged from the ``advisories``."""
+    return [merge_advisories(group) for group in group_advisories(advisories)]
 
 
 def is_failing_vulnerability(
@@ -287,6 +305,8 @@ def check_project_vulnerabilities(
     Return the ``locations`` and checked ``vulnerabilities`` of each vulnerable PURL.
     The criteria apply to the vulnerabilities merged from the advisories sharing an
     identifier: one advisory can have the score, or the fix, missing from another.
+    They are checked for each package and dependency on its own, as the values of an
+    imported one must not replace the missing values of a scanned one.
     """
     packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
     dependencies = project.discovereddependencies.vulnerable_ordered(
@@ -303,27 +323,35 @@ def check_project_vulnerabilities(
         package_url = affected_object.package_url
         label = get_plain_purl(package_url) if package_url else str(affected_object)
         vulnerable_package = vulnerable_packages.setdefault(
-            label, {"type": affected_object.type, "locations": {}, "advisories": []}
+            label, {"locations": {}, "advisories": [], "failing_identifiers": set()}
         )
-        vulnerable_package["advisories"] += affected_object.affected_by_vulnerabilities
         for location in locations:
             if location:
                 vulnerable_package["locations"][location] = None
 
+        advisories = affected_object.affected_by_vulnerabilities
+        vulnerable_package["advisories"] += advisories
+
+        object_type = affected_object.type
+        is_checked_type = (
+            not package_types or object_type in package_types
+        ) and object_type not in (excluded_package_types or [])
+        if not is_checked_type:
+            continue
+
+        for vulnerability in get_merged_vulnerabilities(advisories):
+            if is_failing_vulnerability(vulnerability, **criteria):
+                vulnerable_package["failing_identifiers"].update(
+                    vulnerability["identifiers"]
+                )
+
     checked_packages = {}
     for label, vulnerable_package in vulnerable_packages.items():
-        package_type = vulnerable_package["type"]
-        is_checked_type = (
-            not package_types or package_type in package_types
-        ) and package_type not in (excluded_package_types or [])
-
-        vulnerabilities = [
-            merge_advisories(advisories)
-            for advisories in group_advisories(vulnerable_package["advisories"])
-        ]
+        failing_identifiers = vulnerable_package["failing_identifiers"]
+        vulnerabilities = get_merged_vulnerabilities(vulnerable_package["advisories"])
         for vulnerability in vulnerabilities:
-            vulnerability["is_failing"] = is_checked_type and is_failing_vulnerability(
-                vulnerability, **criteria
+            vulnerability["is_failing"] = not failing_identifiers.isdisjoint(
+                vulnerability["identifiers"]
             )
 
         checked_packages[label] = {

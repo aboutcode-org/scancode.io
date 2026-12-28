@@ -1859,10 +1859,12 @@ class ScanPipeManagementCommandTest(TestCase):
             call_command("check-vulnerabilities", *options)
         self.assertEqual(0, cm.exception.code)
 
-        # The packages discovered by this pipeline were not looked up
-        project.add_pipeline("scan_codebase")
-        with self.assertRaisesMessage(CommandError, "needs to be executed again"):
-            call_command("check-vulnerabilities", *options)
+        # The packages added by those pipelines were not looked up
+        for pipeline_name in ["scan_codebase", "find_origins", "match_to_matchcode"]:
+            run = project.add_pipeline(pipeline_name)
+            with self.assertRaisesMessage(CommandError, "needs to be executed again"):
+                call_command("check-vulnerabilities", *options)
+            run.delete()
 
         run2 = project.add_pipeline("find_vulnerabilities")
         run2.set_task_ended(exitcode=1)
@@ -1971,6 +1973,19 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual(1, cm.exception.code)
         expected = "Warning: No package or dependency of type: debian\n"
         self.assertEqual(expected, out.getvalue())
+
+    def test_scanpipe_management_command_check_vulnerabilities_invalid_score(self):
+        project = make_project(name="my_project")
+        package = make_package(project, package_url="pkg:pypi/django@5.0")
+        options = ["--project", project.name]
+
+        for value in ["##vso[task.setvariable variable=X]y", "nan", ["1"]]:
+            vulnerability = {"advisory_id": "CVE-1", "risk_score": value}
+            package.update(affected_by_vulnerabilities=[vulnerability])
+            with self.assertRaises(CommandError) as cm:
+                call_command("check-vulnerabilities", *options)
+            expected = "Invalid risk_score value in the vulnerabilities data."
+            self.assertEqual(expected, str(cm.exception))
 
     def test_scanpipe_management_command_check_vulnerabilities_invalid_options(self):
         project = make_project(name="my_project")

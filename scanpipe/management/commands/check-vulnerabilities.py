@@ -26,6 +26,7 @@ import sys
 from django.core.management.base import CommandError
 
 from scanpipe.management.commands import ProjectCommand
+from scanpipe.pipes.compliance import SCORE_LABELS
 from scanpipe.pipes.compliance import SSVC_DECISIONS
 from scanpipe.pipes.compliance import check_project_vulnerabilities
 from scanpipe.pipes.vulnerability_report import DETAIL_LABELS
@@ -33,11 +34,8 @@ from scanpipe.pipes.vulnerability_report import get_markdown_report
 from scanpipe.pipes.vulnerability_report import get_report_packages
 from scanpipe.pipes.vulnerability_report import get_text_report
 
-SCORE_LABELS = {
-    "risk_score": "risk score",
-    "exploitability": "exploitability",
-    "weighted_severity": "weighted severity",
-}
+# The other addon pipelines do not add packages to the project.
+ADDONS_ADDING_PACKAGES = ["find_origins", "match_to_matchcode"]
 
 
 def bounded_score(maximum):
@@ -173,16 +171,20 @@ class Command(ProjectCommand):
             )
         self.check_package_types(package_types)
 
-        checked_packages = check_project_vulnerabilities(
-            project=self.project,
-            package_types=package_types,
-            excluded_package_types=excluded_package_types,
-            min_scores=min_scores,
-            min_ssvc_decision=options["min_ssvc_decision"],
-            only_fixed=options["only_fixed"],
-            exclude_unreachable=options["exclude_unreachable"],
-            ignore_unscored=options["ignore_unscored"],
-        )
+        try:
+            checked_packages = check_project_vulnerabilities(
+                project=self.project,
+                package_types=package_types,
+                excluded_package_types=excluded_package_types,
+                min_scores=min_scores,
+                min_ssvc_decision=options["min_ssvc_decision"],
+                only_fixed=options["only_fixed"],
+                exclude_unreachable=options["exclude_unreachable"],
+                ignore_unscored=options["ignore_unscored"],
+            )
+        except ValueError as error:
+            raise CommandError(str(error)) from None
+
         packages = get_report_packages(checked_packages)
         has_failing_vulnerability = any(
             vulnerability.is_failing
@@ -228,7 +230,11 @@ class Command(ProjectCommand):
             )
 
         later_runs = self.project.runs.filter(created_date__gt=last_run.created_date)
-        if any(not run.pipeline_class.is_addon for run in later_runs):
+        if any(
+            not run.pipeline_class.is_addon
+            or run.pipeline_name in ADDONS_ADDING_PACKAGES
+            for run in later_runs
+        ):
             raise CommandError(
                 "The check cannot pass: the find_vulnerabilities pipeline needs to be "
                 "executed again, as another pipeline was added after it."

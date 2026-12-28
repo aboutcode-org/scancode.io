@@ -667,7 +667,8 @@ Optional arguments:
   SBOM. For system packages, the fixed version can belong to another release of the
   distribution, and not be available for the installed one.
 
-- ``--exclude-unreachable`` Do not fail on the vulnerabilities reported as not reachable.
+- ``--exclude-unreachable`` Do not fail on the vulnerabilities reported as not reachable
+  by all their advisories.
   Requires the ``analyze_symbols_reachability`` pipeline to be executed beforehand.
 
 - ``--package-type TYPE`` Fail only on the packages and dependencies of this PURL type,
