@@ -199,9 +199,10 @@ def get_cve_identifiers(identifiers):
     return {identifier for identifier in identifiers if identifier.startswith("CVE-")}
 
 
-def group_advisories(advisories):
-    """Group the ``advisories`` of the same vulnerability, sharing an identifier."""
+def get_group_keys(advisories):
+    """Return the group of each identifier of the ``advisories`` without a CVE."""
     parents = {}
+    cves_by_identifier = defaultdict(set)
 
     def get_root(identifier):
         parents.setdefault(identifier, identifier)
@@ -212,22 +213,41 @@ def group_advisories(advisories):
 
     for advisory in advisories:
         identifiers = get_identifiers(advisory)
-        if len(get_cve_identifiers(identifiers)) > 1:
-            continue
-        for alias in identifiers[1:]:
-            parents[get_root(alias)] = get_root(identifiers[0])
+        cve_identifiers = get_cve_identifiers(identifiers)
+        for identifier in identifiers:
+            cves_by_identifier[identifier] |= cve_identifiers
+            if not cve_identifiers:
+                parents[get_root(identifier)] = get_root(identifiers[0])
 
+    roots = {identifier: get_root(identifier) for identifier in list(parents)}
+    cves_by_root = defaultdict(set)
+    for identifier, root in roots.items():
+        cves_by_root[root] |= cves_by_identifier[identifier]
+
+    # An advisory without a CVE belongs to the CVE it leads to, when there is only one.
+    return {
+        identifier: min(cves_by_root[root]) if len(cves_by_root[root]) == 1 else root
+        for identifier, root in roots.items()
+    }
+
+
+def group_advisories(advisories):
+    """Group the ``advisories`` sharing an identifier, without mixing several CVEs."""
+    group_keys = get_group_keys(advisories)
     groups = defaultdict(list)
     for index, advisory in enumerate(advisories):
         identifiers = get_identifiers(advisory)
-        if not identifiers:
-            # The advisories without identifier are not related to each other.
-            group_key = index
-        elif len(get_cve_identifiers(identifiers)) > 1:
+        cve_identifiers = get_cve_identifiers(identifiers)
+        if len(cve_identifiers) == 1:
+            group_key = min(cve_identifiers)
+        elif cve_identifiers:
             # Its score must not replace the missing score of one of those CVEs.
             group_key = tuple(identifiers)
+        elif identifiers:
+            group_key = group_keys[identifiers[0]]
         else:
-            group_key = get_root(identifiers[0])
+            # The advisories without identifier are not related to each other.
+            group_key = index
         groups[group_key].append(advisory)
     return list(groups.values())
 

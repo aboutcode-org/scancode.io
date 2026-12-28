@@ -425,6 +425,27 @@ class ScanPipeCompliancePipesTest(TestCase):
         ]
         self.assertEqual(expected, vulnerabilities)
 
+    def test_scanpipe_compliance_group_advisories_several_cves(self):
+        several_cves = {"advisory_id": "GHSA-X", "aliases": ["CVE-1", "CVE-2"]}
+        advisory1 = {"advisory_id": "PYSEC-1", "aliases": ["CVE-1", "GHSA-X"]}
+        advisory2 = {"advisory_id": "PYSEC-2", "aliases": ["CVE-2", "GHSA-X"]}
+        related_to_both = {"advisory_id": "A", "aliases": ["GHSA-X"]}
+        related_to_first = {"advisory_id": "B", "aliases": ["PYSEC-1"]}
+        advisories = [
+            several_cves,
+            advisory1,
+            advisory2,
+            related_to_both,
+            related_to_first,
+        ]
+        expected = [
+            [several_cves],
+            [advisory1, related_to_first],
+            [advisory2],
+            [related_to_both],
+        ]
+        self.assertEqual(expected, group_advisories(advisories))
+
     def test_scanpipe_compliance_merge_advisories(self):
         advisories = [
             {

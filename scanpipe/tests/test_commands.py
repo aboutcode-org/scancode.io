@@ -2049,6 +2049,15 @@ class ScanPipeManagementCommandTest(TestCase):
             )
             self.assertEqual(expected, str(cm.exception))
 
+        package.update(affected_by_vulnerabilities=[])
+        make_dependency(
+            project,
+            dependency_uid="##vso[task]",
+            affected_by_vulnerabilities=[vulnerability],
+        )
+        with self.assertRaisesMessage(CommandError, "# #vso[task]: Invalid risk_score"):
+            call_command("check-vulnerabilities", *options)
+
     def test_scanpipe_management_command_check_vulnerabilities_invalid_options(self):
         project = make_project(name="my_project")
         options = ["--project", project.name]

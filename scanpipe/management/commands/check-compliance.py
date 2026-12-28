@@ -94,9 +94,9 @@ class Command(ProjectCommand):
                 for severity, entries in model.items():
                     self.stderr.write(f" > {severity.upper()}: {len(entries)}")
                     if self.verbosity > 1:
-                        self.stderr.write(
-                            "   " + "\n   ".join(map(escape_text, entries))
-                        )
+                        for entry in entries:
+                            entry_label = escape_text(entry, max_length=None)
+                            self.stderr.write(f"   {entry_label}")
 
             if has_clarity_issue:
                 self.stderr.write("[license clarity]")
