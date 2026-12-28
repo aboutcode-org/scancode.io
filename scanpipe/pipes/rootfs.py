@@ -27,6 +27,8 @@ from collections import Counter
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Q
+from django.db.models import Value
+from django.db.models.functions import Concat
 
 import attr
 from commoncode.ignore import default_ignores
@@ -380,7 +382,8 @@ def flag_ignorable_codebase_resources(project):
     for pattern in default_ignores.keys():
         # These are not patterns
         if "*" not in pattern:
-            lookups |= Q(rootfs_path__icontains=pattern)
+            # Match on whole path segments: ".git" should not ignore ".github"
+            lookups |= Q(path_with_slash__icontains=f"/{pattern.strip('/')}/")
             continue
 
         # Translate glob pattern to regex
@@ -393,7 +396,9 @@ def flag_ignorable_codebase_resources(project):
 
         lookups |= Q(rootfs_path__iregex=translated_pattern)
 
-    qs = project.codebaseresources.no_status()
+    qs = project.codebaseresources.no_status().annotate(
+        path_with_slash=Concat("rootfs_path", Value("/"))
+    )
     qs.filter(lookups).update(status=flag.IGNORED_DEFAULT_IGNORES)
 
 

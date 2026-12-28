@@ -33,6 +33,8 @@ from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import rootfs
 from scanpipe.pipes.rootfs import RootFs
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeRootfsPipesTest(TestCase):
@@ -109,6 +111,44 @@ class ScanPipeRootfsPipesTest(TestCase):
         self.assertEqual("ignored-default-ignores", resource3.status)
         self.assertEqual("ignored-default-ignores", resource4.status)
         self.assertEqual("", resource5.status)
+
+    def test_scanpipe_pipes_rootfs_flag_ignorable_codebase_resources_segments(self):
+        project = make_project()
+        ignored_paths = [
+            "/app/.git",
+            "/app/.git/config",
+            "/app/cvs/Entries",
+            "/app/configure",
+            "/app/thumbs/a.png",
+            "/app/spec/reports/a.xml",
+            "/root/.ssh/config",
+            "/app/System Volume Information/a.dat",
+        ]
+        kept_paths = [
+            "/app/.github/ci.yml",
+            "/app/Lib/py_compile.py",
+            "/app/missing_data.py",
+            "/app/configure.py",
+            "/app/mythumbs/a.png",
+            "/app/spec/reports_old/a.xml",
+        ]
+        for path in ignored_paths + kept_paths:
+            make_resource_file(project, path.lstrip("/"), rootfs_path=path)
+
+        rootfs.flag_ignorable_codebase_resources(project)
+        resources = project.codebaseresources
+        self.assertQuerySetEqual(
+            ignored_paths,
+            resources.status("ignored-default-ignores").values_list(
+                "rootfs_path", flat=True
+            ),
+            ordered=False,
+        )
+        self.assertQuerySetEqual(
+            kept_paths,
+            resources.no_status().values_list("rootfs_path", flat=True),
+            ordered=False,
+        )
 
     def test_scanpipe_pipes_rootfs_flag_data_files_with_no_clues(self):
         p1 = Project.objects.create(name="Analysis")
