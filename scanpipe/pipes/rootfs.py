@@ -58,6 +58,10 @@ SUPPORTED_DISTROS = [
 ]
 
 
+# From the strongest to the weakest.
+HASH_TYPES = ["sha512", "sha256", "sha1", "md5"]
+
+
 class DistroNotFound(Exception):
     pass
 
@@ -178,9 +182,7 @@ def has_hash_diff(install_file, codebase_resource):
     For example: Alpine uses SHA1 while Debian uses MD5, we prefer the strongest hash
     that's present.
     """
-    hash_types = ["sha512", "sha256", "sha1", "md5"]
-
-    for hash_type in hash_types:
+    for hash_type in HASH_TYPES:
         # Find a suitable hash type that is present on both install_file and
         # codebase_resource, skip otherwise.
         share_hash_type = all(

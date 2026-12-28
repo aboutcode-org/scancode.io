@@ -37,6 +37,7 @@ from packagedcode.models import PackageWithResources
 from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import docker
+from scanpipe.pipes import flag
 from scanpipe.pipes.input import copy_inputs
 from scanpipe.tests import FIXTURES_REGEN
 from scanpipe.tests import make_installed_packages
@@ -380,6 +381,53 @@ class ScanPipeDockerPipesTest(TestCase):
         self.assertEqual("Collecting system packages from layer 1/2", messages[0])
         self.assertTrue(messages[1].startswith("Progress: 10% (2/20)"))
         self.assertEqual("Collecting system packages from layer 2/2", messages[11])
+
+    def test_scanpipe_pipes_docker_create_system_package(self):
+        project = make_project()
+        curl1 = make_resource_file(
+            project, "img/layer1/bin/curl", rootfs_path="/bin/curl", sha256="aaa"
+        )
+        curl2 = make_resource_file(
+            project, "img/layer2/bin/curl", rootfs_path="/bin/curl", sha256="bbb"
+        )
+        readme = make_resource_file(
+            project, "img/layer2/README", rootfs_path="/README", sha256="ccc"
+        )
+        _, package = make_installed_packages(["bin/curl", "README", "missing"])[0]
+        package.resources[0].sha256 = "aaa"
+        package.resources[1].sha256 = "ccc"
+        layer = SimpleNamespace(layer_id="layer2")
+
+        # The number of queries does not depend on the number of installed files.
+        with self.assertNumQueries(6):
+            docker.create_system_package(project, "pkg", package, layer, "tag")
+
+        created_package = project.discoveredpackages.get()
+        self.assertEqual("tag", created_package.tag)
+        self.assertEqual(["/missing"], created_package.missing_resources)
+        self.assertEqual(["bin/curl"], created_package.modified_resources)
+        self.assertCountEqual([readme, curl2], created_package.codebase_resources.all())
+
+        readme.refresh_from_db()
+        self.assertEqual(flag.SYSTEM_PACKAGE, readme.status)
+        curl2.refresh_from_db()
+        self.assertEqual(flag.SYSTEM_PACKAGE, curl2.status)
+        # Same file in another layer
+        curl1.refresh_from_db()
+        self.assertEqual("", curl1.status)
+
+    def test_scanpipe_pipes_docker_get_layer_resources_by_rootfs_path(self):
+        project = make_project()
+        curl = make_resource_file(project, "img/layer1/curl", rootfs_path="/curl")
+        git = make_resource_file(project, "img/layer1/git", rootfs_path="/git")
+        make_resource_file(project, "img/layer2/git", rootfs_path="/git")
+        layer = SimpleNamespace(layer_id="layer1")
+
+        with self.assertNumQueries(3):
+            layer_resources = docker.get_layer_resources_by_rootfs_path(
+                project, layer, ["/curl", "/git", "/missing", "/git"], batch_size=1
+            )
+        self.assertEqual({"/curl": [curl], "/git": [git]}, layer_resources)
 
     def test_pipes_docker_get_layers_data(self):
         p1 = Project.objects.create(name="Analysis")
