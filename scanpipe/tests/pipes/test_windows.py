@@ -71,6 +71,37 @@ class ScanPipeWindowsPipesTest(TestCase):
         self.assertEqual("ignored-not-interesting", resource3.status)
         self.assertEqual("", resource4.status)
 
+    def test_scanpipe_pipes_windows_flag_uninteresting_exact_names(self):
+        project = make_project()
+        uninteresting_paths = [
+            "/Files/Windows/System32/config/SYSTEM",
+            "/Files/Windows/System32/config/SYSTEM.LOG1",
+            "/Files/Users/Default/NTUSER.DAT.LOG2",
+            "/Files/Windows/INF/usb.INF",
+        ]
+        kept_paths = [
+            "/Files/app/filesystem",
+            "/Files/app/module.info",
+            "/Files/app/storage.sqlite",
+        ]
+        for path in uninteresting_paths + kept_paths:
+            make_resource_file(project, path.lstrip("/"), rootfs_path=path)
+
+        windows.flag_uninteresting_windows_codebase_resources(project)
+        resources = project.codebaseresources
+        self.assertQuerySetEqual(
+            uninteresting_paths,
+            resources.status("ignored-not-interesting").values_list(
+                "rootfs_path", flat=True
+            ),
+            ordered=False,
+        )
+        self.assertQuerySetEqual(
+            kept_paths,
+            resources.no_status().values_list("rootfs_path", flat=True),
+            ordered=False,
+        )
+
     def test_scanpipe_pipes_windows_flag_known_software(self):
         p1 = Project.objects.create(name="Analysis")
         resource1 = CodebaseResource.objects.create(

@@ -380,7 +380,12 @@ def flag_ignorable_codebase_resources(project):
     for pattern in default_ignores.keys():
         # These are not patterns
         if "*" not in pattern:
-            lookups |= Q(rootfs_path__icontains=pattern)
+            # Match on whole path segments: ".git" should not ignore ".github"
+            segment = pattern.strip("/")
+            lookups |= Q(rootfs_path__icontains=f"/{segment}/")
+            is_directory_pattern = pattern.endswith("/")
+            if not is_directory_pattern:
+                lookups |= Q(rootfs_path__iendswith=f"/{segment}")
             continue
 
         # Translate glob pattern to regex
@@ -391,7 +396,7 @@ def flag_ignorable_codebase_resources(project):
             if py314:
                 translated_pattern = translated_pattern.replace("\\z", "\\Z")
 
-        lookups |= Q(rootfs_path__iregex=translated_pattern)
+        lookups |= Q(rootfs_path__iregex=f"(^|/){translated_pattern}")
 
     qs = project.codebaseresources.no_status()
     qs.filter(lookups).update(status=flag.IGNORED_DEFAULT_IGNORES)

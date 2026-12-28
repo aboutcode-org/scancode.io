@@ -64,6 +64,8 @@ def flag_uninteresting_windows_codebase_resources(project):
         ".lnk",
         ".library-ms",
         ".LOG",
+        ".LOG1",
+        ".LOG2",
         ".inf_loc",
         ".NLS",
         ".dat",
@@ -83,9 +85,9 @@ def flag_uninteresting_windows_codebase_resources(project):
 
     lookups = Q()
     for file_name in uninteresting_files:
-        lookups |= Q(rootfs_path__iendswith=file_name)
+        lookups |= Q(rootfs_path__iendswith=f"/{file_name}")
     for file_extension in uninteresting_file_extensions:
-        lookups |= Q(extension__icontains=file_extension)
+        lookups |= Q(extension__iexact=file_extension)
 
     qs = project.codebaseresources.no_status()
     qs.filter(lookups).update(status=flag.IGNORED_NOT_INTERESTING)
