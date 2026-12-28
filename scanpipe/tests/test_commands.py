@@ -1748,6 +1748,41 @@ class ScanPipeManagementCommandTest(TestCase):
         )
         self.assertEqual(expected, out_value)
 
+    def test_scanpipe_management_command_check_compliance_escape(self):
+        project = make_project(name="my_project")
+        make_package(
+            project,
+            package_url="pkg:generic/name@1.0",
+            affected_by_vulnerabilities=[{"advisory_uid": "::error::x\n##vso[task]"}],
+        )
+        make_dependency(
+            project,
+            dependency_uid="##[group]",
+            affected_by_vulnerabilities=[{"advisory_uid": "ID-2"}],
+        )
+        resource = make_resource_file(project, path="::error::path")
+        CodebaseResource.objects.filter(pk=resource.pk).update(
+            compliance_alert=CodebaseResource.Compliance.ERROR
+        )
+
+        out = StringIO()
+        options = ["--project", project.name, "--fail-on-vulnerabilities"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, verbosity=2, stderr=out)
+        self.assertEqual(1, cm.exception.code)
+        expected = (
+            "1 compliance issues detected.\n"
+            "[resources]\n"
+            " > ERROR: 1\n"
+            "   : :error: :path\n"
+            "2 vulnerabilities found:\n"
+            ": :error: :x\\n# #vso[task]\n"
+            " > pkg:generic/name@1.0\n"
+            "ID-2\n"
+            " > # #[group]\n"
+        )
+        self.assertEqual(expected, out.getvalue())
+
     def test_scanpipe_management_command_check_vulnerabilities(self):
         project = make_project(name="my_project")
         package1 = make_package(project, package_url="pkg:pypi/django@5.0")
