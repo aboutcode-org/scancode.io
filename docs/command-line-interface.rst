@@ -645,6 +645,8 @@ to include all the values available for each vulnerability.
 The advisories of a package that share an identifier are reported as a single
 vulnerability, with the highest scores and all the fixed versions. The criteria apply to
 these merged values: a vulnerability has a score as soon as one of its advisories does.
+When the same package is found several times with different values, such as in a scan and
+in an imported SBOM, one of them is enough to fail the check.
 
 Optional arguments:
 

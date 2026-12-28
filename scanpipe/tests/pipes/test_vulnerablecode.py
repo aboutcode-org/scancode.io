@@ -370,7 +370,7 @@ class ScanPipeVulnerableCodeTest(TestCase):
         ]
         trixie_fix = "pkg:deb/debian/bash@5.1?distro=trixie"
         bookworm_fix = "pkg:deb/debian/bash@5.0.1?distro=bookworm"
-        fixes = [[], [trixie_fix], [trixie_fix, bookworm_fix]]
+        fixes = [None, [trixie_fix], [trixie_fix, bookworm_fix]]
         for variant, fixed_by_packages in zip(variants, fixes, strict=True):
             vulnerability = variant["affected_by_vulnerabilities"][0]
             vulnerability["fixed_by_packages"] = fixed_by_packages

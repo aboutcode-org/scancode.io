@@ -256,8 +256,8 @@ def get_vulnerabilities_by_plain_purl(plain_purls, chunk_size):
                 stored = vulnerabilities_by_uid.setdefault(advisory_uid, vulnerability)
                 # The fixes can differ between variants, such as the Debian releases.
                 fixed_by_packages = [
-                    *stored.get("fixed_by_packages", []),
-                    *vulnerability.get("fixed_by_packages", []),
+                    *(stored.get("fixed_by_packages") or []),
+                    *(vulnerability.get("fixed_by_packages") or []),
                 ]
                 if fixed_by_packages:
                     stored["fixed_by_packages"] = list(dict.fromkeys(fixed_by_packages))

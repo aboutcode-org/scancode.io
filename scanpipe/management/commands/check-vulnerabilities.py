@@ -30,12 +30,24 @@ from scanpipe.pipes.compliance import SCORE_LABELS
 from scanpipe.pipes.compliance import SSVC_DECISIONS
 from scanpipe.pipes.compliance import check_project_vulnerabilities
 from scanpipe.pipes.vulnerability_report import DETAIL_LABELS
+from scanpipe.pipes.vulnerability_report import escape_text
 from scanpipe.pipes.vulnerability_report import get_markdown_report
 from scanpipe.pipes.vulnerability_report import get_report_packages
 from scanpipe.pipes.vulnerability_report import get_text_report
 
 # The other addon pipelines do not add packages to the project.
 ADDONS_ADDING_PACKAGES = ["find_origins", "match_to_matchcode"]
+
+
+def can_add_packages(run):
+    """Return True if the pipeline of the ``run`` can add packages to the project."""
+    pipeline_class = run.pipeline_class
+    # The class is missing when the pipeline is not available anymore.
+    return (
+        not pipeline_class
+        or not pipeline_class.is_addon
+        or run.pipeline_name in ADDONS_ADDING_PACKAGES
+    )
 
 
 def bounded_score(maximum):
@@ -183,7 +195,7 @@ class Command(ProjectCommand):
                 ignore_unscored=options["ignore_unscored"],
             )
         except ValueError as error:
-            raise CommandError(str(error)) from None
+            raise CommandError(escape_text(error)) from None
 
         packages = get_report_packages(checked_packages)
         has_failing_vulnerability = any(
@@ -230,11 +242,7 @@ class Command(ProjectCommand):
             )
 
         later_runs = self.project.runs.filter(created_date__gt=last_run.created_date)
-        if any(
-            not run.pipeline_class.is_addon
-            or run.pipeline_name in ADDONS_ADDING_PACKAGES
-            for run in later_runs
-        ):
+        if any(can_add_packages(run) for run in later_runs):
             raise CommandError(
                 "The check cannot pass: the find_vulnerabilities pipeline needs to be "
                 "executed again, as another pipeline was added after it."

@@ -1866,6 +1866,11 @@ class ScanPipeManagementCommandTest(TestCase):
                 call_command("check-vulnerabilities", *options)
             run.delete()
 
+        run = project.add_pipeline("scan_for_virus")
+        run.update(pipeline_name="not_available_anymore")
+        with self.assertRaisesMessage(CommandError, "needs to be executed again"):
+            call_command("check-vulnerabilities", *options)
+
         run2 = project.add_pipeline("find_vulnerabilities")
         run2.set_task_ended(exitcode=1)
         with self.assertRaisesMessage(CommandError, expected):
@@ -1984,7 +1989,10 @@ class ScanPipeManagementCommandTest(TestCase):
             package.update(affected_by_vulnerabilities=[vulnerability])
             with self.assertRaises(CommandError) as cm:
                 call_command("check-vulnerabilities", *options)
-            expected = "Invalid risk_score value in the vulnerabilities data."
+            expected = (
+                "pkg:pypi/django@5.0: "
+                "Invalid risk_score value in the vulnerabilities data."
+            )
             self.assertEqual(expected, str(cm.exception))
 
     def test_scanpipe_management_command_check_vulnerabilities_invalid_options(self):

@@ -301,17 +301,13 @@ def is_failing_vulnerability(
 def check_project_vulnerabilities(
     project, package_types=None, excluded_package_types=None, **criteria
 ):
-    """
-    Return the ``locations`` and checked ``vulnerabilities`` of each vulnerable PURL.
-    The criteria apply to the vulnerabilities merged from the advisories sharing an
-    identifier: one advisory can have the score, or the fix, missing from another.
-    They are checked for each package and dependency on its own, as the values of an
-    imported one must not replace the missing values of a scanned one.
-    """
+    """Return the ``locations`` and ``vulnerabilities`` of each vulnerable PURL."""
     packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
     dependencies = project.discovereddependencies.vulnerable_ordered(
         extra=["datafile_resource__path"]
     ).select_related("datafile_resource")
+    # The first datafile is enough to locate a package: the Debian ones also have their
+    # ".list" and ".md5sums" files.
     located_objects = chain(
         ((package, package.datafile_paths[:1]) for package in packages),
         ((dependency, [dependency.datafile_path]) for dependency in dependencies),
@@ -331,6 +327,10 @@ def check_project_vulnerabilities(
 
         advisories = affected_object.affected_by_vulnerabilities
         vulnerable_package["advisories"] += advisories
+        try:
+            vulnerabilities = get_merged_vulnerabilities(advisories)
+        except ValueError as error:
+            raise ValueError(f"{label}: {error}") from None
 
         object_type = affected_object.type
         is_checked_type = (
@@ -339,7 +339,9 @@ def check_project_vulnerabilities(
         if not is_checked_type:
             continue
 
-        for vulnerability in get_merged_vulnerabilities(advisories):
+        # Checked for each object on its own: the score of an imported one must not
+        # replace the missing score of a scanned one.
+        for vulnerability in vulnerabilities:
             if is_failing_vulnerability(vulnerability, **criteria):
                 vulnerable_package["failing_identifiers"].update(
                     vulnerability["identifiers"]
