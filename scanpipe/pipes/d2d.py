@@ -1561,17 +1561,20 @@ def flag_processed_archives(project):
 
     for archive_resource in to_resources.archives():
         extract_path = archive_resource.path + EXTRACT_SUFFIX
+        in_extract_directory = Q(
+            path=extract_path, type=CodebaseResource.Type.DIRECTORY
+        ) | Q(path__startswith=f"{extract_path}/")
 
         # Skip archives that were not actually extracted to prevent getting
         # flagged as "processed" (archives that's not supported by
         # extractcode).
         extracted_exists = project.codebaseresources.filter(
-            path__startswith=extract_path
+            in_extract_directory
         ).exists()
         if not extracted_exists:
             continue
 
-        archive_unmapped_resources = to_resources.filter(path__startswith=extract_path)
+        archive_unmapped_resources = to_resources.filter(in_extract_directory)
         # Check if all resources in the archive "-extract" directory have been mapped.
         # Flag the archive resource as processed only when all resources are mapped.
         if not archive_unmapped_resources.exists():
@@ -1922,7 +1925,7 @@ def _match_purldb_resources_post_process(directory, to_resources):
 
     # Exclude the content of nested archive.
     interesting_codebase_resources = (
-        to_resources.filter(path__startswith=directory.path)
+        to_resources.filter(path__startswith=f"{directory.path}/")
         .filter(status=flag.MATCHED_TO_PURLDB_RESOURCE)
         .exclude(path__regex=rf"^{escaped_directory_path}.*-extract\/.*$")
     )
