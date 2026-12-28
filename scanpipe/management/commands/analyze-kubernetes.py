@@ -26,6 +26,8 @@ from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.utils.text import slugify
 
+from scancodeio.console import escape_lines
+from scancodeio.console import escape_text
 from scanpipe.management.commands import CreateProjectCommandMixin
 from scanpipe.management.commands import execute_project
 from scanpipe.pipes.kubernetes import get_images_from_kubectl
@@ -131,13 +133,13 @@ class Command(CreateProjectCommandMixin, BaseCommand):
         try:
             images = get_images_from_kubectl(namespace=namespace, context=context)
         except Exception as e:
-            raise CommandError(e)
+            raise CommandError(escape_lines(e))
 
         if self.verbosity >= 1 or dry_run:
             self.stdout.write(
                 self.style.SUCCESS(f"Found {len(images)} images in the cluster:"),
             )
-            self.stdout.write("\n".join(images))
+            self.stdout.write("\n".join(map(escape_text, images)))
 
         if dry_run:
             self.stdout.write("Dry run mode, no projects were created.")

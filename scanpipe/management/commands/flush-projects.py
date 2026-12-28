@@ -27,6 +27,7 @@ from django.core.management.base import BaseCommand
 from django.template.defaultfilters import pluralize
 from django.utils import timezone
 
+from scancodeio.console import escape_text
 from scanpipe.models import Project
 from scanpipe.models import Run
 from scanpipe.models import RunInProgressError
@@ -125,7 +126,9 @@ class Command(BaseCommand):
         if dry_run:
             msg = self.style.WARNING(f"{projects_count} projects would be deleted:")
             self.stdout.write(msg)
-            self.stdout.write("\n".join([f"- {project.name}" for project in projects]))
+            self.stdout.write(
+                "\n".join([f"- {escape_text(project.name)}" for project in projects])
+            )
             return
 
         if options["interactive"]:

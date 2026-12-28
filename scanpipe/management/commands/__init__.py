@@ -367,7 +367,7 @@ def handle_input_urls(project, input_urls, command=None):
     if input_urls and command and command.verbosity > 0:
         msg = "URL(s) added as project input sources:"
         command.stdout.write(msg, command.style.SUCCESS)
-        command.stdout.write("\n".join([f"- {url}" for url in input_urls]))
+        command.stdout.write("\n".join([f"- {escape_text(url)}" for url in input_urls]))
 
 
 def handle_copy_codebase(project, copy_from, command=None):

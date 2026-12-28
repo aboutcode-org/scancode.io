@@ -25,6 +25,8 @@ import traceback
 
 from django.core.management.base import BaseCommand
 
+from scancodeio.console import escape_lines
+from scancodeio.console import escape_text
 from scanpipe.management.commands import AddInputCommandMixin
 from scanpipe.management.commands import CreateProjectCommandMixin
 from scanpipe.management.commands import execute_project
@@ -107,14 +109,16 @@ class Command(CreateProjectCommandMixin, AddInputCommandMixin, BaseCommand):
                 self.stdout.write("No new job from PurlDB.")
                 continue
             else:
-                formatted_pipeline_names = [f"\t\t{pipeline}" for pipeline in pipelines]
+                formatted_pipeline_names = [
+                    f"\t\t{escape_text(pipeline)}" for pipeline in pipelines
+                ]
                 formatted_pipeline_names = "\n".join(formatted_pipeline_names)
                 msg = (
                     "New job from PurlDB:\n"
                     "\tscannable_uri_uuid:\n"
-                    f"\t\t{scannable_uri_uuid}\n"
+                    f"\t\t{escape_text(scannable_uri_uuid)}\n"
                     "\tdownload_url:\n"
-                    f"\t\t{download_url}\n"
+                    f"\t\t{escape_text(download_url)}\n"
                     "\tpipelines:\n"
                 ) + formatted_pipeline_names
                 self.stdout.write(msg)
@@ -131,7 +135,7 @@ class Command(CreateProjectCommandMixin, AddInputCommandMixin, BaseCommand):
                 )
 
                 self.stdout.write(
-                    f"Project {project.name} has been created",
+                    f"Project {escape_text(project.name)} has been created",
                     self.style.SUCCESS,
                 )
 
@@ -143,7 +147,7 @@ class Command(CreateProjectCommandMixin, AddInputCommandMixin, BaseCommand):
                     status="failed",
                     scan_log=error_log,
                 )
-                self.stderr.write(error_log)
+                self.stderr.write(escape_lines(error_log))
 
 
 def create_scan_project(

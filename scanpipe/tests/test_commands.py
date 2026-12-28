@@ -676,6 +676,57 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertIn("\n - # #vso[file] [source=uploaded]", out.getvalue())
         self.assertNotIn("##vso[", out.getvalue())
 
+    def test_scanpipe_management_command_escape_values(self):
+        project = make_project(name="##vso[name]")
+        make_resource_file(project, path="path", status="##vso[status]")
+        project.add_input_source(download_url="https://host/##vso[url]")
+        project.add_pipeline("do_nothing")
+
+        out = StringIO()
+        with mock.patch("scanpipe.tasks.execute_pipeline_task", task_success):
+            call_command("execute", "--project", project.name, stdout=out)
+        options = ["--project", project.name, "--no-color"]
+        call_command("status", *options, verbosity=3, stdout=out)
+        self.assertIn("successfully executed on project # #vso[name]", out.getvalue())
+        self.assertIn("   - # #vso[status]: 1\n", out.getvalue())
+        self.assertIn("[download_url=https://host/# #vso[url]]", out.getvalue())
+        call_command("flush-projects", "--dry-run", stdout=out)
+        self.assertIn("\n- # #vso[name]\n", out.getvalue())
+        self.assertNotIn("##vso[", out.getvalue())
+
+        out = StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            input_file = Path(directory) / "##vso[file]"
+            input_file.write_text("content")
+            options = ["--input-file", str(input_file)]
+            options += ["--input-url", "https://host/##vso[url]"]
+            call_command("create-project", "##vso[other]", *options, stdout=out)
+        self.assertIn("Project # #vso[other] created", out.getvalue())
+        self.assertIn("\n- # #vso[file]\n", out.getvalue())
+        self.assertIn("\n- https://host/# #vso[url]\n", out.getvalue())
+        self.assertNotIn("##vso[", out.getvalue())
+
+    @mock.patch("scanpipe.pipes.purldb.update_status")
+    @mock.patch("scanpipe.pipes.purldb.get_next_download_url")
+    def test_scanpipe_management_command_purldb_scan_worker_escape(
+        self, mock_download_url, mock_update_status
+    ):
+        mock_download_url.return_value = {
+            "scannable_uri_uuid": "::error::uuid",
+            "download_url": "https://host/##vso[url]",
+            "pipelines": ["::error::pipeline"],
+            "webhook_url": "",
+        }
+        out = StringIO()
+        options = ["--max-loops", 1]
+        call_command("purldb-scan-worker", *options, stdout=out, stderr=out)
+        self.assertIn("\n\t\t: :error::uuid\n", out.getvalue())
+        self.assertIn("\n\t\thttps://host/# #vso[url]\n", out.getvalue())
+        self.assertIn("\n\t\t: :error::pipeline\n", out.getvalue())
+        self.assertIn("Exception occurred during scan project:", out.getvalue())
+        self.assertNotIn("##vso[", out.getvalue())
+        mock_update_status.assert_called_once()
+
     def test_scanpipe_management_command_execute_project_function(self):
         project = make_project(name="my_project")
 
@@ -2272,6 +2323,12 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertEqual(expected, sorted(names))
         for project in Project.objects.all():
             self.assertEqual(1, project.inputsources.count())
+
+        mock_get_images.return_value = ["::error::x", "##vso[image]"]
+        out = StringIO()
+        with self.assertRaises(SystemExit):
+            call_command("analyze-kubernetes", "name", "--dry-run", stdout=out)
+        self.assertIn("\n: :error::x\n# #vso[image]\n", out.getvalue())
 
 
 class ScanPipeManagementCommandMixinTest(TestCase):
