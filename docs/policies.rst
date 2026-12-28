@@ -59,8 +59,7 @@ structure similar to the following:
   The values are case-sensitive. Any other value, such as ``Error``, makes the policies
   invalid: the compliance alerts are not computed and ``check-compliance`` fails.
   Fix the policies, reset the project, and run its pipelines again.
-  Invalid :ref:`app policies <policies_app_policies>` prevent the application from
-  starting.
+  An invalid app policies file prevents the application from starting.
 
 Creating Clarity Thresholds Files
 ---------------------------------
@@ -135,8 +134,6 @@ Accepted values for the alert level:
 - ``ok``
 - ``warning``
 - ``error``
-
-.. _policies_app_policies:
 
 App Policies
 ------------

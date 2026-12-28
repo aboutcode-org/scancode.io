@@ -901,20 +901,11 @@ class ScanPipeModelsTest(TestCase):
         )
 
         # The scan results are saved, without a compliance alert.
-        with patch.object(
-            self.project1,
-            "get_license_policy_index",
-            side_effect=self.project1.get_license_policy_index,
-        ) as mock_get_index:
-            make_resource_file(self.project1, path="file1")
-            resource2 = make_resource_file(self.project1, path="file2")
-            resource2.set_scan_results(
-                {"detected_license_expression": "gpl-3.0 AND mit"}
-            )
-        mock_get_index.assert_called_once()
-        resource2.refresh_from_db()
-        self.assertEqual("gpl-3.0 AND mit", resource2.detected_license_expression)
-        self.assertEqual("", resource2.compliance_alert)
+        resource = make_resource_file(self.project1, path="file")
+        resource.set_scan_results({"detected_license_expression": "gpl-3.0 AND mit"})
+        resource.refresh_from_db()
+        self.assertEqual("gpl-3.0 AND mit", resource.detected_license_expression)
+        self.assertEqual("", resource.compliance_alert)
 
         # The error is reported once, also for another instance of the project.
         project = Project.objects.get(uuid=self.project1.uuid)

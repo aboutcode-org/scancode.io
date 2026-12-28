@@ -76,8 +76,7 @@ class Command(ProjectCommand):
 
     def check_policies(self):
         """Raise a CommandError if the license policies of the project are invalid."""
-        # The alerts are computed during the scan, only when the policies are valid:
-        # without this check, the project would be reported as compliant.
+        # No alerts are computed with invalid policies: the project looks compliant.
         try:
             self.project.get_license_policy_index()
         except ValidationError as error:

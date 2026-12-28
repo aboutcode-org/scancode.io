@@ -1709,15 +1709,12 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
 
     @cached_property
     def license_policy_index(self):
-        """
-        Return the cached license policy index for this project instance.
-        Invalid policies are reported once as a project error, and not applied.
-        """
+        """Return the cached license policy index, empty if the policies are invalid."""
         try:
             return self.get_license_policy_index()
         except ValidationError as error:
             description = (
-                f"The compliance alerts are not computed, invalid policies: "
+                f"Compliance alerts not computed, invalid policies: "
                 f"{' '.join(error.messages)} "
                 f"Fix the policies, reset the project, and run its pipelines again."
             )

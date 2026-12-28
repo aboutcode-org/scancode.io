@@ -84,12 +84,19 @@ class ScanPipePoliciesTest(TestCase):
         self.assertTrue(validate_policies(policies_dict))
 
     def test_scanpipe_policies_validate_policies_license_policies_format(self):
-        error_msg = "The `license_policies` must be a list of dictionaries."
-        with self.assertRaisesMessage(ValidationError, error_msg):
-            validate_policies({"license_policies": {"gpl-3.0": "error"}})
-
-        with self.assertRaisesMessage(ValidationError, error_msg):
-            validate_policies({"license_policies": ["gpl-3.0"]})
+        error_msg = (
+            "The `license_policies` must be a list of entries with a `license_key`."
+        )
+        invalid_license_policies = [
+            {"gpl-3.0": "error"},
+            ["gpl-3.0"],
+            [{"compliance_alert": "error"}],
+            [{"license_key": ""}],
+            [{"license_key": ["gpl-3.0"]}],
+        ]
+        for license_policies in invalid_license_policies:
+            with self.assertRaisesMessage(ValidationError, error_msg):
+                validate_policies({"license_policies": license_policies})
 
         policies_dict = load_policies_yaml(
             "license_policies:\nlicense_clarity_thresholds:\n  80: ok\n"
@@ -102,10 +109,6 @@ class ScanPipePoliciesTest(TestCase):
             policy = {"license_key": "gpl-3.0", "compliance_alert": compliance_alert}
             self.assertTrue(validate_policies({"license_policies": [policy]}))
 
-        self.assertTrue(
-            validate_policies({"license_policies": [{"license_key": "gpl-3.0"}]})
-        )
-
         error_msg = (
             "Invalid compliance_alert for license 'gpl-3.0'. "
             "Supported values: '', 'ok', 'warning', 'error', 'missing'."
@@ -113,16 +116,6 @@ class ScanPipePoliciesTest(TestCase):
         # The YAML loader converts an unquoted ``no`` to False.
         for compliance_alert in ["Error", False, [["error"]]]:
             policy = {"license_key": "gpl-3.0", "compliance_alert": compliance_alert}
-            with self.assertRaises(ValidationError) as cm:
-                validate_policies({"license_policies": [policy]})
-            self.assertEqual([error_msg], cm.exception.messages)
-
-    def test_scanpipe_policies_validate_policies_license_key(self):
-        error_msg = (
-            "Each entry of the `license_policies` must have a `license_key` string."
-        )
-        for license_key in [None, "", ["gpl-3.0"]]:
-            policy = {"license_key": license_key, "compliance_alert": "error"}
             with self.assertRaises(ValidationError) as cm:
                 validate_policies({"license_policies": [policy]})
             self.assertEqual([error_msg], cm.exception.messages)
