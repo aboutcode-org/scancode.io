@@ -195,8 +195,12 @@ def get_identifiers(advisory):
     return [identifier for identifier in [main_identifier, *aliases] if identifier]
 
 
+def get_cve_identifiers(identifiers):
+    return {identifier for identifier in identifiers if identifier.startswith("CVE-")}
+
+
 def group_advisories(advisories):
-    """Group the ``advisories`` sharing an identifier."""
+    """Group the ``advisories`` of the same vulnerability, sharing an identifier."""
     parents = {}
 
     def get_root(identifier):
@@ -208,14 +212,22 @@ def group_advisories(advisories):
 
     for advisory in advisories:
         identifiers = get_identifiers(advisory)
+        if len(get_cve_identifiers(identifiers)) > 1:
+            continue
         for alias in identifiers[1:]:
             parents[get_root(alias)] = get_root(identifiers[0])
 
     groups = defaultdict(list)
     for index, advisory in enumerate(advisories):
         identifiers = get_identifiers(advisory)
-        # The advisories without identifier are not related to each other.
-        group_key = get_root(identifiers[0]) if identifiers else index
+        if not identifiers:
+            # The advisories without identifier are not related to each other.
+            group_key = index
+        elif len(get_cve_identifiers(identifiers)) > 1:
+            # Its score must not replace the missing score of one of those CVEs.
+            group_key = tuple(identifiers)
+        else:
+            group_key = get_root(identifiers[0])
         groups[group_key].append(advisory)
     return list(groups.values())
 
@@ -223,11 +235,10 @@ def group_advisories(advisories):
 def merge_advisories(advisories):
     """Return a single vulnerability, with the highest scores and all the fixes."""
     identifiers = dict.fromkeys(chain.from_iterable(map(get_identifiers, advisories)))
-    cve_identifiers = sorted(
-        identifier for identifier in identifiers if identifier.startswith("CVE-")
-    )
-    # The CVE is the main identifier when there is one.
-    identifiers = list(dict.fromkeys([*cve_identifiers[:1], *identifiers]))
+    cve_identifiers = get_cve_identifiers(identifiers)
+    # The CVE is the main identifier, unless there are several ones.
+    if len(cve_identifiers) == 1:
+        identifiers = dict.fromkeys([*cve_identifiers, *identifiers])
 
     max_scores = {
         field_name: max(
@@ -249,18 +260,13 @@ def merge_advisories(advisories):
     http_urls = [url for url in urls if is_http_url(url)]
 
     return {
-        "identifiers": identifiers or ["unknown"],
+        "identifiers": list(identifiers) or ["unknown"],
         **max_scores,
         "ssvc_trees": list(chain.from_iterable(map(get_ssvc_trees, advisories))),
         "is_reachable": get_highest(reachable_values, REACHABLE_VALUES),
         "fixed_by_packages": None if has_unknown_fixes else fixed_by_packages,
         "resource_url": http_urls[0] if http_urls else "",
     }
-
-
-def get_merged_vulnerabilities(advisories):
-    """Return the vulnerabilities merged from the ``advisories``."""
-    return [merge_advisories(group) for group in group_advisories(advisories)]
 
 
 def is_failing_vulnerability(
@@ -321,7 +327,7 @@ def check_project_vulnerabilities(
         package_url = affected_object.package_url
         label = get_plain_purl(package_url) if package_url else str(affected_object)
         vulnerable_package = vulnerable_packages.setdefault(
-            label, {"locations": {}, "advisories": [], "failing_identifiers": set()}
+            label, {"locations": {}, "advisories": [], "failing_advisories": set()}
         )
         for location in locations:
             if location:
@@ -330,7 +336,10 @@ def check_project_vulnerabilities(
         advisories = affected_object.affected_by_vulnerabilities
         vulnerable_package["advisories"] += advisories
         try:
-            vulnerabilities = get_merged_vulnerabilities(advisories)
+            vulnerabilities = [
+                (group, merge_advisories(group))
+                for group in group_advisories(advisories)
+            ]
         except ValueError as error:
             raise ValueError(f"{label}: {error}") from None
 
@@ -343,24 +352,22 @@ def check_project_vulnerabilities(
 
         # Checked for each object on its own: the score of an imported one must not
         # replace the missing score of a scanned one.
-        for vulnerability in vulnerabilities:
+        for group, vulnerability in vulnerabilities:
             if is_failing_vulnerability(vulnerability, **criteria):
-                vulnerable_package["failing_identifiers"].update(
-                    vulnerability["identifiers"]
-                )
+                vulnerable_package["failing_advisories"].update(map(id, group))
 
     checked_packages = {}
     for label, vulnerable_package in vulnerable_packages.items():
-        failing_identifiers = vulnerable_package["failing_identifiers"]
-        vulnerabilities = get_merged_vulnerabilities(vulnerable_package["advisories"])
-        for vulnerability in vulnerabilities:
-            vulnerability["is_failing"] = not failing_identifiers.isdisjoint(
-                vulnerability["identifiers"]
-            )
-
+        failing_advisories = vulnerable_package["failing_advisories"]
         checked_packages[label] = {
             "locations": list(vulnerable_package["locations"]),
-            "vulnerabilities": vulnerabilities,
+            "vulnerabilities": [
+                {
+                    **merge_advisories(group),
+                    "is_failing": not failing_advisories.isdisjoint(map(id, group)),
+                }
+                for group in group_advisories(vulnerable_package["advisories"])
+            ],
         }
 
     return checked_packages
