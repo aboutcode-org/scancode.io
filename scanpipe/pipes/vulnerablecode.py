@@ -237,7 +237,7 @@ def get_vulnerabilities_by_plain_purl(plain_purls, chunk_size):
     Return the vulnerabilities of each matched plain PURL from `plain_purls`, by
     `get_purl_lookup_key` of the plain PURL.
     The vulnerabilities of all the qualifiers and subpath variants of a plain PURL
-    are merged, without duplicates.
+    are merged, without duplicates, keeping the fixes of all the variants.
     """
     vulnerabilities_by_plain_purl = defaultdict(dict)
 
@@ -253,7 +253,14 @@ def get_vulnerabilities_by_plain_purl(plain_purls, chunk_size):
             vulnerabilities_by_uid = vulnerabilities_by_plain_purl[lookup_key]
             for vulnerability in get_affected_by_vulnerabilities(package_data):
                 advisory_uid = vulnerability["advisory_uid"]
-                vulnerabilities_by_uid.setdefault(advisory_uid, vulnerability)
+                stored = vulnerabilities_by_uid.setdefault(advisory_uid, vulnerability)
+                # The fixes can differ between variants, such as the Debian releases.
+                fixed_by_packages = [
+                    *stored.get("fixed_by_packages", []),
+                    *vulnerability.get("fixed_by_packages", []),
+                ]
+                if fixed_by_packages:
+                    stored["fixed_by_packages"] = list(dict.fromkeys(fixed_by_packages))
 
     return {
         plain_purl: list(vulnerabilities_by_uid.values())
