@@ -77,6 +77,10 @@ def find_paths(path, index):
     a POSIX ``path`` string.
     Return None if there is not matching paths found.
     """
+    # An index without any path is not searchable: iter_long() raises on it
+    if not index:
+        return
+
     segments = get_reversed_path_segments(path)
     reversed_path = convert_segments_to_path(segments)
 
