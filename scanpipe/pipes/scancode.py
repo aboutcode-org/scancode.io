@@ -29,7 +29,6 @@ import warnings
 from collections import defaultdict
 from concurrent import futures
 from functools import partial
-from itertools import batched
 from pathlib import Path
 
 from django.apps import apps
@@ -216,11 +215,9 @@ def get_resource_info_or_empty(location):
         return {}
 
 
-def get_resources_info(locations, batch_size=20000):
+def get_resources_info(locations):
     """
     Yield the resource info of each of the `locations`, in the same order.
-    The `locations` are consumed in batches to limit the memory usage.
-    Batches larger than the database ones keep the workers busy during the inserts.
 
     Multiprocessing is controlled through the SCANCODEIO_PROCESSES setting.
     """
@@ -230,8 +227,7 @@ def get_resources_info(locations, batch_size=20000):
         return
 
     with futures.ProcessPoolExecutor(max_workers) as executor:
-        for batch in batched(locations, batch_size):
-            yield from executor.map(get_resource_info_or_empty, batch, chunksize=64)
+        yield from executor.map(get_resource_info_or_empty, locations, chunksize=64)
 
 
 def _scan_resource(
@@ -523,10 +519,9 @@ def scan_for_application_packages(
         assemble_packages(project=project, progress_logger=progress_logger)
 
 
-def add_resource_to_package(package_uid, resource, project, packages_by_uid=None):
+def add_resource_to_package(package_uid, resource, project):
     """
     Relate a DiscoveredPackage to `resource` from `project` using `package_uid`.
-    The packages are fetched once when a `packages_by_uid` mapping is provided.
 
     Skip resources flagged as ``ignored-pattern``.
     Add a ProjectMessage when the DiscoveredPackage could not be fetched using the
@@ -538,23 +533,14 @@ def add_resource_to_package(package_uid, resource, project, packages_by_uid=None
     if resource.status == flag.IGNORED_PATTERN:
         return
 
-    if packages_by_uid is None:
-        packages_by_uid = {}
-
-    package = packages_by_uid.get(package_uid)
-    if not package:
-        try:
-            package = project.discoveredpackages.get(package_uid=package_uid)
-        except ObjectDoesNotExist as error:
-            details = {"package_uid": str(package_uid)}
-            project.add_error(
-                error,
-                model="assemble_package",
-                details=details,
-                object_instance=resource,
-            )
-            return
-        packages_by_uid[package_uid] = package
+    try:
+        package = project.discoveredpackages.only("pk").get(package_uid=package_uid)
+    except ObjectDoesNotExist as error:
+        details = {"package_uid": str(package_uid)}
+        project.add_error(
+            error, model="assemble_package", details=details, object_instance=resource
+        )
+        return
 
     resource.discovered_packages.add(package)
 
@@ -676,7 +662,6 @@ def assemble_package(resource, project, processed_paths):
     resources.
     """
     logger.debug(f"  Processing: {resource.path}")
-    package_adder = partial(add_resource_to_package, packages_by_uid={})
 
     for mapping in resource.package_data:
         package_data = packagedcode_models.PackageData.from_dict(mapping=mapping)
@@ -689,7 +674,7 @@ def assemble_package(resource, project, processed_paths):
             package_data=package_data,
             resource=resource,
             codebase=project,
-            package_adder=package_adder,
+            package_adder=add_resource_to_package,
         )
 
         for item in extracted_items:

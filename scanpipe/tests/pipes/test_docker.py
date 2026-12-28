@@ -417,19 +417,6 @@ class ScanPipeDockerPipesTest(TestCase):
         curl1.refresh_from_db()
         self.assertEqual("", curl1.status)
 
-    def test_scanpipe_pipes_docker_get_layer_resources_by_rootfs_path(self):
-        project = make_project()
-        curl = make_resource_file(project, "img/layer1/curl", rootfs_path="/curl")
-        git = make_resource_file(project, "img/layer1/git", rootfs_path="/git")
-        make_resource_file(project, "img/layer2/git", rootfs_path="/git")
-        layer = SimpleNamespace(layer_id="layer1")
-
-        with self.assertNumQueries(3):
-            layer_resources = docker.get_layer_resources_by_rootfs_path(
-                project, layer, ["/curl", "/git", "/missing", "/git"], batch_size=1
-            )
-        self.assertEqual({"/curl": [curl], "/git": [git]}, layer_resources)
-
     def test_scanpipe_pipes_docker_create_codebase_resources(self):
         project = make_project()
         layer_location = project.codebase_path / "img" / "layer1"
@@ -444,7 +431,7 @@ class ScanPipeDockerPipesTest(TestCase):
             image_id="image1", extracted_location="img", layers=[layer]
         )
 
-        docker.create_codebase_resources(project, image)
+        docker.create_codebase_resources(project, image, batch_size=1)
 
         tag = "img-image1-layer-01-ed7002"
         expected = [

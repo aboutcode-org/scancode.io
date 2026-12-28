@@ -702,25 +702,6 @@ class ScanPipeScancodePipesTest(TestCase):
             self.assertEqual(expected, list(scancode.get_resources_info(locations)))
 
     @mock.patch("scanpipe.pipes.scancode.get_resource_info")
-    def test_scanpipe_pipes_scancode_get_resources_info_in_batches(self, mock_get_info):
-        mock_get_info.return_value = {"type": "file"}
-        locations = iter(["file.txt"] * 25)
-
-        with (
-            mock.patch("scanpipe.pipes.scancode.get_max_workers", return_value=2),
-            mock.patch(
-                "scanpipe.pipes.scancode.futures.ProcessPoolExecutor",
-                futures.ThreadPoolExecutor,
-            ),
-        ):
-            resources_info = scancode.get_resources_info(locations, batch_size=10)
-            self.assertEqual({"type": "file"}, next(resources_info))
-            resources_info.close()
-
-        # Only the first batch was consumed.
-        self.assertEqual(15, len(list(locations)))
-
-    @mock.patch("scanpipe.pipes.scancode.get_resource_info")
     def test_scanpipe_pipes_scancode_get_resource_info_or_empty(self, mock_get_info):
         mock_get_info.side_effect = PermissionError("Permission denied")
         self.assertEqual({}, scancode.get_resource_info_or_empty("file.txt"))
@@ -740,7 +721,7 @@ class ScanPipeScancodePipesTest(TestCase):
         resource = project.codebaseresources.get(name="package.json")
 
         # This assembly should not trigger that many queries.
-        with self.assertNumQueries(12):
+        with self.assertNumQueries(13):
             scancode.assemble_package(resource, project, processed_paths)
 
         self.assertEqual(1, project.discoveredpackages.count())

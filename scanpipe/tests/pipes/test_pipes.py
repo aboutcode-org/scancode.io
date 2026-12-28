@@ -628,27 +628,6 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         scancode.add_resource_to_package(package1.package_uid, resource1, project1)
         self.assertEqual(len(resource1.for_packages), 1)
 
-    def test_scanpipe_add_resource_to_package_fetches_package_once(self):
-        project = make_project()
-        resource1 = make_resource_file(project, path="file1.txt")
-        resource2 = make_resource_file(project, path="file2.txt")
-        package = pipes.update_or_create_package(project, package_data1)
-        packages_by_uid = {}
-
-        scancode.add_resource_to_package(
-            package.package_uid, resource1, project, packages_by_uid
-        )
-        self.assertEqual({package.package_uid: package}, packages_by_uid)
-
-        # BEGIN, INSERT, COMMIT
-        with self.assertNumQueries(3):
-            scancode.add_resource_to_package(
-                package.package_uid, resource2, project, packages_by_uid
-            )
-        self.assertQuerySetEqual(
-            [resource1, resource2], package.codebase_resources.all()
-        )
-
     def test_scanpipe_add_resource_to_package_ignored_pattern(self):
         project1 = Project.objects.create(name="Analysis")
         ignored_resource = make_resource_file(
