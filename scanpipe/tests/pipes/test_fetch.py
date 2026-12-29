@@ -599,9 +599,9 @@ class ScanPipeFetchPipesTest(TestCase):
 
     @staticmethod
     def make_submodule_repo(
-            work_directory,
-            submodules=(),
-            origin_url="https://github.com/example/repo.git",
+        work_directory,
+        submodules=(),
+        origin_url="https://github.com/example/repo.git",
     ):
         """Create a local Git repo with .gitmodules and gitlink entries."""
         work_directory = Path(work_directory)
@@ -640,22 +640,20 @@ class ScanPipeFetchPipesTest(TestCase):
                 gitlab_sha = gitlab_repo.head.commit.hexsha
 
             with self.make_submodule_repo(
-                    work_dir,
-                    submodules=[
-                        ("sub", "sub", "https://github.com/example/sub.git", sub_sha),
-                        (
-                                "gitlab",
-                                "gitlab",
-                                "https://gitlab.com/libeigen/eigen",
-                                gitlab_sha,
-                        ),
-                    ],
+                work_dir,
+                submodules=[
+                    ("sub", "sub", "https://github.com/example/sub.git", sub_sha),
+                    (
+                        "gitlab",
+                        "gitlab",
+                        "https://gitlab.com/libeigen/eigen",
+                        gitlab_sha,
+                    ),
+                ],
             ) as repo:
                 with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
                     fetch.fetch_git_submodules(repo=repo)
-                gitlab_url = repo.config_reader().get_value(
-                    'submodule "gitlab"', "url"
-                )
+                gitlab_url = repo.config_reader().get_value('submodule "gitlab"', "url")
 
         self.assertEqual("https://gitlab.com/libeigen/eigen.git", gitlab_url)
         logged = "\n".join(logs.output)
@@ -678,9 +676,9 @@ class ScanPipeFetchPipesTest(TestCase):
                 sibling_sha = sibling_repo.head.commit.hexsha
 
             with self.make_submodule_repo(
-                    work_dir,
-                    origin_url="https://github.com/example/main.git",
-                    submodules=[("sibling", "sibling", "../sibling.git", sibling_sha)],
+                work_dir,
+                origin_url="https://github.com/example/main.git",
+                submodules=[("sibling", "sibling", "../sibling.git", sibling_sha)],
             ) as repo:
                 fetch.fetch_git_submodules(repo=repo)
                 resolved = fetch.get_resolved_submodules(repo)
@@ -689,7 +687,7 @@ class ScanPipeFetchPipesTest(TestCase):
 
     @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
     def test_scanpipe_pipes_fetch_git_submodules_rejects_unsafe_url(
-            self, mock_getaddrinfo
+        self, mock_getaddrinfo
     ):
         def getaddrinfo(host, *args, **kwargs):
             if host in ("internal.host", "127.0.0.1"):
@@ -708,11 +706,11 @@ class ScanPipeFetchPipesTest(TestCase):
             with self.subTest(unsafe_url=unsafe_url):
                 with tempfile.TemporaryDirectory() as temp_dir:
                     with self.make_submodule_repo(
-                            temp_dir,
-                            submodules=[
-                                ("safe", "safe", "https://github.com/example/safe.git"),
-                                ("unsafe", "unsafe", unsafe_url),
-                            ],
+                        temp_dir,
+                        submodules=[
+                            ("safe", "safe", "https://github.com/example/safe.git"),
+                            ("unsafe", "unsafe", unsafe_url),
+                        ],
                     ) as repo:
                         with self.assertRaises(ValueError) as cm:
                             fetch.fetch_git_submodules(repo=repo)
@@ -725,7 +723,7 @@ class ScanPipeFetchPipesTest(TestCase):
 
     @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
     def test_scanpipe_pipes_fetch_git_submodules_nested_and_max_count(
-            self, mock_getaddrinfo
+        self, mock_getaddrinfo
     ):
         mock_getaddrinfo.return_value = self.make_addrinfo("140.82.121.4")
 
@@ -734,20 +732,20 @@ class ScanPipeFetchPipesTest(TestCase):
             with self.make_submodule_repo(work_dir / "sub1" / "nested") as nested_repo:
                 nested_sha = nested_repo.head.commit.hexsha
             with self.make_submodule_repo(
-                    work_dir / "sub1",
-                    origin_url="https://github.com/example/sub1.git",
-                    submodules=[("nested", "nested", "../nested.git", nested_sha)],
+                work_dir / "sub1",
+                origin_url="https://github.com/example/sub1.git",
+                submodules=[("nested", "nested", "../nested.git", nested_sha)],
             ) as sub1_repo:
                 sub1_sha = sub1_repo.head.commit.hexsha
             with self.make_submodule_repo(work_dir / "sub2") as sub2_repo:
                 sub2_sha = sub2_repo.head.commit.hexsha
 
             with self.make_submodule_repo(
-                    work_dir,
-                    submodules=[
-                        ("sub1", "sub1", "https://github.com/example/sub1.git", sub1_sha),
-                        ("sub2", "sub2", "https://github.com/example/sub2.git", sub2_sha),
-                    ],
+                work_dir,
+                submodules=[
+                    ("sub1", "sub1", "https://github.com/example/sub1.git", sub1_sha),
+                    ("sub2", "sub2", "https://github.com/example/sub2.git", sub2_sha),
+                ],
             ) as repo:
                 with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
                     fetch.fetch_git_submodules(repo=repo)
@@ -775,9 +773,9 @@ class ScanPipeFetchPipesTest(TestCase):
             with self.make_submodule_repo(work_dir / "sub" / "nested") as nested_repo:
                 nested_sha = nested_repo.head.commit.hexsha
             with self.make_submodule_repo(
-                    work_dir / "sub",
-                    origin_url="https://github.com/example/sub.git",
-                    submodules=[("nested", "nested", "../nested.git", nested_sha)],
+                work_dir / "sub",
+                origin_url="https://github.com/example/sub.git",
+                submodules=[("nested", "nested", "../nested.git", nested_sha)],
             ) as sub_repo:
                 sub_sha = sub_repo.head.commit.hexsha
 
