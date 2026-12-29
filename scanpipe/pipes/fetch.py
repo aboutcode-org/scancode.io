@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import tempfile
 from collections import namedtuple
@@ -88,19 +89,16 @@ REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 UNSAFE_URL_CHARS_RE = re.compile(r"[\x00-\x20\x7f\\]")
 
 # Maximum number of Git submodules fetched per repository fetch
-GIT_SUBMODULE_MAX_COUNT = 25
+GIT_SUBMODULE_MAX_COUNT = 200
 
 # Maximum number of nesting levels of Git submodules
-GIT_SUBMODULE_MAX_DEPTH = 5
+GIT_SUBMODULE_MAX_DEPTH = 25
 
 # Git config entries restricting the transports available when fetching using Git
 SUBMODULE_GIT_CONFIG = {
+    "protocol.allow": "never",
     "protocol.http.allow": "always",
     "protocol.https.allow": "always",
-    "protocol.git.allow": "never",
-    "protocol.ssh.allow": "never",
-    "protocol.file.allow": "never",
-    "protocol.ext.allow": "never",
 }
 
 
@@ -746,56 +744,77 @@ def get_resolved_submodules(repo):
     return submodules
 
 
-def fetch_git_submodules(repo, depth, remaining):
+def fetch_git_submodules(repo):
     """
-    Fetch the Git submodules of repo at the provided nesting depth, using
-    and returning the number of submodules remaining before the count limit.
+    Fetch the Git submodules of repo, including the nested ones and
+    raise a ValueError when the GIT_SUBMODULE_MAX_COUNT or GIT_SUBMODULE_MAX_DEPTH
+    limits are exceeded, or when a submodule URL is not a public HTTP(S) URL
     """
-    working_tree_dir = Path(repo.working_tree_dir)
-    if not list(repo.submodules):
-        return remaining
+    submodule_count = 0
+    pending_repos = [(repo, 1)]
 
-    if depth > GIT_SUBMODULE_MAX_DEPTH:
-        raise ValueError(
-            f"More than {GIT_SUBMODULE_MAX_DEPTH} levels of nested Git submodules "
-            f"in {working_tree_dir}"
-        )
+    while pending_repos:
+        current_repo, depth = pending_repos.pop()
+        if not current_repo.submodules:
+            continue
 
-    with repo.git.custom_environment(GIT_TERMINAL_PROMPT="0"):
-        repo.git.submodule("init")
+        working_tree_dir = Path(current_repo.working_tree_dir)
+        if depth > GIT_SUBMODULE_MAX_DEPTH:
+            raise ValueError(
+                f"More than {GIT_SUBMODULE_MAX_DEPTH} levels of nested Git submodules "
+                f"in {working_tree_dir}"
+            )
 
-    submodules = get_resolved_submodules(repo)
-    if len(submodules) > remaining:
-        raise ValueError(
-            f"More than {GIT_SUBMODULE_MAX_COUNT} Git submodules in {working_tree_dir}"
-        )
+        with current_repo.git.custom_environment(GIT_TERMINAL_PROMPT="0"):
+            current_repo.git.submodule("init")
 
-    environments = []
-    for submodule, url in submodules:
-        git_environment = get_git_environment(url, extra_config=SUBMODULE_GIT_CONFIG)
-        environments.append((submodule, url, git_environment))
-
-    for submodule, url, git_environment in environments:
-        if remaining <= 0:
+        submodules = get_resolved_submodules(current_repo)
+        submodule_count += len(submodules)
+        if submodule_count > GIT_SUBMODULE_MAX_COUNT:
             raise ValueError(
                 f"More than {GIT_SUBMODULE_MAX_COUNT} Git submodules "
                 f"in {working_tree_dir}"
             )
-        remaining -= 1
 
-        logger.info(
-            f'Fetching Git submodule "{submodule.path}" from {remove_url_secrets(url)}'
-        )
-        with repo.git.custom_environment(**git_environment):
-            repo.git.submodule(
-                "update", "--init", "--depth", "1", "--checkout", "--", submodule.path
+        environments = []
+        for submodule, url in submodules:
+            try:
+                git_environment = get_git_environment(
+                    url, extra_config=SUBMODULE_GIT_CONFIG
+                )
+            except ValueError as e:
+                raise ValueError(
+                    f"Unsafe URL: {redact_url(url)}, "
+                    f'Cannot fetch Git submodule "{submodule.path}": {e}. '
+                    "Only http:// and https:// URLs to public hosts are supported."
+                ) from e
+
+            environments.append((submodule, url, git_environment))
+
+        for submodule, url, git_environment in environments:
+            # GitLab redirects a clone URL without the ".git" suffix, and the
+            # redirects are not followed.
+            if not url.endswith(".git"):
+                url = url if url.endswith(".git") else f"{url}.git"
+                current_repo.git.config(f"submodule.{submodule.name}.url", url)
+
+            logger.info(
+                f'Fetching Git submodule "{submodule.path}" from '
+                f"{remove_url_secrets(url)}"
             )
+            with current_repo.git.custom_environment(**git_environment):
+                current_repo.git.submodule(
+                    "update",
+                    "--init",
+                    "--depth",
+                    "1",
+                    "--checkout",
+                    "--",
+                    submodule.path,
+                )
 
-        submodule_repo = git.Repo(working_tree_dir / submodule.path)
-        remaining = fetch_git_submodules(
-            repo=submodule_repo, depth=depth + 1, remaining=remaining
-        )
-    return remaining
+            submodule_repo = git.Repo(working_tree_dir / submodule.path)
+            pending_repos.append((submodule_repo, depth + 1))
 
 
 def fetch_git_repo(url, to=None, fetch_submodules=False):
@@ -810,14 +829,16 @@ def fetch_git_repo(url, to=None, fetch_submodules=False):
     # GitLab redirects a clone URL without the ".git" suffix, and the redirects are
     # not followed.
     clone_url = url if url.endswith(".git") else f"{url}.git"
-    repo = git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
-
-    if fetch_submodules:
-        fetch_git_submodules(
-            repo=repo,
-            depth=1,
-            remaining=GIT_SUBMODULE_MAX_COUNT,
-        )
+    repo = None
+    try:
+        repo = git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
+        if fetch_submodules:
+            fetch_git_submodules(repo=repo)
+    except (ValueError, git.GitError):
+        if repo is not None:
+            repo.close()
+        shutil.rmtree(to_path, ignore_errors=True)
+        raise
 
     return Download(
         uri=url,
