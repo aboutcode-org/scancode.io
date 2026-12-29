@@ -105,7 +105,7 @@ class ScanPipeVulnerableCodeTest(TestCase):
             django_5_0.affected_by_vulnerabilities,
         )
         self.assertEqual(
-            "1 discovered packages updated with vulnerability data.", buffer.getvalue()
+            "1 vulnerable out of 1 discovered packages checked.", buffer.getvalue()
         )
 
         fetch_vulnerabilities(packages=[django_5_0], ignore_set={"PYSEC-2024-28"})
@@ -358,6 +358,28 @@ class ScanPipeVulnerableCodeTest(TestCase):
         with self.assertRaisesMessage(VulnerableCodeError, "pkg:deb/debian/other@5.0"):
             get_vulnerabilities_by_plain_purl(plain_purls, chunk_size=10)
 
+    @mock.patch("scanpipe.pipes.vulnerablecode.bulk_search_by_purl")
+    def test_scanpipe_pipes_vulnerablecode_get_vulnerabilities_merges_fixes(
+        self, mock_search_by_purl
+    ):
+        plain_purl = "pkg:deb/debian/bash@5.0"
+        variants = [
+            make_package_data(f"{plain_purl}?distro=sid", ["ID-1"]),
+            make_package_data(f"{plain_purl}?distro=trixie", ["ID-1"]),
+            make_package_data(f"{plain_purl}?distro=bookworm", ["ID-1"]),
+        ]
+        trixie_fix = "pkg:deb/debian/bash@5.1?distro=trixie"
+        bookworm_fix = "pkg:deb/debian/bash@5.0.1?distro=bookworm"
+        fixes = [None, [trixie_fix], [trixie_fix, bookworm_fix]]
+        for variant, fixed_by_packages in zip(variants, fixes, strict=True):
+            vulnerability = variant["affected_by_vulnerabilities"][0]
+            vulnerability["fixed_by_packages"] = fixed_by_packages
+        mock_search_by_purl.return_value = variants
+
+        vulnerabilities = get_vulnerabilities_by_plain_purl([plain_purl], chunk_size=10)
+        vulnerability = vulnerabilities[plain_purl][0]
+        self.assertEqual([trixie_fix, bookworm_fix], vulnerability["fixed_by_packages"])
+
     @mock.patch("scanpipe.pipes.vulnerablecode.session.request")
     @mock.patch(
         "scanpipe.pipes.vulnerablecode.bulk_search_by_purl", side_effect=search_test_api
@@ -540,5 +562,5 @@ class ScanPipeVulnerableCodeTest(TestCase):
         self.assertEqual([], ignored.affected_by_vulnerabilities)
         self.assertEqual(stale_vulnerabilities, unknown.affected_by_vulnerabilities)
         self.assertEqual(
-            "2 discovered packages updated with vulnerability data.", buffer.getvalue()
+            "1 vulnerable out of 3 discovered packages checked.", buffer.getvalue()
         )

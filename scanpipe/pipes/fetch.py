@@ -820,9 +820,13 @@ def fetch_git_repo(url, to=None, fetch_submodules=False):
     """Fetch provided git `url` as a clone and return a `Download` object."""
     git_env = get_git_environment(url)
 
-    download_directory = to or tempfile.mkdtemp()
     url = url.rstrip("/")
     filename = url.split("/")[-1]
+    # GitPython expands the environment variables in the path of the clone.
+    if "$" in filename:
+        raise ValueError('The "$" character is not supported in a Git repository name.')
+
+    download_directory = to or tempfile.mkdtemp()
     to_path = Path(download_directory) / filename
 
     clone_url = get_git_clone_url(url)

@@ -894,6 +894,26 @@ class ScanPipeModelsTest(TestCase):
             expected_index_from_env, self.project1.get_license_policy_index()
         )
 
+    def test_scanpipe_models_license_policies_enabled_invalid_policies(self):
+        policies_file = self.project1.input_path / "policies.yml"
+        policies_file.write_text(
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error\n"
+        )
+
+        # The scan results are saved, without a compliance alert.
+        resource = make_resource_file(self.project1, path="file")
+        resource.set_scan_results({"detected_license_expression": "gpl-3.0 AND mit"})
+        resource.refresh_from_db()
+        self.assertEqual("gpl-3.0 AND mit", resource.detected_license_expression)
+        self.assertEqual("", resource.compliance_alert)
+
+        # The error is reported once, also for another instance of the project.
+        project = Project.objects.get(uuid=self.project1.uuid)
+        self.assertFalse(project.license_policies_enabled)
+        message = project.projectmessages.get()
+        self.assertEqual("error", message.severity)
+        self.assertIn("Invalid compliance_alert", message.description)
+
     def test_scanpipe_models_license_policies_enabled(self):
         resource1 = make_resource_file(self.project1, path="example")
         package1 = make_package(self.project1, "pkg:type/a")
@@ -959,7 +979,8 @@ class ScanPipeModelsTest(TestCase):
                 "GHSA-vm8q-m57g-pff3",
             ],
         }
-        self.assertEqual(expected, self.project1.get_env())
+        with self.assertNoLogs("scanpipe.models", level="INFO"):
+            self.assertEqual(expected, self.project1.get_env())
 
         config = {"ignored_patterns": None}
         self.project1.settings = config
@@ -2307,6 +2328,16 @@ class ScanPipeModelsTest(TestCase):
         ]
         self.assertEqual(expected, [resource.path for resource in children])
 
+    def test_scanpipe_codebase_resource_children_of_file(self):
+        file = make_resource_file(self.project1, path="file.txt")
+        symlink = make_resource_file(self.project1, path="link")
+        symlink.update(type=CodebaseResource.Type.SYMLINK)
+
+        with self.assertNumQueries(0):
+            self.assertEqual([], list(file.children()))
+            self.assertEqual([], list(file.walk()))
+            self.assertEqual([], list(symlink.children()))
+
     def test_scanpipe_codebase_resource_add_package(self):
         resource = CodebaseResource.objects.create(project=self.project1, path="file")
         package = DiscoveredPackage.create_from_data(self.project1, package_data1)
@@ -2428,6 +2459,38 @@ class ScanPipeModelsTest(TestCase):
         make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c2")
         direct_packages = project_packages_qs.direct_packages()
         self.assertEqual([a, c, z], list(direct_packages))
+
+    def test_scanpipe_discovered_package_queryset_root_packages_cycles(self):
+        project = make_project("project")
+        a, b, c, d, e, f, g, h, z = (
+            make_package(project, f"pkg:type/{name}") for name in "abcdefghz"
+        )
+        dependencies = [
+            # B <-> C -> A, A does not lead to the cycle
+            (b, c),
+            (c, b),
+            (c, a),
+            # D -> D
+            (d, d),
+            # Project -> F <-> E, reached from the Project
+            (None, f),
+            (f, e),
+            (e, f),
+            # Z -> G <-> H, reached from a root package
+            (z, g),
+            (g, h),
+            (h, g),
+        ]
+        for parent, child in dependencies:
+            make_dependency(project, for_package=parent, resolved_to_package=child)
+
+        packages_qs = project.discoveredpackages.order_by("name")
+        self.assertEqual([b, d, z], list(packages_qs.root_packages()))
+        self.assertEqual([b, d, f, z], list(packages_qs.direct_packages()))
+
+        # A -> B, A is now part of the cycle
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        self.assertEqual([a, d, z], list(packages_qs.root_packages()))
 
     @skipIf(sys.platform != "linux", "Ordering differs on macOS.")
     def test_scanpipe_codebase_resource_model_walk_method(self):

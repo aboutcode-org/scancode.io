@@ -24,6 +24,7 @@ import io
 import json
 import shutil
 import uuid
+from itertools import pairwise
 from pathlib import Path
 from unittest import mock
 
@@ -61,6 +62,7 @@ from scanpipe.tests import package_data2
 from scanpipe.views import CodebaseResourceDetailsView
 from scanpipe.views import ProjectActionView
 from scanpipe.views import ProjectCodebasePanelView
+from scanpipe.views import ProjectDependencyTreeView
 from scanpipe.views import ProjectDetailView
 from scanpipe.views import is_file_in_directory
 
@@ -804,11 +806,9 @@ class ScanPipeViewsTest(TestCase):
         expected = ["Dir", "Zdir", "a", "z", "a.txt", "z.txt"]
         self.assertEqual(expected, [path.name for path in codebase_root])
 
-    @mock.patch.object(
-        Project, "license_policies_enabled", new_callable=mock.PropertyMock
-    )
+    @mock.patch.object(Project, "get_license_policy_index")
     def test_scanpipe_views_project_details_compliance_panel_availability(
-        self, mock_license_policies_enabled
+        self, mock_get_license_policy_index
     ):
         url = self.project1.get_absolute_url()
         make_package(
@@ -818,11 +818,11 @@ class ScanPipeViewsTest(TestCase):
         )
 
         expected_url = reverse("project_compliance_panel", args=[self.project1.slug])
-        mock_license_policies_enabled.return_value = False
+        mock_get_license_policy_index.return_value = {}
         response = self.client.get(url)
         self.assertNotContains(response, expected_url)
 
-        mock_license_policies_enabled.return_value = True
+        mock_get_license_policy_index.return_value = {"mit": {}}
         response = self.client.get(url)
         self.assertContains(response, expected_url)
 
@@ -1747,12 +1747,26 @@ class ScanPipeViewsTest(TestCase):
         # second visit of B.
         make_dependency(project, for_package=c, resolved_to_package=b)
         response = self.client.get(url)
-        self.assertNotIn("recursion_error", response.context)
         a_node = response.context["dependency_tree"]["children"][0]
         c_node = a_node["children"][0]["children"][0]
         self.assertEqual("pkg:type/c", c_node["name"])
         self.assertEqual(["pkg:type/b"], [node["name"] for node in c_node["children"]])
         self.assertTrue(c_node["children"][0]["is_repeated"])
+
+    def test_scanpipe_views_project_dependency_tree_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        children = response.context["dependency_tree"]["children"]
+        self.assertEqual(["pkg:type/a"], [node["name"] for node in children])
+        node_b = children[0]["children"][0]
+        self.assertEqual("pkg:type/b", node_b["name"])
 
     @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
     def test_scanpipe_views_project_dependency_tree_project_dependencies(
@@ -1835,6 +1849,49 @@ class ScanPipeViewsTest(TestCase):
         self.assertEqual(expected_repeated_node, level0_b["children"][0])
         self.assertContains(response, "listed above")
 
+    def test_scanpipe_views_project_dependency_tree_deep_dependencies(self):
+        project = make_project()
+        packages = [make_package(project, f"pkg:type/{index}") for index in range(1100)]
+        for package, child in pairwise(packages):
+            make_dependency(project, for_package=package, resolved_to_package=child)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        self.assertContains(self.client.get(url), "pkg:type/1099")
+
+        # Turn the chain into an isolated cycle
+        make_dependency(
+            project, for_package=packages[-1], resolved_to_package=packages[0]
+        )
+        self.assertContains(self.client.get(url), "pkg:type/1099")
+
+    @mock.patch.object(ProjectDependencyTreeView, "max_depth", 2)
+    def test_scanpipe_views_project_dependency_tree_max_depth(self):
+        project = make_project()
+        a, b, c, d, e = (make_package(project, f"pkg:type/{name}") for name in "abcde")
+        # Project -> A -> B -> C
+        # Project -> A -> D
+        # Project -> E -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=c)
+        make_dependency(project, for_package=a, resolved_to_package=d)
+        make_dependency(project, for_package=e, resolved_to_package=b)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        node_a, node_e = response.context["dependency_tree"]["children"]
+        node_b, node_d = node_a["children"]
+        self.assertTrue(node_b["is_continued"])
+        # No dependencies to continue with
+        self.assertNotIn("is_continued", node_d)
+        # B is cut once, on its first visit
+        self.assertTrue(node_e["children"][0]["is_repeated"])
+        self.assertNotIn("is_continued", node_e["children"][0])
+        (deeper_node,) = response.context["deeper_nodes"]
+        self.assertEqual("pkg:type/b", deeper_node["name"])
+        self.assertEqual("pkg:type/c", deeper_node["children"][0]["name"])
+        self.assertContains(response, "Deeper dependencies")
+        self.assertContains(response, "continued below")
+
     def test_scanpipe_policies_broken_policies_project_details(self):
         broken_policies = self.data / "policies" / "broken_policies.yml"
         project1 = make_project()
@@ -1844,6 +1901,23 @@ class ScanPipeViewsTest(TestCase):
         response = self.client.get(url)
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Policies file format error")
+
+    def test_scanpipe_views_invalid_compliance_alert_in_settings(self):
+        policies = (
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error"
+        )
+        project1 = make_project(settings={"policies": policies})
+
+        response = self.client.get(project1.get_absolute_url())
+        self.assertContains(response, "Invalid compliance_alert")
+        self.assertEqual(0, project1.projectmessages.count())
+
+        # The settings page stays available to fix the value.
+        response = self.client.get(reverse("project_settings", args=[project1.slug]))
+        self.assertContains(response, "compliance_alert: Error")
+
+        response = self.client.get(reverse("project_licenses", args=[project1.slug]))
+        self.assertEqual(200, response.status_code)
 
     def test_scanpipe_views_codebase_resource_details_get_matched_snippet_annotations(
         self,

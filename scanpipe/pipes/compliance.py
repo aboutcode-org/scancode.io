@@ -22,6 +22,8 @@
 
 from collections import defaultdict
 
+from django.db.models import Q
+
 from scanpipe.models import PACKAGE_URL_FIELDS
 from scanpipe.models import ComplianceAlertMixin
 from scanpipe.pipes import flag
@@ -51,7 +53,8 @@ def flag_compliance_files(project):
     qs = project.codebaseresources.no_status()
 
     for path, status in compliance_dirs.items():
-        qs.filter(rootfs_path__startswith=path).update(status=status)
+        lookups = Q(rootfs_path=path) | Q(rootfs_path__startswith=f"{path}/")
+        qs.filter(lookups).update(status=status)
 
 
 def analyze_compliance_licenses(project):

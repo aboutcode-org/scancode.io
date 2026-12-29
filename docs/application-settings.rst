@@ -144,6 +144,9 @@ To disable both multiprocessing and threading, use "-1"::
     Multiprocessing and threading are disabled by default on operating system
     where the multiprocessing start method is not "fork", such as on macOS.
 
+.. note::
+    The scan of the system packages always runs in at least one separate process.
+
 .. _scancodeio_settings_async:
 
 SCANCODEIO_ASYNC
@@ -234,7 +237,7 @@ A valid policies file is required to enable compliance-related features.
 
 - Licenses are referenced by the ``license_key``.
 - A Policy is defined with ``label`` and ``compliance_alert``.
-- The ``compliance_alert`` accepts 3 values: '' for an empty string, warning, and error.
+- The ``compliance_alert`` accepts the values listed in :ref:`policies`.
 
 .. note::
     When the policy feature is enabled, the ``compliance_alert`` values are
@@ -273,7 +276,8 @@ to provide some progress about pipeline run execution.
 Default: ``INFO``
 
 The ``DEBUG`` value can be provided to this setting to see all ScanCode.io debug
-messages to help track down configuration issues for example.
+messages, including the details of each processed file, package, and dependency, to
+help track down configuration issues for example.
 This mode can be enabled globally through the ``.env`` file::
 
     SCANCODEIO_LOG_LEVEL=DEBUG

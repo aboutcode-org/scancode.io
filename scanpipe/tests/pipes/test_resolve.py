@@ -184,10 +184,11 @@ class ScanPipeResolvePipesTest(TestCase):
     def test_scanpipe_pipes_resolve_get_packages_from_manifest(self):
         # ScanCode.io resolvers
         input_location = self.manifest_location / "Django-4.0.8-py3-none-any.whl.ABOUT"
-        packages = resolve.get_packages_from_manifest(
-            input_location=str(input_location),
-            package_registry=resolve.sbom_registry,
-        )
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            packages = resolve.get_packages_from_manifest(
+                input_location=str(input_location),
+                package_registry=resolve.sbom_registry,
+            )
         expected = {
             "filename": "Django-4.0.8-py3-none-any.whl",
             "download_url": "https://python.org/Django-4.0.8-py3-none-any.whl",
@@ -216,6 +217,9 @@ class ScanPipeResolvePipesTest(TestCase):
         mock_resolve.return_value = mock.Mock(packages=inspector_output["packages"])
 
         packages = resolve.resolve_pypi_packages("")
+        printer = mock_resolve.call_args.kwargs["printer"]
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            printer("Resolving pip")
         self.assertEqual(2, len(packages))
         package_data = packages[0]
         self.assertEqual("pip", package_data["name"])

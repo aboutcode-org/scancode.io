@@ -220,8 +220,9 @@ GitLab project in a subgroup, use the URL ending with ``.git``.
 .. note::
     Use an ``https://`` URL. The redirects are not followed, so an ``http://`` URL
     redirected to ``https://`` fails. SSH URLs (``git@github.com:...``, ``ssh://``),
-    unencrypted ``git://`` URLs, local paths, ``file://`` URLs, and repositories on a
-    private or internal network address are refused.
+    unencrypted ``git://`` URLs, local paths, ``file://`` URLs, repository names with a
+    ``$`` character, and repositories on a private or internal network address are
+    refused.
 
 The Git submodules declared in the repository ``.gitmodules`` file are not fetched by
 default. Enable the ``fetch_git_submodules`` project setting, documented in

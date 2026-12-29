@@ -33,6 +33,9 @@ from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import rootfs
 from scanpipe.pipes.rootfs import RootFs
+from scanpipe.tests import make_installed_packages
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeRootfsPipesTest(TestCase):
@@ -110,6 +113,49 @@ class ScanPipeRootfsPipesTest(TestCase):
         self.assertEqual("ignored-default-ignores", resource4.status)
         self.assertEqual("", resource5.status)
 
+    def test_scanpipe_pipes_rootfs_flag_ignorable_codebase_resources_segments(self):
+        project = make_project()
+        ignored_paths = [
+            "/app/.git",
+            "/app/.git/config",
+            "/app/cvs/Entries",
+            "/app/configure",
+            "/app/thumbs/a.png",
+            "/app/m4/a.txt",
+            "/app/hs_err_pid42.log",
+            "/_MTN",
+            "/app/spec/reports/a.xml",
+            "/root/.ssh/config",
+            "/app/System Volume Information/a.dat",
+        ]
+        kept_paths = [
+            "/app/.github/ci.yml",
+            "/app/Lib/py_compile.py",
+            "/app/missing_data.py",
+            "/app/configure.py",
+            "/app/mythumbs/a.png",
+            "/app/parse_hs_err_pid.py",
+            "/usr/bin/m4",
+            "/app/spec/reports_old/a.xml",
+        ]
+        for path in ignored_paths + kept_paths:
+            make_resource_file(project, path.lstrip("/"), rootfs_path=path)
+
+        rootfs.flag_ignorable_codebase_resources(project)
+        resources = project.codebaseresources
+        self.assertQuerySetEqual(
+            ignored_paths,
+            resources.status("ignored-default-ignores").values_list(
+                "rootfs_path", flat=True
+            ),
+            ordered=False,
+        )
+        self.assertQuerySetEqual(
+            kept_paths,
+            resources.no_status().values_list("rootfs_path", flat=True),
+            ordered=False,
+        )
+
     def test_scanpipe_pipes_rootfs_flag_data_files_with_no_clues(self):
         p1 = Project.objects.create(name="Analysis")
         resource1 = CodebaseResource.objects.create(
@@ -162,6 +208,26 @@ class ScanPipeRootfsPipesTest(TestCase):
         self.assertEqual("ignored-media-file", resource1.status)
         self.assertEqual("ignored-media-file", resource2.status)
         self.assertEqual("", resource3.status)
+
+    @mock.patch("scanpipe.pipes.scancode.get_max_workers")
+    @mock.patch("scanpipe.pipes.rootfs.plugin_package.get_installed_packages")
+    def test_scanpipe_pipes_rootfs_package_getter_processes(
+        self, mock_get_installed_packages, mock_get_max_workers
+    ):
+        package = PackageWithResources(type="deb", name="curl", version="1.0")
+        mock_get_installed_packages.return_value = [package]
+        mock_get_max_workers.return_value = 4
+
+        packages = list(rootfs.package_getter("/layer"))
+
+        self.assertEqual([("pkg:deb/curl@1.0", package)], packages)
+        mock_get_max_workers.assert_called_once_with(keep_available=0)
+        mock_get_installed_packages.assert_called_once_with("/layer", processes=4)
+
+        # Multiprocessing disabled in the settings
+        mock_get_max_workers.return_value = -1
+        list(rootfs.package_getter("/layer"))
+        mock_get_installed_packages.assert_called_with("/layer", processes=1)
 
     @mock.patch("scanpipe.pipes.rootfs.RootFs.get_installed_packages")
     def test_scanpipe_pipes_rootfs_scan_rootfs_for_system_packages(
@@ -220,3 +286,29 @@ class ScanPipeRootfsPipesTest(TestCase):
         self.assertEqual(0, package_qs.filter(namespace="ubuntu").count())
         # All namespaces updated to "debian" as the most common namespace
         self.assertEqual(4, package_qs.filter(namespace="debian").count())
+
+    @mock.patch("scanpipe.pipes.rootfs.RootFs.get_installed_packages")
+    def test_scanpipe_pipes_rootfs_scan_rootfs_for_system_packages_progress(
+        self, mock_get_installed_packages
+    ):
+        project = make_project()
+        rootfs_instance = RootFs(location="")
+        rootfs_instance.distro = Distro(identifier="debian")
+        resource = make_resource_file(project, "bin/curl", rootfs_path="/bin/curl")
+        installed_packages = make_installed_packages(["bin/curl", "bin/missing"])
+        mock_get_installed_packages.return_value = iter(installed_packages)
+        progress_logger = mock.Mock()
+
+        with self.assertLogs("scanpipe.pipes", level="INFO") as logs:
+            rootfs.scan_rootfs_for_system_packages(
+                project, rootfs_instance, progress_logger
+            )
+
+        self.assertEqual(["INFO:scanpipe.pipes.rootfs:rootfs location: "], logs.output)
+        self.assertEqual(20, project.discoveredpackages.count())
+        curl_package = project.discoveredpackages.get(name="curl")
+        self.assertEqual(["/bin/missing"], curl_package.missing_resources)
+        self.assertEqual([resource], list(curl_package.codebase_resources.all()))
+        self.assertEqual(10, progress_logger.call_count)
+        first_message = progress_logger.call_args_list[0].args[0]
+        self.assertTrue(first_message.startswith("Progress: 10% (2/20)"))

@@ -1025,7 +1025,7 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         if not config_file:
             return
 
-        logger.info(f"Loading env from {config_file.relative_to(self.work_path)}")
+        logger.debug(f"Loading env from {config_file.relative_to(self.work_path)}")
         try:
             return saneyaml.load(config_file.read_text())
         except (saneyaml.YAMLError, Exception):
@@ -1709,8 +1709,19 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
 
     @cached_property
     def license_policy_index(self):
-        """Return the cached license policy index for this project instance."""
-        return self.get_license_policy_index()
+        """Return the cached license policy index, empty if the policies are invalid."""
+        try:
+            return self.get_license_policy_index()
+        except ValidationError as error:
+            description = (
+                f"Compliance alerts not computed, invalid policies: "
+                f"{' '.join(error.messages)} "
+                f"Fix the policies, reset the project, and run its pipelines again."
+            )
+
+        if not self.projectmessages.filter(description=description).exists():
+            self.add_error(description)
+        return {}
 
     @property
     def license_policies_enabled(self):
@@ -3023,6 +3034,13 @@ class CodebaseResource(
             models.Index(fields=["is_binary"]),
             models.Index(fields=["is_text"]),
             models.Index(fields=["project", "parent_path"]),
+            models.Index(fields=["project", "rootfs_path"]),
+            # The default operator class cannot serve the path__startswith lookups.
+            models.Index(
+                name="scanpipe_res_path_prefix_idx",
+                fields=["project", "path"],
+                opclasses=["uuid_ops", "varchar_pattern_ops"],
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -3195,6 +3213,9 @@ class CodebaseResource(
         `codebase` is not used in this context but required for compatibility
         with the commoncode.resource.VirtualCodebase class API.
         """
+        if self.is_file or self.is_symlink:
+            return self.project.codebaseresources.none()
+
         exactly_one_sub_directory = "[^/]+$"
         escaped_path = re.escape(self.path)
         children_regex = rf"^{escaped_path}/{exactly_one_sub_directory}"
@@ -3447,10 +3468,10 @@ class VulnerabilityQuerySetMixin:
     def vulnerable(self):
         return self.filter(~Q(**{f"{self.AFFECTED_BY_FIELD}__in": EMPTY_VALUES}))
 
-    def vulnerable_ordered(self):
+    def vulnerable_ordered(self, extra=None):
         return (
             self.vulnerable()
-            .only_package_url_fields(extra=[self.AFFECTED_BY_FIELD])
+            .only_package_url_fields(extra=[self.AFFECTED_BY_FIELD, *(extra or [])])
             .order_by_package_url()
         )
 
@@ -3506,6 +3527,26 @@ class VulnerabilityQuerySetMixin:
         return vulnerabilities
 
 
+def get_unreached_ids(start_ids, children_ids):
+    """Return the ``start_ids`` that no previous one leads to through its children."""
+    unreached_ids = []
+    reached_ids = set()
+
+    for start_id in start_ids:
+        if start_id in reached_ids:
+            continue
+
+        unreached_ids.append(start_id)
+        ids_to_visit = [start_id]
+        while ids_to_visit:
+            current_id = ids_to_visit.pop()
+            if current_id not in reached_ids:
+                reached_ids.add(current_id)
+                ids_to_visit.extend(children_ids[current_id])
+
+    return unreached_ids
+
+
 class DiscoveredPackageQuerySet(
     VulnerabilityQuerySetMixin,
     PackageURLQuerySetMixin,
@@ -3551,20 +3592,47 @@ class DiscoveredPackageQuerySet(
         """
         return self.filter(resolved_from_dependencies__isnull=False)
 
+    def get_cycle_root_ids(self):
+        """
+        Return the id of the first package, by name, of each dependency cycle that
+        cannot be reached from the Project.
+        """
+        # The ``None`` parent is the Project: it leads to the packages without parent
+        # and to the targets of its own dependencies.
+        parent_and_package_ids = self.order_by("name", "id").values_list(
+            "resolved_from_dependencies__for_package", "id"
+        )
+        package_ids = []
+        children_ids = defaultdict(list)
+        for parent_id, package_id in parent_and_package_ids:
+            package_ids.append(package_id)
+            children_ids[parent_id].append(package_id)
+
+        _, *candidate_ids = get_unreached_ids([None, *package_ids], children_ids)
+        # A candidate can be reached from a later one: ``a`` in ``b <-> c -> a``.
+        return get_unreached_ids(reversed(candidate_ids), children_ids)
+
     def root_packages(self):
         """
         Return packages that are directly related to the Project.
-        Those packages are not used as part of a ``Dependency.resolved_to`` FK.
+        Those packages are not used as part of a ``Dependency.resolved_to`` FK, or are
+        the first one of a dependency cycle that is not reached otherwise.
+        The QuerySet must include all the packages of the Project.
         """
-        return self.filter(resolved_from_dependencies__isnull=True)
+        return self.filter(
+            Q(resolved_from_dependencies__isnull=True)
+            | Q(id__in=self.get_cycle_root_ids())
+        ).distinct()
 
     def direct_packages(self):
         """
         Return packages the Project depends on: the root packages, and the targets
         of the Project's own dependencies (no ``for_package``).
+        The QuerySet must include all the packages of the Project.
         """
         return self.filter(
-            resolved_from_dependencies__for_package__isnull=True
+            Q(resolved_from_dependencies__for_package__isnull=True)
+            | Q(id__in=self.get_cycle_root_ids())
         ).distinct()
 
 

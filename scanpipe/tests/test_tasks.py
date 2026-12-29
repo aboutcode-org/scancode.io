@@ -36,8 +36,14 @@ class ScanPipeTasksTest(TestCase):
         run = project.add_pipeline("do_nothing")
 
         mock_execute.return_value = 0, ""
-        tasks.execute_pipeline_task(run.pk)
+        with self.assertLogs("scanpipe.tasks", level="INFO") as logs:
+            tasks.execute_pipeline_task(run.pk)
         mock_execute.assert_called_once()
+        expected = (
+            f"INFO:scanpipe.tasks:Run[{run.pk}] "
+            f'Run pipeline: "do_nothing" on project: "my_project"'
+        )
+        self.assertEqual([expected], logs.output)
 
         run.refresh_from_db()
         self.assertEqual(0, run.task_exitcode)

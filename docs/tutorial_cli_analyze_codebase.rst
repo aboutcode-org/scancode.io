@@ -103,6 +103,8 @@ Instructions
 .. code-block:: console
 
     >> Start the scan_codebase pipeline execution...
+       INFO 2026-12-28 10:21:05.120 Pipeline [scan_codebase] starting
+       [...]
        INFO Scan 18 codebase resources with scan_for_package_data
        [...]
        scan_codebase successfully executed on project asgiref

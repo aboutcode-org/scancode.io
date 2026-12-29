@@ -1402,6 +1402,52 @@ class PipelinesIntegrationTest(TestCase):
         expected_file = self.data / "scancode" / "is-npm-1.0.0_scan_codebase.json"
         self.assertPipelineResultEqual(expected_file, result_file)
 
+    def test_scanpipe_scan_codebase_ignored_patterns_package_assembly(self):
+        project1 = make_project(settings={"ignored_patterns": ["*/readme.md"]})
+        input_location = self.data / "scancode" / "is-npm-1.0.0.tgz"
+        project1.copy_input_from(input_location)
+
+        run = project1.add_pipeline("scan_codebase")
+        pipeline = run.make_pipeline_instance()
+
+        exitcode, out = pipeline.execute()
+        self.assertEqual(0, exitcode, msg=out)
+
+        readme = project1.codebaseresources.get(name="readme.md")
+        self.assertEqual(flag.IGNORED_PATTERN, readme.status)
+        self.assertEqual([], readme.for_packages)
+
+        package = project1.discoveredpackages.get()
+        associated_resources = sorted(
+            package.codebase_resources.values_list("path", flat=True)
+        )
+        expected_resources = [
+            "is-npm-1.0.0.tgz-extract/package/index.js",
+            "is-npm-1.0.0.tgz-extract/package/package.json",
+        ]
+        self.assertEqual(expected_resources, associated_resources)
+
+    def test_scanpipe_inspect_packages_ignored_patterns_from_config_wheel(self):
+        project1 = make_project()
+        input_location = self.data / "scancode" / "daglib-0.6.0-py3-none-any.whl"
+        project1.copy_input_from(input_location)
+
+        config_file = project1.input_path / scanpipe_settings.CONFIG_FILE
+        config_file.write_text("ignored_patterns:\n  - '*/daglib/task.py'\n")
+
+        run = project1.add_pipeline("inspect_packages", selected_groups=[])
+        pipeline = run.make_pipeline_instance()
+
+        exitcode, out = pipeline.execute()
+        self.assertEqual(0, exitcode, msg=out)
+
+        ignored_task = project1.codebaseresources.get(name="task.py")
+        self.assertEqual(flag.IGNORED_PATTERN, ignored_task.status)
+        self.assertEqual([], ignored_task.for_packages)
+
+        dag_resource = project1.codebaseresources.get(name="dag.py")
+        self.assertEqual(1, len(dag_resource.for_packages))
+
     def test_scanpipe_scan_codebase_creates_top_level_paths(self):
         pipeline_name = "scan_codebase"
         project1 = make_project()
@@ -1691,6 +1737,10 @@ class PipelinesIntegrationTest(TestCase):
         expected_file = self.data / "docker" / "alpine_3_15_4_scan_codebase.json"
         self.assertPipelineResultEqual(expected_file, result_file)
 
+        run.refresh_from_db()
+        self.assertIn("Progress: 100% (510/510)", run.log)
+        self.assertIn("Collecting system packages from layer 1/1", run.log)
+
     def test_scanpipe_docker_pipeline_does_not_report_errors_for_broken_symlinks(self):
         pipeline_name = "analyze_docker_image"
         project1 = make_project()
@@ -1813,6 +1863,30 @@ class PipelinesIntegrationTest(TestCase):
         result_file = output.to_json(project1)
         expected_file = self.data / "rootfs" / "basic-rootfs_root_filesystems.json"
         self.assertPipelineResultEqual(expected_file, result_file)
+
+        run.refresh_from_db()
+        self.assertIn("Progress: 94% (16/17)", run.log)
+
+    @mock.patch("scanpipe.pipes.collect_and_create_codebase_resources")
+    def test_scanpipe_pipelines_codebase_resources_progress(self, mock_collect):
+        for pipeline_name in ["scan_codebase", "map_deploy_to_develop"]:
+            project1 = make_project()
+            run = project1.add_pipeline(pipeline_name)
+            pipeline = run.make_pipeline_instance()
+            pipeline.collect_and_create_codebase_resources()
+            mock_collect.assert_called_with(project1, progress_logger=pipeline.log)
+
+    @mock.patch("scanpipe.pipes.rootfs.scan_rootfs_for_system_packages")
+    def test_scanpipe_rootfs_pipeline_system_packages_progress(self, mock_scan_rootfs):
+        project1 = make_project()
+        run = project1.add_pipeline("analyze_root_filesystem_or_vm_image")
+        pipeline = run.make_pipeline_instance()
+        pipeline.root_filesystems = ["rootfs"]
+
+        pipeline.collect_and_create_system_packages()
+        mock_scan_rootfs.assert_called_once_with(
+            project1, "rootfs", progress_logger=pipeline.log
+        )
 
     def test_scanpipe_load_inventory_pipeline_integration(self):
         pipeline_name = "load_inventory"
