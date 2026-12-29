@@ -39,6 +39,7 @@ from packageurl import PackageURL
 from scanpipe import pipes
 from scanpipe.pipes import d2d
 from scanpipe.pipes import fetch
+from scanpipe.pipes import scancode
 from scanpipe.pipes.resolve import convert_spdx_expression
 
 REQUIRED_COMMANDS = ["nix-build", "nix-instantiate", "nix-store", "xz", "zstd"]
@@ -566,6 +567,8 @@ def copy_store_path(store_path, destination):
     directory or a single file, such as a source archive.
     """
     store_path = Path(store_path)
+    # The copy would write through the symlinks of a previously fetched source.
+    scancode.remove_extraction_symlinks(destination)
     destination.mkdir(parents=True, exist_ok=True)
 
     if store_path.is_dir():

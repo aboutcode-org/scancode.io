@@ -807,6 +807,127 @@ class ScanPipePipelinesTest(TestCase):
         self.assertEqual({"filename": "corrupted.tar.gz"}, project_error.details)
         self.assertEqual("", project_error.traceback)
 
+    def test_scanpipe_pipeline_class_extract_archive_symlinks_in_target(self):
+        project1 = make_project()
+        pipeline = project1.add_pipeline("do_nothing").make_pipeline_instance()
+        outside_dir = Path(tempfile.mkdtemp())
+        outside_file = outside_dir / "file.txt"
+        outside_file.write_text("original")
+        (outside_dir / "outside_link").symlink_to("file.txt")
+
+        archive_location = project1.input_path / "archive.zip"
+        with zipfile.ZipFile(archive_location, "w") as archive:
+            archive.writestr("file.txt", "from archive")
+
+        # The target contains a symlink
+        from_path = project1.codebase_path / "from"
+        from_path.mkdir()
+        (from_path / "file.txt").symlink_to(outside_file)
+        pipeline.extract_archive(archive_location, from_path)
+        self.assertEqual("from archive", (from_path / "file.txt").read_text())
+
+        # The target is a symlink
+        to_path = project1.codebase_path / "to"
+        to_path.symlink_to(outside_dir)
+        pipeline.extract_archive(archive_location, to_path)
+        self.assertEqual("from archive", (to_path / "file.txt").read_text())
+
+        self.assertEqual("original", outside_file.read_text())
+        self.assertTrue((outside_dir / "outside_link").is_symlink())
+        error1, error2 = project1.projectmessages.order_by("created_date")
+        expected = "1 symlink(s) removed before extraction."
+        self.assertEqual(expected, error1.description)
+        self.assertEqual({"resource_path": "from"}, error1.details)
+        self.assertEqual(expected, error2.description)
+        self.assertEqual({"resource_path": "to"}, error2.details)
+
+    def test_scanpipe_pipeline_class_extract_archives_symlinks_in_repository(self):
+        project1 = make_project()
+        pipeline = project1.add_pipeline("scan_codebase").make_pipeline_instance()
+        outside_dir = Path(tempfile.mkdtemp())
+        outside_file = outside_dir / "file.txt"
+        outside_file.write_text("original")
+
+        repository = project1.input_path / "repository.git"
+        repository.mkdir()
+        (repository / "link").symlink_to(outside_dir)
+        for name in ("link", "file", "directory", "missing", "folder"):
+            with zipfile.ZipFile(repository / f"{name}.zip", "w") as archive:
+                archive.writestr("file.txt", "from archive")
+                archive.writestr("directory/nested.txt", "from archive")
+
+        # The extraction directory is a symlink
+        (repository / "link.zip-extract").symlink_to(outside_dir)
+        # The extraction directory contains a symlink
+        (repository / "file.zip-extract").mkdir()
+        (repository / "file.zip-extract" / "file.txt").symlink_to(outside_file)
+        (repository / "file.zip-extract" / "a.zip-extract").symlink_to(outside_dir)
+        (repository / "directory.zip-extract").mkdir()
+        (repository / "directory.zip-extract" / "directory").symlink_to(outside_dir)
+        (repository / "missing.zip-extract").mkdir()
+        missing_link = repository / "missing.zip-extract" / "file.txt"
+        missing_link.symlink_to(outside_dir / "missing.txt")
+        # The extraction directory leads to a repository directory with a symlink
+        (repository / "folder").mkdir()
+        (repository / "folder" / "directory").symlink_to(outside_dir)
+        (repository / "folder.zip-extract").symlink_to("folder")
+
+        pipeline.copy_inputs_to_codebase_directory()
+        pipeline.extract_archives()
+
+        self.assertEqual([outside_file], list(outside_dir.rglob("*")))
+        self.assertEqual("original", outside_file.read_text())
+        codebase_repository = project1.codebase_path / "repository.git"
+        extracted_files = codebase_repository.glob("*-extract/directory/nested.txt")
+        self.assertEqual(5, len(list(extracted_files)))
+        self.assertTrue((codebase_repository / "link").is_symlink())
+        errors = project1.projectmessages.values_list("description", flat=True)
+        expected = [
+            "1 symlink(s) removed before extraction.",
+            "1 symlink(s) removed before extraction.",
+            "1 symlink(s) removed before extraction.",
+            "1 symlink(s) removed before extraction.",
+            "2 symlink(s) removed before extraction.",
+        ]
+        self.assertEqual(expected, sorted(errors))
+
+    def test_scanpipe_pipeline_class_extract_archives_symlink_target_change(self):
+        project1 = make_project()
+        pipeline = project1.add_pipeline("scan_codebase").make_pipeline_instance()
+        outside_dir = Path(tempfile.mkdtemp())
+
+        repository = project1.input_path / "repository.git"
+        deep_directory = repository / Path(*["deep"] * 30)
+        deep_directory.mkdir(parents=True)
+        (repository / "links").mkdir()
+        back_link = repository / "links" / "back"
+        back_link.symlink_to(
+            "../../../codebase" / deep_directory.relative_to(project1.input_path)
+        )
+        with zipfile.ZipFile(repository / "first.zip", "w") as archive:
+            archive.writestr("back/file.txt", "from archive")
+        first_link = repository / "first.zip-extract"
+        first_link.symlink_to("../../input/repository.git/links")
+
+        # Leads to the codebase until the extraction of the first archive replaces
+        # the first link, and to the outside directory afterwards.
+        (repository / "sub").mkdir()
+        with zipfile.ZipFile(repository / "sub" / "second.zip", "w") as archive:
+            archive.writestr("file.txt", "from archive")
+        second_link = repository / "sub" / "second.zip-extract"
+        parents = "../" * 30
+        second_link.symlink_to(f"../first.zip-extract/back/{parents}{outside_dir}")
+
+        pipeline.copy_inputs_to_codebase_directory()
+        pipeline.extract_archives()
+        self.assertEqual([], list(outside_dir.iterdir()))
+        codebase_repository = project1.codebase_path / "repository.git"
+        self.assertEqual(
+            ["file.txt"],
+            os.listdir(codebase_repository / "sub" / "second.zip-extract"),
+        )
+        self.assertFalse((codebase_repository / "first.zip-extract").is_symlink())
+
     def test_scanpipe_pipeline_class_extract_archives(self):
         project1 = make_project()
         run = project1.add_pipeline("do_nothing")

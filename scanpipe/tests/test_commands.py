@@ -443,6 +443,31 @@ class ScanPipeManagementCommandTest(TestCase):
             expected, sorted([path.name for path in project.codebase_path.iterdir()])
         )
 
+    def test_scanpipe_management_command_handle_copy_codebase_existing_symlinks(self):
+        project = make_project()
+        outside_dir = Path(tempfile.mkdtemp())
+        outside_file = outside_dir / "file.txt"
+        outside_file.write_text("original")
+
+        first_codebase = Path(tempfile.mkdtemp())
+        (first_codebase / "docs").symlink_to(outside_dir)
+        (first_codebase / "file.txt").symlink_to(outside_file)
+        (first_codebase / "other_link").symlink_to("file.txt")
+        commands.handle_copy_codebase(project, first_codebase)
+
+        second_codebase = Path(tempfile.mkdtemp())
+        (second_codebase / "docs").mkdir()
+        (second_codebase / "docs" / "file.txt").write_text("from second")
+        (second_codebase / "file.txt").write_text("from second")
+        commands.handle_copy_codebase(project, second_codebase)
+
+        self.assertEqual("original", outside_file.read_text())
+        codebase_path = project.codebase_path
+        self.assertEqual("from second", (codebase_path / "file.txt").read_text())
+        docs_file = codebase_path / "docs" / "file.txt"
+        self.assertEqual("from second", docs_file.read_text())
+        self.assertTrue((codebase_path / "other_link").is_symlink())
+
     def test_scanpipe_management_command_handle_copy_codebase_keeps_symlinks(self):
         project = make_project(name="my_project")
         copy_from = Path(tempfile.mkdtemp())

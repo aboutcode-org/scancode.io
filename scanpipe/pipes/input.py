@@ -49,12 +49,13 @@ def get_unique_filename(filename, dest_path):
     when needed.
     """
     destination_dir = Path(dest_path)
-    if not (destination_dir / filename).exists():
+    # A broken symlink does not exist, but a copy would create its target.
+    if not (destination_dir / filename).exists(follow_symlinks=False):
         return filename
 
     stem, suffix = Path(filename).stem, Path(filename).suffix
     counter = 1
-    while (destination_dir / f"{stem}_{counter}{suffix}").exists():
+    while (destination_dir / f"{stem}_{counter}{suffix}").exists(follow_symlinks=False):
         counter += 1
     return f"{stem}_{counter}{suffix}"
 
