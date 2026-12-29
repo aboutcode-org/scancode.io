@@ -78,6 +78,9 @@ class ScanPipeInputPipesTest(TestCase):
                 "LICENSE_2", input.get_unique_filename("LICENSE", dest_path)
             )
 
+            (dest_path / "broken").symlink_to(dest_path / "missing")
+            self.assertEqual("broken_1", input.get_unique_filename("broken", dest_path))
+
     def test_scanpipe_pipes_input_copy_input_directory_keeps_symlinks(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             source_dir = Path(tmp_dir) / "repository"

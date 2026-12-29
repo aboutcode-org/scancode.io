@@ -229,6 +229,11 @@ default. Enable the ``fetch_git_submodules`` project setting, documented in
 :ref:`project_configuration`, to also fetch those submodules, including nested ones,
 each as a shallow clone.
 
+The symlinks located in the extraction directory of an archive, such as
+``archive.zip-extract/``, are removed before the extraction, and reported as an error
+in the project messages. For the ``map_deploy_to_develop`` pipeline, this applies to
+the whole ``from/`` or ``to/`` directory an archive is extracted to.
+
 .. _inputs_authentication:
 
 Authentication

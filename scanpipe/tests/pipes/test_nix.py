@@ -484,6 +484,21 @@ class ScanPipeNixPipesTest(TestCase):
                 b"archive", (destination / "hello-2.12.3.tar.gz").read_bytes()
             )
 
+    def test_scanpipe_nix_copy_store_path_symlink_in_destination(self):
+        with tempfile.TemporaryDirectory() as temp_directory:
+            store_directory = Path(temp_directory) / "abc-source"
+            store_directory.mkdir()
+            (store_directory / "hello.c").write_text("from store")
+            outside_file = Path(temp_directory) / "outside"
+            outside_file.write_text("original")
+            destination = Path(temp_directory) / "codebase" / "from"
+            destination.mkdir(parents=True)
+            (destination / "hello.c").symlink_to(outside_file)
+
+            nix.copy_store_path(store_directory, destination)
+            self.assertEqual("original", outside_file.read_text())
+            self.assertEqual("from store", (destination / "hello.c").read_text())
+
     def test_scanpipe_nix_make_writable(self):
         with tempfile.TemporaryDirectory() as temp_directory:
             directory = Path(temp_directory)

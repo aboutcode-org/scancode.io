@@ -373,6 +373,12 @@ def handle_copy_codebase(project, copy_from, command=None):
     if command and command.verbosity > 0:
         msg = f"{copy_from} content copied in {project_codebase}"
         command.stdout.write(msg, command.style.SUCCESS)
+    # The copy would write through the symlinks of a previously copied codebase.
+    for path in Path(copy_from).rglob("*"):
+        destination = project_codebase / path.relative_to(copy_from)
+        if destination.is_symlink():
+            destination.unlink()
+
     # Copy the symlinks as symlinks, as their target can be any file of the server.
     shutil.copytree(
         src=copy_from, dst=project_codebase, symlinks=True, dirs_exist_ok=True

@@ -37,6 +37,7 @@ from django.db.models import Q
 
 from commoncode import fileutils
 from commoncode.resource import VirtualCodebase
+from extractcode import EXTRACT_SUFFIX
 from extractcode import api as extractcode_api
 from licensedcode.cache import populate_cache
 from licensedcode.detection import DetectionCategory
@@ -112,6 +113,30 @@ def get_max_workers(keep_available):
     return max_workers
 
 
+def remove_extraction_symlinks(target):
+    """
+    Remove the ``target`` extraction directory when it is a symlink, or all the
+    symlinks located in it. Return a dict with an error when a symlink is removed.
+
+    extractcode writes through the symlinks already in place, for example from a Git
+    repository: the archive content could be written anywhere on the server. The
+    symlinks are removed whatever their target, as it can change once the other
+    symlinks are removed or the other archives extracted.
+    """
+    target = Path(target)
+    if target.is_symlink():
+        symlinks = [target]
+    else:
+        symlinks = [path for path in target.rglob("*") if path.is_symlink()]
+
+    for symlink in symlinks:
+        symlink.unlink()
+
+    if not symlinks:
+        return {}
+    return {str(target): [f"{len(symlinks)} symlink(s) removed before extraction."]}
+
+
 def extract_archive(location, target):
     """
     Extract a single archive or compressed file at `location` to the `target`
@@ -121,7 +146,7 @@ def extract_archive(location, target):
 
     Wrapper of the `extractcode.api.extract_archive` function.
     """
-    errors = {}
+    errors = remove_extraction_symlinks(target)
 
     for event in extractcode_api.extract_archive(location, target):
         if event.done and event.errors:
@@ -151,6 +176,12 @@ def extract_archives(location, recurse=False):
     }
 
     errors = {}
+    for directory in list(Path(location).rglob(f"*{EXTRACT_SUFFIX}")):
+        parent_names = directory.relative_to(location).parts[:-1]
+        is_nested = any(name.endswith(EXTRACT_SUFFIX) for name in parent_names)
+        if not is_nested:
+            errors.update(remove_extraction_symlinks(directory))
+
     for event in extractcode_api.extract_archives(location, **options):
         if event.done and event.errors:
             errors[str(event.source)] = event.errors
