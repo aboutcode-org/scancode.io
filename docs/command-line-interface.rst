@@ -60,6 +60,7 @@ ScanPipe's own commands are listed under the ``[scanpipe]`` section::
       archive-project
       batch-create
       check-compliance
+      check-vulnerabilities
       create-project
       create-user
       delete-project
@@ -622,6 +623,82 @@ Optional arguments:
 - ``--fail-on-vulnerabilities`` Exit with a non-zero status if known vulnerabilities
   are detected in discovered packages and dependencies.
   Requires the ``find_vulnerabilities`` pipeline to be executed beforehand.
+  See :ref:`cli_check_vulnerabilities` to choose which vulnerabilities fail the check.
+
+
+.. _cli_check_vulnerabilities:
+
+`$ scanpipe check-vulnerabilities --project PROJECT`
+----------------------------------------------------
+
+Check for known vulnerabilities in the discovered packages and dependencies of a
+Project.
+Exit with a non-zero status if at least one vulnerability matches **all** the provided
+criteria. Without criteria, any vulnerability matches.
+Requires the ``find_vulnerabilities`` pipeline to be executed beforehand: the check does
+not pass when its last execution is missing or failed. Execute it again after any
+pipeline that adds packages to the project.
+
+The report starts with the vulnerabilities that fail the check, grouped by package, with
+their risk score, the versions fixing them, and the location of the package.
+The other vulnerabilities are counted by package. Use ``--verbosity 2`` to list them, and
+to include all the values available for each vulnerability.
+
+The advisories of a package for the same CVE are reported as a single vulnerability, with
+the highest scores and all the fixed versions. The criteria apply to these merged values:
+a vulnerability has a score as soon as one of its advisories does.
+An advisory without a CVE, or covering several CVEs, is reported on its own.
+When the same package is found several times with different values, such as in a scan and
+in an imported SBOM, one of them is enough to fail the check.
+
+Optional arguments:
+
+- ``--min-risk-score SCORE`` Fail only on a risk score of at least this value, from 0
+  to 10. The risk score is the weighted severity multiplied by the exploitability: it
+  cannot exceed 5 with an exploitability of 0.5.
+
+- ``--min-exploitability SCORE`` Fail only on an exploitability of at least this value:
+  0.5 (no known exploit), 1 (exploit script published), or 2 (known exploit, or high
+  probability of exploitation).
+
+- ``--min-weighted-severity SCORE`` Fail only on a weighted severity of at least this
+  value, from 0 to 10.
+
+- ``--min-ssvc-decision {Track,Track*,Attend,Act}`` Fail only on an SSVC decision of at
+  least this priority. Quote the ``"Track*"`` value in a shell.
+
+- ``--only-fixed`` Do not fail on the vulnerabilities without a fixed version available.
+  They still fail the check when the fixes are unknown, for example when loaded from an
+  SBOM. For system packages, the fixed version can belong to another release of the
+  distribution, and not be available for the installed one.
+
+- ``--exclude-package-type TYPE`` Do not fail on the packages and dependencies of this
+  PURL type, such as ``deb``. This option can be provided multiple times.
+
+- ``--ignore-unscored`` Do not fail on the vulnerabilities without a value for one of
+  the provided ``--min-*`` options.
+
+.. note::
+    Some vulnerabilities do not have any severity, which is common for the system
+    packages of a Docker image. They fail the check by default, whatever the
+    ``--min-risk-score`` and ``--min-weighted-severity`` values, so they are not silently
+    skipped. Use ``--ignore-unscored`` to change this.
+    Their exploitability is available, and is 0.5 when there is no known exploit.
+
+Example usage:
+
+1. Fail on the application packages of a Docker image, whatever the system packages::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --exclude-package-type deb
+
+2. Fail on a minimum risk score, ignoring the vulnerabilities without a score::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --min-risk-score 3 --ignore-unscored
+
+3. Fail when an exploit is published or known::
+
+    $ scanpipe check-vulnerabilities --project PROJECT --min-exploitability 1
+
 
 `$ scanpipe archive-project --project PROJECT`
 ----------------------------------------------

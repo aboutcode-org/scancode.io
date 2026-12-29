@@ -1763,6 +1763,197 @@ class ScanPipeManagementCommandTest(TestCase):
         )
         self.assertEqual(expected, out_value)
 
+    def check_vulnerabilities(self, project, *options):
+        """Return the exit code and the report of ``check-vulnerabilities``."""
+        report = StringIO()
+        options = ["--project", project.name, *options]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-vulnerabilities", *options, stdout=report)
+        return cm.exception.code, report.getvalue()
+
+    def test_scanpipe_management_command_check_vulnerabilities(self):
+        project = make_project(name="my_project")
+        package1 = make_package(project, package_url="pkg:pypi/django@5.0")
+
+        run = project.add_pipeline("find_vulnerabilities")
+        run.set_task_ended(exitcode=0)
+        exit_code, report = self.check_vulnerabilities(project)
+        self.assertEqual(0, exit_code)
+        self.assertEqual("No vulnerabilities found\n", report)
+
+        package1.update(
+            affected_by_vulnerabilities=[
+                {
+                    "advisory_id": "PYSEC-2024-56",
+                    "aliases": ["CVE-2024-38875"],
+                    "risk_score": 3.9,
+                    "exploitability": 0.5,
+                    "weighted_severity": 7.8,
+                    "ssvc_trees": [{"decision": "Track"}],
+                    "fixed_by_packages": ["pkg:pypi/django@5.0.7"],
+                }
+            ]
+        )
+        make_dependency(
+            project,
+            type="deb",
+            name="curl",
+            version="8.14.1",
+            dependency_uid="dependency1",
+            affected_by_vulnerabilities=[
+                {
+                    "advisory_id": "CVE-2025-1",
+                    "risk_score": None,
+                    "exploitability": 0.5,
+                    "weighted_severity": 0.0,
+                    "fixed_by_packages": [],
+                }
+            ],
+        )
+        django_row = "  CVE-2024-38875  risk 3.9  fixed by 5.0.7  PYSEC-2024-56\n"
+
+        # Without criteria, any vulnerability fails the check
+        exit_code, report = self.check_vulnerabilities(project)
+        self.assertEqual(1, exit_code)
+        expected = (
+            "Failing vulnerabilities: 2 of 2, in 2 of 2 packages\n"
+            "Criteria: any vulnerability\n\n"
+            f"pkg:pypi/django@5.0\n{django_row}"
+            "pkg:deb/curl@8.14.1\n"
+            "  CVE-2025-1      no score  no fix\n"
+        )
+        self.assertEqual(expected, report)
+
+        exit_code, report = self.check_vulnerabilities(project, "--only-fixed")
+        self.assertEqual(1, exit_code)
+        expected = (
+            "Failing vulnerabilities: 1 of 2, in 1 of 2 packages\n"
+            "Criteria: unfixed ignored\n\n"
+            f"pkg:pypi/django@5.0\n{django_row}\n"
+            "Other vulnerabilities: 1, in 1 packages\n"
+            "  pkg:deb/curl@8.14.1  1  no score\n"
+        )
+        self.assertEqual(expected, report)
+
+        options = ["--min-risk-score", "4", "--ignore-unscored", "--verbosity", "0"]
+        exit_code, report = self.check_vulnerabilities(project, *options)
+        self.assertEqual(0, exit_code)
+        self.assertEqual("", report)
+
+    def test_scanpipe_management_command_check_vulnerabilities_pipeline(self):
+        project = make_project(name="my_project")
+        package = make_package(project, package_url="pkg:pypi/django@5.0")
+        options = ["--min-risk-score", "7", "--ignore-unscored"]
+        expected = "find_vulnerabilities pipeline was not successfully executed"
+
+        with self.assertRaisesMessage(CommandError, expected):
+            self.check_vulnerabilities(project, *options)
+
+        # Loaded from an SBOM, the other packages were not looked up
+        package.update(affected_by_vulnerabilities=[{"advisory_uid": "ID-1"}])
+        with self.assertRaisesMessage(CommandError, expected):
+            self.check_vulnerabilities(project, *options)
+
+        run1 = project.add_pipeline("find_vulnerabilities")
+        run1.set_task_ended(exitcode=0)
+        exit_code, _ = self.check_vulnerabilities(project, *options)
+        self.assertEqual(0, exit_code)
+
+        run2 = project.add_pipeline("find_vulnerabilities")
+        run2.set_task_ended(exitcode=1)
+        with self.assertRaisesMessage(CommandError, expected):
+            self.check_vulnerabilities(project, *options)
+
+    def test_scanpipe_management_command_check_vulnerabilities_criteria(self):
+        project = make_project(name="my_project")
+        run = project.add_pipeline("find_vulnerabilities")
+        run.set_task_ended(exitcode=0)
+        make_package(project, package_url="pkg:npm/express@4.18.2")
+        make_package(
+            project,
+            package_url="pkg:pypi/django@5.0",
+            affected_by_vulnerabilities=[
+                {
+                    "advisory_uid": "pypa/django/PYSEC-2024-56",
+                    "risk_score": 3.9,
+                    "exploitability": 0.5,
+                    "weighted_severity": 7.8,
+                    "ssvc_trees": [{"decision": "Track*"}],
+                    "fixed_by_packages": ["pkg:pypi/django@5.0.7"],
+                }
+            ],
+        )
+
+        failing_criteria = [
+            ["--min-risk-score", "3.9"],
+            ["--min-exploitability", "0.5"],
+            ["--min-weighted-severity", "7.8"],
+            ["--min-ssvc-decision", "Track*"],
+            ["--exclude-package-type", "npm"],
+        ]
+        for criteria in failing_criteria:
+            exit_code, _ = self.check_vulnerabilities(project, *criteria)
+            self.assertEqual(1, exit_code, msg=criteria)
+
+        passing_criteria = [
+            ["--min-risk-score", "4"],
+            ["--min-exploitability", "1"],
+            ["--min-weighted-severity", "8"],
+            ["--min-ssvc-decision", "Attend"],
+            ["--exclude-package-type", "npm", "--exclude-package-type", "pypi"],
+        ]
+        for criteria in passing_criteria:
+            exit_code, _ = self.check_vulnerabilities(project, *criteria)
+            self.assertEqual(0, exit_code, msg=criteria)
+
+    def test_scanpipe_management_command_check_vulnerabilities_report(self):
+        project = make_project(name="my_project")
+        make_package(
+            project,
+            package_url="pkg:alpine/busybox@1.0",
+            affected_by_vulnerabilities=[{"advisory_id": "ID-1"}],
+        )
+        criteria = [
+            "--min-risk-score=3",
+            "--min-weighted-severity=7.5",
+            "--min-ssvc-decision=Attend",
+            "--only-fixed",
+        ]
+
+        _, report = self.check_vulnerabilities(project, *criteria)
+        expected = (
+            "Failing vulnerabilities: 1 of 1, in 1 of 1 packages\n"
+            "Criteria: risk score >= 3, weighted severity >= 7.5, "
+            "SSVC decision >= Attend, unscored included, unfixed ignored\n\n"
+            "pkg:alpine/busybox@1.0\n"
+            "  ID-1  no score  fix unknown\n"
+        )
+        self.assertEqual(expected, report)
+
+        criteria = ["--min-weighted-severity=0", "--exclude-package-type=deb"]
+        _, report = self.check_vulnerabilities(project, *criteria)
+        self.assertIn("unscored included, deb packages excluded\n", report)
+
+        _, report = self.check_vulnerabilities(project, "--verbosity=2")
+        expected = "  ID-1  no score  no exploitability  no weighted severity  no SSVC"
+        self.assertIn(expected, report)
+
+    def test_scanpipe_management_command_check_vulnerabilities_invalid_options(self):
+        project = make_project(name="my_project")
+
+        for value in ["11", "-1", "nan"]:
+            expected = f"argument --min-risk-score: {value} is not between 0 and 10"
+            with self.assertRaisesMessage(CommandError, expected):
+                self.check_vulnerabilities(project, f"--min-risk-score={value}")
+
+        expected = "argument --min-risk-score: invalid score value: 'high'"
+        with self.assertRaisesMessage(CommandError, expected):
+            self.check_vulnerabilities(project, "--min-risk-score=high")
+
+        expected = "argument --min-exploitability: 3 is not between 0 and 2"
+        with self.assertRaisesMessage(CommandError, expected):
+            self.check_vulnerabilities(project, "--min-exploitability=3")
+
     def test_scanpipe_management_command_report(self):
         label1 = "label1"
         project1 = make_project("project1", labels=[label1])
