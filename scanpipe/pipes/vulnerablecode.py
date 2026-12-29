@@ -129,12 +129,39 @@ def get_purl_lookup_key(plain_purl):
     return lowercase_name_package_url.to_string()
 
 
+def get_lookup_purl(package):
+    """
+    Return the plain PURL used to look up the vulnerabilities of the `package`.
+    This is the source package for Debian, as the advisories are not available for
+    the binary packages built from it.
+    """
+    # The dependencies do not have source packages.
+    source_packages = getattr(package, "source_packages", None)
+    if package.type != "deb" or not source_packages:
+        return get_plain_purl(package.package_url)
+
+    try:
+        source_package_url = PackageURL.from_string(source_packages[0])
+        # The source PURL can be without a namespace, and without a version when it is
+        # the same as the one of the binary package.
+        lookup_package_url = PackageURL(
+            type=package.type,
+            namespace=package.namespace,
+            name=source_package_url.name,
+            version=source_package_url.version or package.version,
+        )
+    except ValueError:
+        return get_plain_purl(package.package_url)
+
+    return lookup_package_url.to_string()
+
+
 def get_packages_by_plain_purl(packages):
-    """Return the `packages` that have a PURL, grouped by plain PURL."""
+    """Return the `packages` that have a PURL, grouped by plain PURL to look up."""
     packages_by_plain_purl = defaultdict(list)
     for package in packages:
-        if package_url := package.package_url:
-            packages_by_plain_purl[get_plain_purl(package_url)].append(package)
+        if package.package_url:
+            packages_by_plain_purl[get_lookup_purl(package)].append(package)
     return dict(packages_by_plain_purl)
 
 
@@ -284,8 +311,8 @@ def fetch_vulnerabilities(
 ):
     """
     Fetch and store vulnerabilities for each provided `packages`.
-    The PURLs, without qualifiers and subpath, are used for the lookups in batch of
-    `chunk_size` per request.
+    The PURLs from `get_lookup_purl` are used for the lookups in batch of `chunk_size`
+    per request.
     The vulnerabilities of every matched package are replaced, including with an
     empty list, only once all the lookups succeeded.
     """

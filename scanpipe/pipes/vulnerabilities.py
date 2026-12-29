@@ -25,7 +25,7 @@ from collections import defaultdict
 from itertools import chain
 from urllib.parse import unquote
 
-from scanpipe.pipes.vulnerablecode import get_plain_purl
+from scanpipe.pipes.vulnerablecode import get_lookup_purl
 
 """
 Criteria and report of the ``check-vulnerabilities`` management command.
@@ -105,7 +105,12 @@ def merge_advisories(advisories):
         (value for value in reversed(SSVC_DECISIONS) if value in ssvc_decisions), ""
     )
     fixes = [advisory.get("fixed_by_packages") for advisory in advisories]
-    fixed_by_packages = list(dict.fromkeys(chain.from_iterable(filter(None, fixes))))
+    # Debian uses the version 0 for a release that was never affected: not a fix.
+    fixed_by_packages = [
+        purl
+        for purl in dict.fromkeys(chain.from_iterable(filter(None, fixes)))
+        if not purl.split("?")[0].endswith("@0")
+    ]
 
     return {
         "identifiers": list(dict.fromkeys(identifiers)),
@@ -148,7 +153,9 @@ def is_failing_vulnerability(
 
 def check_project_vulnerabilities(project, excluded_package_types=(), **criteria):
     """Return the vulnerable packages, with their checked vulnerabilities."""
-    packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
+    packages = project.discoveredpackages.vulnerable_ordered(
+        extra=["datafile_paths", "source_packages"]
+    )
     dependencies = project.discovereddependencies.vulnerable_ordered(
         extra=["datafile_resource__path"]
     ).select_related("datafile_resource")
@@ -161,9 +168,12 @@ def check_project_vulnerabilities(project, excluded_package_types=(), **criteria
 
     vulnerable_packages = {}
     for affected_object, location in located_objects:
-        # The qualifiers and subpath are ignored by the vulnerabilities lookup.
-        package_url = affected_object.package_url
-        label = get_plain_purl(package_url) if package_url else str(affected_object)
+        # The objects with the same lookup PURL have the same vulnerabilities, such as
+        # the Debian packages built from the same source package.
+        label = str(affected_object)
+        if affected_object.package_url:
+            label = get_lookup_purl(affected_object)
+
         vulnerable_package = vulnerable_packages.setdefault(
             label, {"locations": set(), "advisories": [], "failing_keys": set()}
         )

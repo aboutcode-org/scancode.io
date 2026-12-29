@@ -643,6 +643,8 @@ The report starts with the vulnerabilities that fail the check, grouped by packa
 their risk score, the versions fixing them, and the location of the package.
 The other vulnerabilities are counted by package. Use ``--verbosity 2`` to list them, and
 to include all the values available for each vulnerability.
+The Debian packages are grouped by source package: ``libsqlite3-0`` is reported as
+``sqlite3``.
 
 The advisories of a package for the same CVE are reported as a single vulnerability, with
 the highest scores and all the fixed versions. The criteria apply to these merged values:
