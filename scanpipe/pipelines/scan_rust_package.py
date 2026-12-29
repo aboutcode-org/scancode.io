@@ -39,7 +39,7 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
     """
     Fetch, build and compare crate source/binary, verify repo match, validate license.
 
-    Download the crate’s source, build it, and run a d2d comparison between
+    Download the crate's source, build it, and run a d2d comparison between
     the compiled binary and the source crate to detect any discrepancies.
 
     Identify the upstream source repository and verify that it matches the
