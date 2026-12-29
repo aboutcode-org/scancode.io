@@ -93,6 +93,14 @@ GIT_SUBMODULE_MAX_COUNT = 200
 # Maximum number of nesting levels of Git submodules
 GIT_SUBMODULE_MAX_DEPTH = 5
 
+# IPv6 networks with an IPv4 address in the last 32 bits: IPv4-compatible,
+# IPv4-translated, and NAT64
+IPV4_EMBEDDED_NETWORKS = (
+    ipaddress.ip_network("::/96"),
+    ipaddress.ip_network("::ffff:0:0:0/96"),
+    ipaddress.ip_network("64:ff9b::/96"),
+)
+
 
 def is_unsafe_ip_address(ip_address):
     """
@@ -104,8 +112,12 @@ def is_unsafe_ip_address(ip_address):
     # ``::ffff:127.0.0.1``, from its IPv4 address.
     if ipv4_mapped_address := getattr(address, "ipv4_mapped", None):
         address = ipv4_mapped_address
+    elif any(address in network for network in IPV4_EMBEDDED_NETWORKS):
+        address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
 
-    return not address.is_global or address.is_multicast
+    # Deprecated private IPv6 addresses, seen as global by ``ipaddress``.
+    is_site_local = getattr(address, "is_site_local", False)
+    return not address.is_global or address.is_multicast or is_site_local
 
 
 def parse_allowed_private_host(allowed_entry):
