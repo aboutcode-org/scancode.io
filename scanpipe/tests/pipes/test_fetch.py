@@ -1070,9 +1070,14 @@ class ScanPipeFetchPipesTest(TestCase):
             "::1",
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
+            "::169.254.169.254",
+            "::ffff:0:169.254.169.254",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::169.254.169.254",
             "fc00::1",
             "fe80::1",
             "fe80::1%eth0",
+            "fec0::1",
             "ff02::1",
         ]
         for ip_address in unsafe_ip_addresses:
@@ -1081,6 +1086,7 @@ class ScanPipeFetchPipesTest(TestCase):
         public_ip_addresses = [
             "93.184.216.34",
             "::ffff:93.184.216.34",
+            "64:ff9b::93.184.216.34",
             "2606:4700:4700::1111",
         ]
         for ip_address in public_ip_addresses:
