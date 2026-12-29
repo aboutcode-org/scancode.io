@@ -318,8 +318,10 @@ Scan Nix Package
     :members:
     :member-order: bysource
 
+.. _pipeline_scan_rust_package:
+
 Scan Rust Package
--------------------
+-----------------
 .. autoclass:: scanpipe.pipelines.scan_rust_package.ScanRustPackage()
     :members:
     :member-order: bysource
