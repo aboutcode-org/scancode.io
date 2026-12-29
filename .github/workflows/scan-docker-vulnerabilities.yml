@@ -35,10 +35,10 @@ jobs:
           cp scancode-config.yml scancode-inputs/
 
       - name: Scan Docker image for vulnerabilities
-        uses: aboutcode-org/scancode-action@ea7805fbe60870abd80f6fd994645f646476cde5  # v1.1.0
+        uses: aboutcode-org/scancode-action@e5ef5d963f364078b80dca893fcd5d4414535a3a  # v1.2.0
         with:
           pipelines: "analyze_docker_image,find_vulnerabilities"
-          check-compliance: true
-          compliance-fail-on-vulnerabilities: false
+          check-vulnerabilities: true
+          vulnerabilities-only-fixed: true
         env:
           VULNERABLECODE_URL: https://public.vulnerablecode.io/
