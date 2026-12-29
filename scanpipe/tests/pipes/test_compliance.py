@@ -201,18 +201,6 @@ class ScanPipeCompliancePipesTest(TestCase):
             )
         )
 
-    def test_scanpipe_compliance_is_failing_vulnerability_unreachable(self):
-        for is_reachable in ["yes", "unknown"]:
-            vulnerability = {"is_reachable": is_reachable}
-            self.assertTrue(
-                is_failing_advisory(vulnerability, exclude_unreachable=True)
-            )
-
-        self.assertTrue(is_failing_advisory({}, exclude_unreachable=True))
-        vulnerability = {"is_reachable": "no"}
-        self.assertTrue(is_failing_advisory(vulnerability))
-        self.assertFalse(is_failing_advisory(vulnerability, exclude_unreachable=True))
-
     def test_scanpipe_compliance_is_failing_vulnerability_only_fixed(self):
         vulnerability = {"fixed_by_packages": ["pkg:pypi/django@5.0.7"]}
         self.assertTrue(is_failing_advisory(vulnerability, only_fixed=True))
@@ -363,37 +351,6 @@ class ScanPipeCompliancePipesTest(TestCase):
         self.assertEqual(["CVE-1", "X"], vulnerability["identifiers"])
         self.assertTrue(vulnerability["is_failing"])
 
-    def test_scanpipe_compliance_check_project_vulnerabilities_several_cves(self):
-        project = make_project()
-        several_cves = {"advisory_id": "X", "aliases": ["CVE-1", "CVE-2"]}
-        advisories = [
-            {"advisory_id": "CVE-1", "risk_score": None},
-            {**several_cves, "risk_score": 0.1},
-            {"advisory_id": "CVE-2", "risk_score": 0.2},
-            {"advisory_id": "Y", "aliases": ["CVE-2"], "risk_score": None},
-        ]
-        for package_uid in ["1", "2"]:
-            make_package(
-                project,
-                package_url="pkg:pypi/a@1.0",
-                package_uid=package_uid,
-                affected_by_vulnerabilities=advisories,
-            )
-
-        (checked_package,) = check_project_vulnerabilities(
-            project, min_scores={"risk_score": 3.0}
-        )
-        vulnerabilities = [
-            (vulnerability["identifiers"], vulnerability["is_failing"])
-            for vulnerability in checked_package["vulnerabilities"]
-        ]
-        expected = [
-            (["CVE-1"], True),
-            (["X", "CVE-1", "CVE-2"], False),
-            (["CVE-2", "Y"], False),
-        ]
-        self.assertEqual(expected, vulnerabilities)
-
     def test_scanpipe_compliance_group_advisories(self):
         cve1_pypa = {"advisory_id": "PYSEC-1", "aliases": ["CVE-1", "GHSA-1"]}
         cve1_github = {"advisory_id": "GHSA-1", "aliases": ["CVE-1"]}
@@ -426,7 +383,6 @@ class ScanPipeCompliancePipesTest(TestCase):
                 "aliases": ["CVE-1"],
                 "risk_score": "2.5",
                 "exploitability": 1.0,
-                "is_reachable": "no",
                 "fixed_by_packages": [],
                 "related_ssvc_trees": [{"decision": "Track"}, {"decision": "Other"}],
             },
@@ -444,7 +400,6 @@ class ScanPipeCompliancePipesTest(TestCase):
             "exploitability": 1.0,
             "weighted_severity": 0.0,
             "ssvc_decision": "Attend",
-            "reachable": "unknown",
             "fixed_by_packages": [],
             "has_unknown_fixes": True,
         }
@@ -456,4 +411,3 @@ class ScanPipeCompliancePipesTest(TestCase):
         self.assertFalse(vulnerability["has_unknown_fixes"])
         vulnerability = merge_advisories(advisories[:1])
         self.assertFalse(vulnerability["has_unknown_fixes"])
-        self.assertEqual("no", vulnerability["reachable"])

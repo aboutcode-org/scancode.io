@@ -138,14 +138,8 @@ def get_project_compliance_alerts(project, fail_level="error"):
 
 # From the lowest to the highest priority
 SSVC_DECISIONS = ["Track", "Track*", "Attend", "Act"]
-REACHABLE_VALUES = ["no", "unknown", "yes"]
 
 SCORE_FIELDS = ["risk_score", "exploitability", "weighted_severity"]
-
-
-def get_highest(values, ordered_values):
-    """Return the last of the ``ordered_values`` that is in ``values``."""
-    return next((value for value in reversed(ordered_values) if value in values), "")
 
 
 def get_identifiers(advisory):
@@ -199,17 +193,16 @@ def merge_advisories(advisories):
         or advisory.get("related_ssvc_trees")
         or []
     }
-    reachable_values = {
-        advisory.get("is_reachable") or "unknown" for advisory in advisories
-    }
+    ssvc_decision = next(
+        (value for value in reversed(SSVC_DECISIONS) if value in ssvc_decisions), ""
+    )
     fixes = [advisory.get("fixed_by_packages") for advisory in advisories]
     fixed_by_packages = list(dict.fromkeys(chain.from_iterable(filter(None, fixes))))
 
     return {
         "identifiers": list(dict.fromkeys(identifiers)),
         **max_scores,
-        "ssvc_decision": get_highest(ssvc_decisions, SSVC_DECISIONS),
-        "reachable": get_highest(reachable_values, REACHABLE_VALUES),
+        "ssvc_decision": ssvc_decision,
         "fixed_by_packages": fixed_by_packages,
         "has_unknown_fixes": not fixed_by_packages and None in fixes,
     }
@@ -220,15 +213,11 @@ def is_failing_vulnerability(
     min_scores=None,
     min_ssvc_decision=None,
     only_fixed=False,
-    exclude_unreachable=False,
     ignore_unscored=False,
 ):
     """Return True if the merged ``vulnerability`` matches all the criteria."""
     has_fix = vulnerability["fixed_by_packages"] or vulnerability["has_unknown_fixes"]
     if only_fixed and not has_fix:
-        return False
-
-    if exclude_unreachable and vulnerability["reachable"] == "no":
         return False
 
     for field_name, min_score in (min_scores or {}).items():

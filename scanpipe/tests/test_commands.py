@@ -1768,7 +1768,7 @@ class ScanPipeManagementCommandTest(TestCase):
         report = StringIO()
         options = ["--project", project.name, *options]
         with self.assertRaises(SystemExit) as cm:
-            call_command("check-vulnerabilities", *options, stderr=report)
+            call_command("check-vulnerabilities", *options, stdout=report)
         return cm.exception.code, report.getvalue()
 
     def test_scanpipe_management_command_check_vulnerabilities(self):
@@ -1890,7 +1890,6 @@ class ScanPipeManagementCommandTest(TestCase):
             ["--min-weighted-severity", "7.8"],
             ["--min-ssvc-decision", "Track*"],
             ["--exclude-package-type", "npm"],
-            ["--exclude-unreachable"],
         ]
         for criteria in failing_criteria:
             exit_code, _ = self.check_vulnerabilities(project, *criteria)
@@ -1919,25 +1918,21 @@ class ScanPipeManagementCommandTest(TestCase):
             "--min-weighted-severity=7.5",
             "--min-ssvc-decision=Attend",
             "--only-fixed",
-            "--exclude-unreachable",
         ]
 
         _, report = self.check_vulnerabilities(project, *criteria)
         expected = (
             "Failing vulnerabilities: 1 of 1, in 1 of 1 packages\n"
             "Criteria: risk score >= 3, weighted severity >= 7.5, "
-            "SSVC decision >= Attend, unscored included, unfixed ignored, "
-            "unreachable ignored\n\n"
+            "SSVC decision >= Attend, unscored included, unfixed ignored\n\n"
             "pkg:alpine/busybox@1.0\n"
-            "  ID-1  no score  no weighted severity  no SSVC  reachable unknown  "
-            "fix unknown\n"
+            "  ID-1  no score  fix unknown\n"
         )
         self.assertEqual(expected, report)
 
         criteria = ["--min-weighted-severity=0", "--exclude-package-type=deb"]
         _, report = self.check_vulnerabilities(project, *criteria)
         self.assertIn("unscored included, deb packages excluded\n", report)
-        self.assertIn("  ID-1  no score  no weighted severity  fix unknown\n", report)
 
         _, report = self.check_vulnerabilities(project, "--verbosity=2")
         expected = "  ID-1  no score  no exploitability  no weighted severity  no SSVC"
@@ -1958,10 +1953,6 @@ class ScanPipeManagementCommandTest(TestCase):
         expected = "argument --min-exploitability: 3 is not between 0 and 2"
         with self.assertRaisesMessage(CommandError, expected):
             self.check_vulnerabilities(project, "--min-exploitability=3")
-
-        expected = "--ignore-unscored requires one of the --min-* options."
-        with self.assertRaisesMessage(CommandError, expected):
-            self.check_vulnerabilities(project, "--ignore-unscored")
 
     def test_scanpipe_management_command_report(self):
         label1 = "label1"

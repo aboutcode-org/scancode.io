@@ -29,7 +29,6 @@ from scanpipe.management.commands import ProjectCommand
 from scanpipe.pipes.compliance import SCORE_FIELDS
 from scanpipe.pipes.compliance import SSVC_DECISIONS
 from scanpipe.pipes.compliance import check_project_vulnerabilities
-from scanpipe.pipes.vulnerability_report import DETAIL_LABELS
 from scanpipe.pipes.vulnerability_report import get_report
 
 
@@ -99,15 +98,6 @@ class Command(ProjectCommand):
             ),
         )
         parser.add_argument(
-            "--exclude-unreachable",
-            action="store_true",
-            help=(
-                "Do not fail on the vulnerabilities reported as not reachable. "
-                "Requires the `analyze_symbols_reachability` pipeline to be executed "
-                "beforehand."
-            ),
-        )
-        parser.add_argument(
             "--exclude-package-type",
             action="append",
             default=[],
@@ -136,17 +126,12 @@ class Command(ProjectCommand):
             if options[f"min_{field_name}"] is not None
         }
 
-        has_min_option = min_scores or options["min_ssvc_decision"]
-        if options["ignore_unscored"] and not has_min_option:
-            raise CommandError("--ignore-unscored requires one of the --min-* options.")
-
         packages = check_project_vulnerabilities(
             project=self.project,
             excluded_package_types=options["excluded_package_types"],
             min_scores=min_scores,
             min_ssvc_decision=options["min_ssvc_decision"],
             only_fixed=options["only_fixed"],
-            exclude_unreachable=options["exclude_unreachable"],
             ignore_unscored=options["ignore_unscored"],
         )
         has_failing_vulnerability = any(
@@ -155,11 +140,11 @@ class Command(ProjectCommand):
             for vulnerability in package["vulnerabilities"]
         )
 
-        if not has_failing_vulnerability:
-            self.check_pipeline_executed()
-
         if self.verbosity > 0:
             self.write_report(packages, min_scores, options)
+
+        if not has_failing_vulnerability:
+            self.check_pipeline_executed()
 
         sys.exit(1 if has_failing_vulnerability else 0)
 
@@ -174,28 +159,15 @@ class Command(ProjectCommand):
 
     def write_report(self, packages, min_scores, options):
         if not packages:
-            self.stderr.write("No vulnerabilities found")
+            self.stdout.write("No vulnerabilities found")
             return
 
         report = get_report(
             packages=packages,
             criteria=self.get_criteria_label(min_scores, options),
-            detail_fields=self.get_detail_fields(min_scores, options),
-            show_all=self.verbosity > 1,
+            show_details=self.verbosity > 1,
         )
-        self.stderr.write(report)
-
-    def get_detail_fields(self, min_scores, options):
-        """Return the fields used by the criteria, or all of them when verbose."""
-        if self.verbosity > 1:
-            return list(DETAIL_LABELS)
-
-        used_fields = set(min_scores)
-        if options["min_ssvc_decision"]:
-            used_fields.add("ssvc_decision")
-        if options["exclude_unreachable"]:
-            used_fields.add("reachable")
-        return [field_name for field_name in DETAIL_LABELS if field_name in used_fields]
+        self.stdout.write(report)
 
     @staticmethod
     def get_criteria_label(min_scores, options):
@@ -211,8 +183,6 @@ class Command(ProjectCommand):
             criteria.append(f"unscored {unscored_status}")
         if options["only_fixed"]:
             criteria.append("unfixed ignored")
-        if options["exclude_unreachable"]:
-            criteria.append("unreachable ignored")
         if excluded_package_types := options["excluded_package_types"]:
             criteria.append(f"{' '.join(excluded_package_types)} packages excluded")
 
