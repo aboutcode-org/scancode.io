@@ -151,6 +151,21 @@
   </div>
 
   <div class="panel is-dark">
+    <p id="inputs" class="panel-heading">Inputs</p>
+    <div class="panel-block is-block px-4">
+      <div class="field">
+        <label class="checkbox" for="{{ form.fetch_git_submodules.id_for_label }}">
+          {{ form.fetch_git_submodules }}
+          {{ form.fetch_git_submodules.label }}
+        </label>
+        <div class="help">
+          {{ form.fetch_git_submodules.help_text|safe|linebreaksbr }}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel is-dark">
     <p id="policies" class="panel-heading">Policies</p>
     <div class="panel-block is-block px-4">
       <div>

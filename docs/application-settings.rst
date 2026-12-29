@@ -369,9 +369,10 @@ always allowed: the PurlDB scan worker sends its scan results to this service.
 
 .. warning::
     The users of all projects can reach a listed service, with any path, through
-    their input URLs and webhooks. List the most specific address: a service that
-    requires authentication, rather than a reverse proxy serving several
-    applications on the same host and port.
+    their input URLs and webhooks. The submodules of a Git repository can also reach
+    it, when the ``fetch_git_submodules`` project setting is enabled. List the most
+    specific address: a service that requires authentication, rather than a reverse
+    proxy serving several applications on the same host and port.
 
     This setting is a protection in the application. Also restrict the network
     access of the ScanCode.io web and worker services to what they need, for

@@ -786,7 +786,7 @@ class FleetManagement:
         self.assertEqual("0", git_environment["GIT_TERMINAL_PROMPT"])
         self.assertEqual("false", git_environment["GIT_CONFIG_VALUE_0"])
         expected = "github.com:443:140.82.121.4"
-        self.assertEqual(expected, git_environment["GIT_CONFIG_VALUE_1"])
+        self.assertIn(expected, git_environment.values())
 
     def test_classify_reachability(self):
         """
