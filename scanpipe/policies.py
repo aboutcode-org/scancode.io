@@ -64,12 +64,42 @@ def validate_policies(policies_dict):
             f"{', '.join(sorted(supported_keys))}"
         )
 
+    if license_policies := policies_dict.get("license_policies"):
+        validate_license_policies(license_policies)
+
     return True
+
+
+def validate_license_policies(license_policies):
+    """Raise a ValidationError if the ``license_policies`` are not valid."""
+    # The models import this module.
+    from scanpipe.models import ComplianceAlertMixin
+
+    has_valid_format = isinstance(license_policies, list) and all(
+        isinstance(policy, dict)
+        and policy.get("license_key")
+        and isinstance(policy["license_key"], str)
+        for policy in license_policies
+    )
+    if not has_valid_format:
+        raise ValidationError(
+            "The `license_policies` must be a list of entries with a `license_key`."
+        )
+
+    supported_alerts = ["", *ComplianceAlertMixin.Compliance.values]
+    for policy in license_policies:
+        compliance_alert = policy.get("compliance_alert")
+        if compliance_alert is not None and compliance_alert not in supported_alerts:
+            # The value is not displayed: nested YAML aliases expand exponentially.
+            raise ValidationError(
+                f"Invalid compliance_alert for license {policy['license_key']!r}. "
+                f"Supported values: {', '.join(map(repr, supported_alerts))}."
+            )
 
 
 def make_license_policy_index(policies_dict):
     """Return an inverted index by ``key`` of the ``policies_list``."""
     validate_policies(policies_dict)
 
-    license_policies = policies_dict.get("license_policies", [])
+    license_policies = policies_dict.get("license_policies") or []
     return {policy.get("license_key"): policy for policy in license_policies}

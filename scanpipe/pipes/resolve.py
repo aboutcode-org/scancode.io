@@ -224,22 +224,22 @@ def get_packages_from_manifest(input_location, package_registry=None):
     Resolve packages or get packages data from a package manifest file/
     lockfile/SBOM at `input_location`.
     """
-    logger.info(f"> Get packages from manifest: {input_location}")
+    logger.debug(f"> Get packages from manifest: {input_location}")
     default_package_type = get_default_package_type(input_location)
     # we only try to resolve packages if file at input_location is
     # a package manifest, and ignore for other files
     if not default_package_type:
-        logger.info("  Package type not found.")
+        logger.debug("  Package type not found.")
         return
 
     # Get resolvers for available packages/SBOMs in the registry
     resolver = package_registry.get(default_package_type)
     if resolver:
-        logger.info(f"  Using resolver={resolver.__name__}")
+        logger.debug(f"  Using resolver={resolver.__name__}")
         resolved_packages = resolver(input_location=input_location)
         return resolved_packages
     else:
-        logger.info(f"  No resolvers available for type={default_package_type}")
+        logger.debug(f"  No resolvers available for type={default_package_type}")
 
 
 def get_manifest_resources(project):
@@ -283,7 +283,7 @@ def resolve_pypi_packages(input_location):
         prefer_source=True,
         # Activate the verbosity and send it to the logger.
         verbose=True,
-        printer=logger.info,
+        printer=logger.debug,
     )
 
     packages = resolution_output.packages

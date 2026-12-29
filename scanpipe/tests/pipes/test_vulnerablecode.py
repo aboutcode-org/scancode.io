@@ -39,11 +39,13 @@ from scanpipe.pipes.vulnerablecode import fetch_vulnerabilities
 from scanpipe.pipes.vulnerablecode import filter_vulnerabilities
 from scanpipe.pipes.vulnerablecode import get_affected_by_vulnerabilities
 from scanpipe.pipes.vulnerablecode import get_all_results
+from scanpipe.pipes.vulnerablecode import get_lookup_purl
 from scanpipe.pipes.vulnerablecode import get_packages_by_plain_purl
 from scanpipe.pipes.vulnerablecode import get_plain_purl
 from scanpipe.pipes.vulnerablecode import get_purl_lookup_key
 from scanpipe.pipes.vulnerablecode import get_vulnerabilities_by_plain_purl
 from scanpipe.pipes.vulnerablecode import request_json
+from scanpipe.tests import make_dependency
 from scanpipe.tests import make_package
 
 API_URL = "https://vulnerablecode.example/api/v3"
@@ -105,7 +107,7 @@ class ScanPipeVulnerableCodeTest(TestCase):
             django_5_0.affected_by_vulnerabilities,
         )
         self.assertEqual(
-            "1 discovered packages updated with vulnerability data.", buffer.getvalue()
+            "1 vulnerable out of 1 discovered packages checked.", buffer.getvalue()
         )
 
         fetch_vulnerabilities(packages=[django_5_0], ignore_set={"PYSEC-2024-28"})
@@ -358,6 +360,28 @@ class ScanPipeVulnerableCodeTest(TestCase):
         with self.assertRaisesMessage(VulnerableCodeError, "pkg:deb/debian/other@5.0"):
             get_vulnerabilities_by_plain_purl(plain_purls, chunk_size=10)
 
+    @mock.patch("scanpipe.pipes.vulnerablecode.bulk_search_by_purl")
+    def test_scanpipe_pipes_vulnerablecode_get_vulnerabilities_merges_fixes(
+        self, mock_search_by_purl
+    ):
+        plain_purl = "pkg:deb/debian/bash@5.0"
+        variants = [
+            make_package_data(f"{plain_purl}?distro=sid", ["ID-1"]),
+            make_package_data(f"{plain_purl}?distro=trixie", ["ID-1"]),
+            make_package_data(f"{plain_purl}?distro=bookworm", ["ID-1"]),
+        ]
+        trixie_fix = "pkg:deb/debian/bash@5.1?distro=trixie"
+        bookworm_fix = "pkg:deb/debian/bash@5.0.1?distro=bookworm"
+        fixes = [None, [trixie_fix], [trixie_fix, bookworm_fix]]
+        for variant, fixed_by_packages in zip(variants, fixes, strict=True):
+            vulnerability = variant["affected_by_vulnerabilities"][0]
+            vulnerability["fixed_by_packages"] = fixed_by_packages
+        mock_search_by_purl.return_value = variants
+
+        vulnerabilities = get_vulnerabilities_by_plain_purl([plain_purl], chunk_size=10)
+        vulnerability = vulnerabilities[plain_purl][0]
+        self.assertEqual([trixie_fix, bookworm_fix], vulnerability["fixed_by_packages"])
+
     @mock.patch("scanpipe.pipes.vulnerablecode.session.request")
     @mock.patch(
         "scanpipe.pipes.vulnerablecode.bulk_search_by_purl", side_effect=search_test_api
@@ -435,6 +459,60 @@ class ScanPipeVulnerableCodeTest(TestCase):
                 for vulnerability in package.affected_by_vulnerabilities
             ]
             self.assertEqual(["ID-1"], advisory_uids)
+
+    def test_scanpipe_pipes_vulnerablecode_get_lookup_purl(self):
+        def get_purl(package_url, source_packages):
+            package = make_package(
+                self.project1, package_url, source_packages=source_packages
+            )
+            return get_lookup_purl(package)
+
+        # Same version for the binary and the source packages
+        binary_purl = "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2"
+        source_purl = "pkg:deb/debian/sqlite3@3.46.1-7%2Bdeb13u2"
+        lookup_purl = get_purl(f"{binary_purl}?arch=amd64", ["pkg:deb/debian/sqlite3"])
+        self.assertEqual(source_purl, lookup_purl)
+        self.assertEqual(source_purl, get_purl(binary_purl, ["pkg:deb/sqlite3"]))
+
+        source_purl = "pkg:deb/debian/acl@2.3.2-2"
+        for name in ["libacl1", "acl"]:
+            binary_purl = f"pkg:deb/debian/{name}@2.3.2-2%2Bb1"
+            self.assertEqual(source_purl, get_purl(binary_purl, [source_purl]))
+
+        self.assertEqual(binary_purl, get_purl(binary_purl, []))
+        # Invalid values, imported from an inventory
+        for source_purl in ["acl", "pkg:deb/debian/%2F%20%2F"]:
+            self.assertEqual(binary_purl, get_purl(binary_purl, [source_purl]))
+
+        maven_purl = "pkg:maven/org.example/lib@1.0"
+        source_packages = [f"{maven_purl}?classifier=sources"]
+        self.assertEqual(maven_purl, get_purl(maven_purl, source_packages))
+
+        dependency = make_dependency(
+            self.project1, type="deb", namespace="debian", name="acl", version="1.0"
+        )
+        self.assertEqual("pkg:deb/debian/acl@1.0", get_lookup_purl(dependency))
+
+    @mock.patch("scanpipe.pipes.vulnerablecode.bulk_search_by_purl")
+    def test_scanpipe_pipes_vulnerablecode_fetch_vulnerabilities_debian_source(
+        self, mock_search_by_purl
+    ):
+        source_purl = "pkg:deb/debian/sqlite3@3.46.1-7"
+        packages = [
+            make_package(
+                self.project1,
+                f"pkg:deb/debian/{name}@3.46.1-7?arch=amd64",
+                source_packages=["pkg:deb/debian/sqlite3"],
+            )
+            for name in ["libsqlite3-0", "libsqlite3-dev"]
+        ]
+        mock_search_by_purl.return_value = [make_package_data(source_purl, ["ID-1"])]
+
+        fetch_vulnerabilities(packages=packages)
+
+        mock_search_by_purl.assert_called_once_with([source_purl])
+        self.assertEqual(["ID-1"], list(self.project1.vulnerabilities))
+        self.assertEqual(packages, self.project1.vulnerabilities["ID-1"]["affects"])
 
     @mock.patch("scanpipe.pipes.vulnerablecode.session.request")
     @mock.patch(
@@ -540,5 +618,5 @@ class ScanPipeVulnerableCodeTest(TestCase):
         self.assertEqual([], ignored.affected_by_vulnerabilities)
         self.assertEqual(stale_vulnerabilities, unknown.affected_by_vulnerabilities)
         self.assertEqual(
-            "2 discovered packages updated with vulnerability data.", buffer.getvalue()
+            "1 vulnerable out of 3 discovered packages checked.", buffer.getvalue()
         )

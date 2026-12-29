@@ -348,6 +348,41 @@ class ScanPipeModelsTest(TestCase):
         cloned_subscription = cloned_project2.webhooksubscriptions.get()
         self.assertNotEqual(subscription1.uuid, cloned_subscription.uuid)
 
+    def test_scanpipe_project_model_clone_copy_inputs_from_repository(self):
+        outside_dir = Path(tempfile.mkdtemp())
+        (outside_dir / "secret.txt").write_text("secret")
+
+        repository = self.project1.input_path / "repository.git"
+        (repository / "docs").mkdir(parents=True)
+        (repository / "file_link").symlink_to(outside_dir / "secret.txt")
+        (repository / "dir_link").symlink_to(outside_dir)
+        config_file = repository / "docs" / scanpipe_settings.CONFIG_FILE
+        config_file.write_text("product_name: From repository")
+
+        cloned_project = self.project1.clone("cloned project", copy_inputs=True)
+        self.assertEqual(["repository.git"], cloned_project.input_root)
+        self.assertEqual({}, cloned_project.get_env())
+        cloned_repository = cloned_project.input_path / "repository.git"
+        self.assertTrue((cloned_repository / "file_link").is_symlink())
+        self.assertTrue((cloned_repository / "dir_link").is_symlink())
+        cloned_config_file = cloned_repository / "docs" / scanpipe_settings.CONFIG_FILE
+        self.assertEqual(config_file.read_text(), cloned_config_file.read_text())
+
+    def test_scanpipe_project_model_inputs_symlinks(self):
+        outside_file = Path(tempfile.mkdtemp()) / "scan.json"
+        outside_file.touch()
+        input_link = self.project1.input_path / "input_link.json"
+        input_link.symlink_to(outside_file)
+        repository = self.project1.input_path / "repository.git"
+        repository.mkdir()
+        (repository / "file.json").touch()
+        (repository / "file_link.json").symlink_to(outside_file)
+
+        expected = [input_link, repository, repository / "file.json"]
+        self.assertEqual(expected, sorted(self.project1.inputs()))
+        expected = [input_link, repository / "file.json"]
+        self.assertEqual(expected, sorted(self.project1.inputs(extensions=[".json"])))
+
     def test_scanpipe_project_model_inputs_and_input_files_and_input_root(self):
         self.assertEqual([], list(self.project1.inputs()))
         self.assertEqual([], self.project1.input_files)
@@ -894,6 +929,26 @@ class ScanPipeModelsTest(TestCase):
             expected_index_from_env, self.project1.get_license_policy_index()
         )
 
+    def test_scanpipe_models_license_policies_enabled_invalid_policies(self):
+        policies_file = self.project1.input_path / "policies.yml"
+        policies_file.write_text(
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error\n"
+        )
+
+        # The scan results are saved, without a compliance alert.
+        resource = make_resource_file(self.project1, path="file")
+        resource.set_scan_results({"detected_license_expression": "gpl-3.0 AND mit"})
+        resource.refresh_from_db()
+        self.assertEqual("gpl-3.0 AND mit", resource.detected_license_expression)
+        self.assertEqual("", resource.compliance_alert)
+
+        # The error is reported once, also for another instance of the project.
+        project = Project.objects.get(uuid=self.project1.uuid)
+        self.assertFalse(project.license_policies_enabled)
+        message = project.projectmessages.get()
+        self.assertEqual("error", message.severity)
+        self.assertIn("Invalid compliance_alert", message.description)
+
     def test_scanpipe_models_license_policies_enabled(self):
         resource1 = make_resource_file(self.project1, path="example")
         package1 = make_package(self.project1, "pkg:type/a")
@@ -959,7 +1014,8 @@ class ScanPipeModelsTest(TestCase):
                 "GHSA-vm8q-m57g-pff3",
             ],
         }
-        self.assertEqual(expected, self.project1.get_env())
+        with self.assertNoLogs("scanpipe.models", level="INFO"):
+            self.assertEqual(expected, self.project1.get_env())
 
         config = {"ignored_patterns": None}
         self.project1.settings = config
@@ -1741,6 +1797,25 @@ class ScanPipeModelsTest(TestCase):
         self.assertIsNone(input_source.fetch())
         mock_get.assert_called_once()
 
+    @mock.patch("scanpipe.pipes.fetch.check_url")
+    @mock.patch("scanpipe.models.Project.move_input_from")
+    @mock.patch("scanpipe.pipes.fetch.fetch_url")
+    def test_scanpipe_input_source_model_fetch_git_submodules_setting(
+        self, mock_fetch_url, mock_move_input_from, mock_check_url
+    ):
+        download_url = "https://github.com/aboutcode-org/scancode.io.git"
+        mock_move_input_from.return_value = Path("scancode.io")
+
+        input_source = self.project1.add_input_source(download_url=download_url)
+        input_source.fetch()
+        # The setting is not defined: the default, no submodules fetching.
+        mock_fetch_url.assert_called_once_with(url=download_url, fetch_submodules=False)
+
+        self.project1.update(settings={"fetch_git_submodules": True})
+        input_source2 = self.project1.add_input_source(download_url=download_url)
+        input_source2.fetch()
+        mock_fetch_url.assert_called_with(url=download_url, fetch_submodules=True)
+
     @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
     @mock.patch("scanpipe.pipes.fetch.check_url")
     @mock.patch("requests.sessions.Session.get")
@@ -2288,6 +2363,16 @@ class ScanPipeModelsTest(TestCase):
         ]
         self.assertEqual(expected, [resource.path for resource in children])
 
+    def test_scanpipe_codebase_resource_children_of_file(self):
+        file = make_resource_file(self.project1, path="file.txt")
+        symlink = make_resource_file(self.project1, path="link")
+        symlink.update(type=CodebaseResource.Type.SYMLINK)
+
+        with self.assertNumQueries(0):
+            self.assertEqual([], list(file.children()))
+            self.assertEqual([], list(file.walk()))
+            self.assertEqual([], list(symlink.children()))
+
     def test_scanpipe_codebase_resource_add_package(self):
         resource = CodebaseResource.objects.create(project=self.project1, path="file")
         package = DiscoveredPackage.create_from_data(self.project1, package_data1)
@@ -2409,6 +2494,38 @@ class ScanPipeModelsTest(TestCase):
         make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c2")
         direct_packages = project_packages_qs.direct_packages()
         self.assertEqual([a, c, z], list(direct_packages))
+
+    def test_scanpipe_discovered_package_queryset_root_packages_cycles(self):
+        project = make_project("project")
+        a, b, c, d, e, f, g, h, z = (
+            make_package(project, f"pkg:type/{name}") for name in "abcdefghz"
+        )
+        dependencies = [
+            # B <-> C -> A, A does not lead to the cycle
+            (b, c),
+            (c, b),
+            (c, a),
+            # D -> D
+            (d, d),
+            # Project -> F <-> E, reached from the Project
+            (None, f),
+            (f, e),
+            (e, f),
+            # Z -> G <-> H, reached from a root package
+            (z, g),
+            (g, h),
+            (h, g),
+        ]
+        for parent, child in dependencies:
+            make_dependency(project, for_package=parent, resolved_to_package=child)
+
+        packages_qs = project.discoveredpackages.order_by("name")
+        self.assertEqual([b, d, z], list(packages_qs.root_packages()))
+        self.assertEqual([b, d, f, z], list(packages_qs.direct_packages()))
+
+        # A -> B, A is now part of the cycle
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        self.assertEqual([a, d, z], list(packages_qs.root_packages()))
 
     @skipIf(sys.platform != "linux", "Ordering differs on macOS.")
     def test_scanpipe_codebase_resource_model_walk_method(self):

@@ -69,6 +69,7 @@ Content of a ``scancode-config.yml`` file:
      - VCID-q4q6-yfng-aaag
      - CVE-2024-27351
      - GHSA-vm8q-m57g-pff3
+    fetch_git_submodules: false
 
 See the following :ref:`project_configuration_settings` section for the details about
 each setting.
@@ -127,6 +128,8 @@ Here are some examples:
 You can also **use regular expressions for more complex matching**.
 Remember that these patterns will be applied recursively to all files and directories
 within the project.
+Resources matching these patterns are flagged as ``ignored-pattern`` and are not
+assigned to packages during package assembly.
 
 .. warning::
     Be cautious when specifying patterns to avoid unintended exclusions.
@@ -186,6 +189,26 @@ You can provide ``VCID`` from VulnerableCode or any aliases such as ``CVE`` or
      - OSV-2020-871
      - BIT-django-2024-24680
      - PYSEC-2024-28
+
+fetch_git_submodules
+^^^^^^^^^^^^^^^^^^^^
+
+Fetch the Git submodules, as declared in the ``.gitmodules`` file.
+
+Default is ``False``, in which case only the main repository is fetched.
+
+Enable it before the first pipeline execution, from the project settings or an
+uploaded ``scancode-config.yml`` file. A configuration file fetched from a URL, or
+found in an archive, is loaded too late for this setting.
+
+When enabled, each resolved submodule URL is validated with the same safety
+checks as the main repository URL: HTTP(S) URLs only, resolving to public
+addresses or to a host of the
+:ref:`SCANCODEIO_ALLOWED_PRIVATE_HOSTS <scancodeio_settings_allowed_private_hosts>`
+setting, and without following redirects. Up to 200 submodules, on up to 5 nesting
+levels, are fetched, each as a shallow clone.
+
+The fetch fails when any of those checks is not met.
 
 .. _project_configuration_settings_policies:
 

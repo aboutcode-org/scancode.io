@@ -45,6 +45,7 @@ from scanpipe.pipes import scancode
 from scanpipe.pipes import symbols
 from scanpipe.pipes.input import copy_input
 from scanpipe.pipes.input import copy_inputs
+from scanpipe.tests import make_package
 from scanpipe.tests import make_resource_directory
 from scanpipe.tests import make_resource_file
 from scanpipe.tests import package_data1
@@ -338,6 +339,57 @@ class ScanPipeD2DPipesTest(TestCase):
         d2d.flag_processed_archives(self.project1)
         to_archive_embedded.refresh_from_db()
         self.assertEqual("", to_archive_embedded.status)
+
+    def test_scanpipe_pipes_d2d_flag_processed_archives_sibling_prefix(self):
+        never_extracted = make_resource_file(
+            self.project1, path="to/evil.jar", is_archive=True
+        )
+        make_resource_file(
+            self.project1, path="to/evil.jar-extract.txt", status=flag.MAPPED
+        )
+        make_resource_file(
+            self.project1, path="to/evil.jar-extract2/file.txt", status=flag.MAPPED
+        )
+
+        # A file located at the extraction path makes the extraction fail
+        failed_extraction = make_resource_file(
+            self.project1, path="to/failed.jar", is_archive=True
+        )
+        make_resource_file(
+            self.project1,
+            path="to/failed.jar-extract",
+            status=flag.IGNORED_EMPTY_FILE,
+        )
+
+        processed = make_resource_file(
+            self.project1, path="to/processed.jar", is_archive=True
+        )
+        make_resource_file(
+            self.project1, path="to/processed.jar-extract/file.txt", status=flag.MAPPED
+        )
+        make_resource_file(self.project1, path="to/processed.jar-extract.txt")
+        make_resource_file(self.project1, path="to/processed.jar-extract2/file.txt")
+
+        # An archive without content is extracted as an empty directory
+        extracted_empty = make_resource_file(
+            self.project1, path="to/empty.jar", is_archive=True
+        )
+        make_resource_directory(
+            self.project1,
+            path="to/empty.jar-extract",
+            status=flag.IGNORED_DIRECTORY,
+        )
+
+        d2d.flag_processed_archives(self.project1)
+
+        never_extracted.refresh_from_db()
+        self.assertEqual("", never_extracted.status)
+        failed_extraction.refresh_from_db()
+        self.assertEqual("", failed_extraction.status)
+        processed.refresh_from_db()
+        self.assertEqual(flag.ARCHIVE_PROCESSED, processed.status)
+        extracted_empty.refresh_from_db()
+        self.assertEqual(flag.ARCHIVE_PROCESSED, extracted_empty.status)
 
     def test_scanpipe_pipes_d2d_map_java_to_class(self):
         from1 = make_resource_file(
@@ -1523,6 +1575,93 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertIn(expected, buffer.getvalue())
         self.assertEqual(from_expected, relation[0].from_resource)
 
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_common_name_prefix(self):
+        to_dir = self.project1.codebase_path / "to/app.tar-extract/adaptive_media/js"
+        to_dir.mkdir(parents=True)
+        to_input_locations = [
+            self.data / "d2d-javascript/to/main.js.map",
+            self.data / "d2d-javascript/to/main.js",
+        ]
+        copy_inputs(to_input_locations, to_dir)
+        from_dir = self.project1.codebase_path / "from/app/adaptive_media/js"
+        from_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/from/main.js", from_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        resources = self.project1.codebaseresources
+        from_main = resources.get(path="from/app/adaptive_media/js/main.js")
+        to_main = resources.get(path="to/app.tar-extract/adaptive_media/js/main.js")
+        pipes.make_relation(from_main, to_main, "js_compiled")
+
+        # Relation of another archive, unrelated to the content of app.tar
+        from_other = make_resource_file(self.project1, "from/other/index.js")
+        to_other = make_resource_file(self.project1, "to/app.tar.gz-extract/index.js")
+        pipes.make_relation(from_other, to_other, "js_compiled")
+
+        d2d.map_javascript_colocation(self.project1)
+        relation = self.project1.codebaserelations.get(
+            to_resource__path="to/app.tar-extract/adaptive_media/js/main.js.map"
+        )
+        self.assertEqual("js_colocation", relation.map_type)
+        self.assertEqual(from_main, relation.from_resource)
+
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_common_parent(self):
+        to_dir = self.project1.codebase_path / "to/app.jar-extract/adaptive_media/js"
+        to_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/to/main.js.map", to_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+        make_resource_file(self.project1, "from/app/adaptive_media/js/main.js")
+        # Sorts before "from/app/", so it is mapped first when not excluded
+        make_resource_file(self.project1, "from/app-1/adaptive_media/js/main.js")
+
+        # The common parent is "from/app", not "from/app/lib"
+        from_core = make_resource_file(self.project1, "from/app/libcore/a.js")
+        to_core = make_resource_file(self.project1, "to/app.jar-extract/a.js")
+        pipes.make_relation(from_core, to_core, "js_compiled")
+        from_ui = make_resource_file(self.project1, "from/app/libui/b.js")
+        to_ui = make_resource_file(self.project1, "to/app.jar-extract/b.js")
+        pipes.make_relation(from_ui, to_ui, "js_compiled")
+
+        d2d.map_javascript_colocation(self.project1)
+        relation = self.project1.codebaserelations.get(map_type="js_colocation")
+        self.assertEqual(
+            "from/app/adaptive_media/js/main.js", relation.from_resource.path
+        )
+
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_root_common_parent(self):
+        to_dir = self.project1.codebase_path / "to/app.jar-extract/adaptive_media/js"
+        to_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/to/main.js.map", to_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+        make_resource_file(self.project1, "from/library/adaptive_media/js/main.js")
+
+        # The common parent is the root directory "from", not "from/lib"
+        from_core = make_resource_file(self.project1, "from/libcore/a.js")
+        to_core = make_resource_file(self.project1, "to/app.jar-extract/a.js")
+        pipes.make_relation(from_core, to_core, "js_compiled")
+        from_ui = make_resource_file(self.project1, "from/libui/b.js")
+        to_ui = make_resource_file(self.project1, "to/app.jar-extract/b.js")
+        pipes.make_relation(from_ui, to_ui, "js_compiled")
+
+        d2d.map_javascript_colocation(self.project1)
+        relations = self.project1.codebaserelations.filter(map_type="js_colocation")
+        self.assertQuerySetEqual([], relations)
+
+    def test_scanpipe_pipes_d2d_map_javascript_colocation_no_from_resources(self):
+        to_dir = self.project1.codebase_path / "to/app.jar-extract/js"
+        to_dir.mkdir(parents=True)
+        copy_input(self.data / "d2d-javascript/to/main.js.map", to_dir)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        # The "/test/" sources are mapped to classes but excluded from colocation
+        from_foo = make_resource_file(self.project1, "from/app/src/test/java/Foo.java")
+        to_foo = make_resource_file(self.project1, "to/app.jar-extract/Foo.class")
+        pipes.make_relation(from_foo, to_foo, "java_to_class")
+
+        d2d.map_javascript_colocation(self.project1)
+        relations = self.project1.codebaserelations.filter(map_type="js_colocation")
+        self.assertQuerySetEqual([], relations)
+
     def test_map_thirdparty_npm_packages(self):
         to_dir = (
             self.project1.codebase_path / "to/project.tar.zst-extract/osgi/marketplace/"
@@ -1553,12 +1692,45 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertEqual(1, self.project1.discoveredpackages.count())
         self.assertEqual("npm-package-lookup", package_json.status)
 
+    def test_scanpipe_pipes_d2d_map_thirdparty_npm_packages_common_name_prefix(self):
+        # Unlike "commander", "cors" sorts after "co/" when the collation ignores "/".
+        package_names = ["co", "cors"]
+        for name in package_names:
+            package_dir = self.project1.codebase_path / "to/node_modules" / name
+            package_dir.mkdir(parents=True)
+            package_json = json.dumps({"name": name, "version": "1.0.0"})
+            (package_dir / "package.json").write_text(package_json)
+            (package_dir / "index.js").write_text(name)
+        pipes.collect_and_create_codebase_resources(self.project1)
+
+        buffer = io.StringIO()
+        d2d.map_thirdparty_npm_packages(self.project1, logger=buffer.write)
+        self.assertIn("4 resources mapped", buffer.getvalue())
+
+        self.assertEqual(2, self.project1.discoveredpackages.count())
+        for name in package_names:
+            package = self.project1.discoveredpackages.get(name=name)
+            self.assertQuerySetEqual(
+                [
+                    f"to/node_modules/{name}/index.js",
+                    f"to/node_modules/{name}/package.json",
+                ],
+                package.codebase_resources.values_list("path", flat=True),
+                ordered=False,
+            )
+
     def test_scanpipe_pipes_d2d_get_project_resources_qs(self):
         package_resource = make_resource_file(
             self.project1, "package.jar", is_archive=True
         )
-        make_resource_directory(self.project1, "package.jar-extract/")
+        make_resource_directory(self.project1, "package.jar-extract")
         make_resource_file(self.project1, "package.jar-extract/foo.class")
+
+        # Those siblings of the archive should not be returned
+        make_resource_file(self.project1, "package.jar.sha1")
+        make_resource_file(self.project1, "package.jar2")
+        make_resource_file(self.project1, "package.jar-backup/bar.class")
+        make_resource_file(self.project1, "package.jar-extract2/bar.class")
 
         directory_resource = make_resource_directory(self.project1, "directory1")
         make_resource_file(self.project1, "directory1/foo.txt")
@@ -1571,7 +1743,7 @@ class ScanPipeD2DPipesTest(TestCase):
         resources_qs = d2d.get_project_resources_qs(self.project1, resources=resources)
         expected_paths = [
             "package.jar",
-            "package.jar-extract/",
+            "package.jar-extract",
             "package.jar-extract/foo.class",
             "directory1",
             "directory1/foo.txt",
@@ -2172,6 +2344,39 @@ class ScanPipeD2DPipesTest(TestCase):
         self.assertEqual(2, package1_resource_count)
         self.assertEqual(0, package2_resource_count)
 
+    def test_scanpipe_pipes_d2d_match_purldb_resources_post_process_sibling(self):
+        matched = flag.MATCHED_TO_PURLDB_RESOURCE
+        make_resource_directory(self.project1, "to/a.jar-extract")
+        foo = make_resource_file(
+            self.project1, "to/a.jar-extract/foo.class", status=matched
+        )
+        bar = make_resource_file(
+            self.project1, "to/a.jar-extract/bar.class", status=matched
+        )
+        sibling_foo = make_resource_file(
+            self.project1, "to/a.jar-extract2/foo.class", status=matched
+        )
+        sibling_baz = make_resource_file(
+            self.project1, "to/a.jar-extract2/baz.class", status=matched
+        )
+
+        # Best match for a.jar-extract/ with 2 resources, against 1 for the sibling
+        # package, unless the content of a.jar-extract2/ is counted.
+        package = make_package(self.project1, "pkg:maven/org/a@1.0")
+        package.add_resources([foo, bar])
+        sibling_package = make_package(self.project1, "pkg:maven/org/a@2.0")
+        sibling_package.add_resources([foo, sibling_foo, sibling_baz])
+
+        d2d.match_purldb_resources_post_process(self.project1)
+
+        self.assertQuerySetEqual(
+            [bar, foo], package.codebase_resources.order_by("path")
+        )
+        self.assertQuerySetEqual(
+            [sibling_baz, sibling_foo],
+            sibling_package.codebase_resources.order_by("path"),
+        )
+
     def test_scanpipe_pipes_d2d_map_elfs(self):
         input_dir = self.project1.input_path
         input_resources = [
@@ -2404,6 +2609,33 @@ class ScanPipeD2DPipesTest(TestCase):
             CodebaseResource.objects.filter(
                 project=self.project1, status="requires-review"
             ).count(),
+        )
+
+    @mock.patch(
+        "scanpipe.pipes.d2d.symbols.collect_and_store_tree_sitter_symbols_and_strings"
+    )
+    @mock.patch("scanpipe.pipes.d2d.symbolmap.map_resources_with_symbols")
+    def test_scanpipe_pipes_d2d_map_binaries_with_symbols_escapes_logged_path(
+        self, mock_map_resources, mock_collect_symbols
+    ):
+        make_resource_file(
+            self.project1,
+            path="to/app\nINFO forged \x1b[31m",
+            extra_data={"elf_symbols": ["main"]},
+        )
+        logger = mock.Mock()
+
+        d2d.map_binaries_with_symbols(
+            project=self.project1,
+            from_resources=self.project1.codebaseresources.from_codebase(),
+            to_resources=self.project1.codebaseresources.to_codebase(),
+            map_types=["elf_symbols"],
+            logger=logger,
+        )
+
+        mock_map_resources.assert_called_once()
+        logger.assert_called_with(
+            "Mapping source files to binary at 'to/app\\nINFO forged \\x1b[31m'"
         )
 
     @skipIf(sys.platform == "darwin", "Test is failing on macOS")

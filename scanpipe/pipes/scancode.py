@@ -37,6 +37,7 @@ from django.db.models import Q
 
 from commoncode import fileutils
 from commoncode.resource import VirtualCodebase
+from extractcode import EXTRACT_SUFFIX
 from extractcode import api as extractcode_api
 from licensedcode.cache import populate_cache
 from licensedcode.detection import DetectionCategory
@@ -112,6 +113,30 @@ def get_max_workers(keep_available):
     return max_workers
 
 
+def remove_extraction_symlinks(target):
+    """
+    Remove the ``target`` extraction directory when it is a symlink, or all the
+    symlinks located in it. Return a dict with an error when a symlink is removed.
+
+    extractcode writes through the symlinks already in place, for example from a Git
+    repository: the archive content could be written anywhere on the server. The
+    symlinks are removed whatever their target, as it can change once the other
+    symlinks are removed or the other archives extracted.
+    """
+    target = Path(target)
+    if target.is_symlink():
+        symlinks = [target]
+    else:
+        symlinks = [path for path in target.rglob("*") if path.is_symlink()]
+
+    for symlink in symlinks:
+        symlink.unlink()
+
+    if not symlinks:
+        return {}
+    return {str(target): [f"{len(symlinks)} symlink(s) removed before extraction."]}
+
+
 def extract_archive(location, target):
     """
     Extract a single archive or compressed file at `location` to the `target`
@@ -121,7 +146,7 @@ def extract_archive(location, target):
 
     Wrapper of the `extractcode.api.extract_archive` function.
     """
-    errors = {}
+    errors = remove_extraction_symlinks(target)
 
     for event in extractcode_api.extract_archive(location, target):
         if event.done and event.errors:
@@ -151,6 +176,12 @@ def extract_archives(location, recurse=False):
     }
 
     errors = {}
+    for directory in list(Path(location).rglob(f"*{EXTRACT_SUFFIX}")):
+        parent_names = directory.relative_to(location).parts[:-1]
+        is_nested = any(name.endswith(EXTRACT_SUFFIX) for name in parent_names)
+        if not is_nested:
+            errors.update(remove_extraction_symlinks(directory))
+
     for event in extractcode_api.extract_archives(location, **options):
         if event.done and event.errors:
             errors[str(event.source)] = event.errors
@@ -205,6 +236,29 @@ def get_resource_info(location):
     file_info.update(other_info)
 
     return file_info
+
+
+def get_resource_info_or_empty(location):
+    """Return the resource info of the `location`, empty when it cannot be read."""
+    try:
+        return get_resource_info(location)
+    except OSError:
+        return {}
+
+
+def get_resources_info(locations):
+    """
+    Yield the resource info of each of the `locations`, in the same order.
+
+    Multiprocessing is controlled through the SCANCODEIO_PROCESSES setting.
+    """
+    max_workers = get_max_workers(keep_available=1)
+    if max_workers <= 1:
+        yield from map(get_resource_info_or_empty, locations)
+        return
+
+    with futures.ProcessPoolExecutor(max_workers) as executor:
+        yield from executor.map(get_resource_info_or_empty, locations, chunksize=64)
 
 
 def _scan_resource(
@@ -383,7 +437,7 @@ def scan_resources(
             save_func(resource, scan_results, scan_errors)
         return
 
-    logger.info(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
+    logger.debug(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
 
     package_only = scan_func_kwargs.get("package_only", False)
     uses_license_index = scan_func in [scan_file, scan_for_package_data]
@@ -500,18 +554,18 @@ def add_resource_to_package(package_uid, resource, project):
     """
     Relate a DiscoveredPackage to `resource` from `project` using `package_uid`.
 
+    Skip resources flagged as ``ignored-pattern``.
     Add a ProjectMessage when the DiscoveredPackage could not be fetched using the
     provided `package_uid`.
     """
     if not package_uid:
         return
 
-    resource_package = resource.discovered_packages.filter(package_uid=package_uid)
-    if resource_package.exists():
+    if resource.status == flag.IGNORED_PATTERN:
         return
 
     try:
-        package = project.discoveredpackages.get(package_uid=package_uid)
+        package = project.discoveredpackages.only("pk").get(package_uid=package_uid)
     except ObjectDoesNotExist as error:
         details = {"package_uid": str(package_uid)}
         project.add_error(
@@ -528,10 +582,10 @@ def collect_and_create_license_detections(project):
     license detections present in the CodebaseResources and
     DiscoveredPackages of `project`.
     """
-    logger.info(f"Project {project} collect_license_detections:")
+    logger.debug(f"Project {project} collect_license_detections:")
 
     for resource in project.codebaseresources.has_license_detections():
-        logger.info(f"  Processing: {resource.path} for licenses")
+        logger.debug(f"  Processing: {resource.path} for licenses")
 
         for detection_data in resource.license_detections:
             pipes.update_or_create_license_detection(
@@ -618,7 +672,7 @@ def assemble_packages(project, progress_logger):
     from the parsed package data present in the CodebaseResources of `project`,
     using the respective package handlers for each package manifest type.
     """
-    logger.info(f"Project {project} assemble_packages:")
+    logger.debug(f"Project {project} assemble_packages:")
     processed_paths = set()
 
     resources_with_package = project.codebaseresources.has_package_data()
@@ -638,14 +692,14 @@ def assemble_package(resource, project, processed_paths):
     Process a single resource to assemble packages, dependencies, and related codebase
     resources.
     """
-    logger.info(f"  Processing: {resource.path}")
+    logger.debug(f"  Processing: {resource.path}")
 
     for mapping in resource.package_data:
         package_data = packagedcode_models.PackageData.from_dict(mapping=mapping)
-        logger.info(f"  Package data: {package_data.purl}")
+        logger.debug(f"  Package data: {package_data.purl}")
 
         handler = get_package_handler(package_data)
-        logger.info(f"  Selected package handler: {handler.__name__}")
+        logger.debug(f"  Selected package handler: {handler.__name__}")
 
         extracted_items = handler.assemble(
             package_data=package_data,
@@ -655,7 +709,7 @@ def assemble_package(resource, project, processed_paths):
         )
 
         for item in extracted_items:
-            logger.info(f"    Processing item: {item}")
+            logger.debug(f"    Processing item: {item}")
             if isinstance(item, packagedcode_models.Package):
                 pipes.update_or_create_package(project, item.to_dict())
             elif isinstance(item, packagedcode_models.Dependency):
@@ -674,10 +728,10 @@ def process_package_data(project, static_resolve=False):
     Here package assembly though package handlers are not performed, instead
     package/dependency objects are created directly from package data.
     """
-    logger.info(f"Project {project} process_package_data:")
+    logger.debug(f"Project {project} process_package_data:")
 
     for resource in project.codebaseresources.has_package_data():
-        logger.info(f"  Processing: {resource.path}")
+        logger.debug(f"  Processing: {resource.path}")
         for package_mapping in resource.package_data:
             create_packages_and_dependencies_from_mapping(
                 project=project,
@@ -711,7 +765,7 @@ def create_packages_and_dependencies_from_mapping(
     if not pd.can_assemble:
         return
 
-    logger.info(f"  Package data: {pd.purl}")
+    logger.debug(f"  Package data: {pd.purl}")
 
     package_data = pd.to_dict()
     dependencies = package_data.pop("dependencies")
@@ -750,7 +804,7 @@ def resolve_dependencies(project):
     Match and merge resolved dependencies to create a dependency graph of
     direct dependency relations between resolved packages.
     """
-    logger.info(f"Project {project} resolve_dependencies:")
+    logger.debug(f"Project {project} resolve_dependencies:")
     for resource in project.codebaseresources.has_package_data():
         for package_mapping in resource.package_data:
             create_packages_and_dependencies_from_mapping(
@@ -1162,7 +1216,12 @@ def set_codebase_resource_for_package(codebase_resource, discovered_package):
     Assign the `discovered_package` to the `codebase_resource` and set its
     status to "application-package", unless an earlier step, such as the
     deploy-to-develop mapping, already set a status.
+
+    Skip resources flagged as ``ignored-pattern``.
     """
+    if codebase_resource.status == flag.IGNORED_PATTERN:
+        return
+
     codebase_resource.add_package(discovered_package)
     if not codebase_resource.status:
         codebase_resource.update(status=flag.APPLICATION_PACKAGE)

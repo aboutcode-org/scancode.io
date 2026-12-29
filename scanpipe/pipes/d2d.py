@@ -40,7 +40,7 @@ from django.template.defaultfilters import pluralize
 
 from binary_inspector.binary import collect_and_parse_macho_symbols
 from binary_inspector.binary import collect_and_parse_winpe_symbols
-from commoncode.paths import common_prefix
+from commoncode.paths import common_path_prefix
 from elf_inspector.binary import collect_and_parse_elf_symbols
 from elf_inspector.dwarf import get_dwarf_paths
 from extractcode import EXTRACT_SUFFIX
@@ -643,7 +643,8 @@ def get_project_resources_qs(project, resources):
             # This is done to capture the extracted contents of the archive we
             # matched to. Generally, the archive contents are in a directory
             # that is the archive path with `-extract` at the end.
-            lookups |= Q(path__startswith=resource.path)
+            extract_path = f"{resource.path}{EXTRACT_SUFFIX}"
+            lookups |= Q(path=extract_path) | Q(path__startswith=f"{extract_path}/")
         elif resource.is_dir:
             # We add a trailing slash to avoid matching on directories we do not
             # intend to. For example, if we have matched on the directory with
@@ -1459,7 +1460,7 @@ def _map_javascript_colocation_resource(
     coloaction_path, _ = path.rsplit("-extract/", 1)
 
     neighboring_relations = project.codebaserelations.filter(
-        to_resource__path__startswith=coloaction_path,
+        to_resource__path__startswith=f"{coloaction_path}-extract/",
         map_type__in=["java_to_class", "js_compiled"],
     )
 
@@ -1469,13 +1470,16 @@ def _map_javascript_colocation_resource(
     common_parent = neighboring_relations[0].from_resource.path
     for relation in neighboring_relations:
         s2 = relation.from_resource.path
-        common_parent, _ = common_prefix(common_parent, s2)
+        common_parent, _ = common_path_prefix(common_parent, s2)
 
     # No colocation mapping if the common parent is the root directory.
     if not common_parent or len(Path(common_parent).parts) < 2:
         return 0
 
-    from_neighboring_resources = from_resources.filter(path__startswith=common_parent)
+    # The common parent is a file when all the relations have the same source.
+    from_neighboring_resources = from_resources.filter(
+        Q(path=common_parent) | Q(path__startswith=f"{common_parent}/")
+    )
 
     if sources := js.get_map_sources(to_resource):
         with suppress(MultipleObjectsReturned, ObjectDoesNotExist):
@@ -1557,17 +1561,20 @@ def flag_processed_archives(project):
 
     for archive_resource in to_resources.archives():
         extract_path = archive_resource.path + EXTRACT_SUFFIX
+        in_extract_directory = Q(
+            path=extract_path, type=CodebaseResource.Type.DIRECTORY
+        ) | Q(path__startswith=f"{extract_path}/")
 
         # Skip archives that were not actually extracted to prevent getting
         # flagged as "processed" (archives that's not supported by
         # extractcode).
         extracted_exists = project.codebaseresources.filter(
-            path__startswith=extract_path
+            in_extract_directory
         ).exists()
         if not extracted_exists:
             continue
 
-        archive_unmapped_resources = to_resources.filter(path__startswith=extract_path)
+        archive_unmapped_resources = to_resources.filter(in_extract_directory)
         # Check if all resources in the archive "-extract" directory have been mapped.
         # Flag the archive resource as processed only when all resources are mapped.
         if not archive_unmapped_resources.exists():
@@ -1611,7 +1618,7 @@ def _map_thirdparty_npm_packages(package_json, to_resources, project):
 
     package = next(NpmPackageJsonHandler.parse(package_json.location))
 
-    package_resources = to_resources.filter(path__startswith=path_parent)
+    package_resources = to_resources.filter(path__startswith=f"{path_parent}/")
 
     purl_in_package = all([package, package.type, package.name, package.version])
 
@@ -1918,7 +1925,7 @@ def _match_purldb_resources_post_process(directory, to_resources):
 
     # Exclude the content of nested archive.
     interesting_codebase_resources = (
-        to_resources.filter(path__startswith=directory.path)
+        to_resources.filter(path__startswith=f"{directory.path}/")
         .filter(status=flag.MATCHED_TO_PURLDB_RESOURCE)
         .exclude(path__regex=rf"^{escaped_directory_path}.*-extract\/.*$")
     )
@@ -2475,7 +2482,7 @@ def map_binaries_with_symbols(
             continue
 
         if logger:
-            logger(f"Mapping source files to binary at {to_resource.path}")
+            logger(f"Mapping source files to binary at {to_resource.path!r}")
 
         symbolmap.map_resources_with_symbols(
             project=project,

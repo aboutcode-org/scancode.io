@@ -57,7 +57,9 @@ class ScanCodebase(Pipeline):
 
     def collect_and_create_codebase_resources(self):
         """Collect and create codebase resources."""
-        pipes.collect_and_create_codebase_resources(self.project)
+        pipes.collect_and_create_codebase_resources(
+            self.project, progress_logger=self.log
+        )
 
     def scan_for_application_packages(self):
         """Scan unknown resources for packages information."""

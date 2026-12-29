@@ -31,11 +31,19 @@ from unittest import mock
 from django.apps import apps
 from django.test import TestCase
 
+from container_inspector.distro import Distro
+from container_inspector.image import Layer
+from packagedcode.models import PackageWithResources
+
 from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import docker
+from scanpipe.pipes import flag
 from scanpipe.pipes.input import copy_inputs
 from scanpipe.tests import FIXTURES_REGEN
+from scanpipe.tests import make_installed_packages
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 scanpipe_app = apps.get_app_config("scanpipe")
 
@@ -333,6 +341,110 @@ class ScanPipeDockerPipesTest(TestCase):
         self.assertEqual(3, len(tarballs))
         for path in tarballs:
             self.assertTrue(path.name.endswith(expected_extensions))
+
+    def test_scanpipe_pipes_docker_scan_image_for_system_packages(self):
+        project = make_project()
+        resource = make_resource_file(
+            project, path="img/layer1/usr/bin/curl", rootfs_path="/usr/bin/curl"
+        )
+        layer1_packages = make_installed_packages(["usr/bin/curl", "usr/bin/missing"])
+        new_package = PackageWithResources(type="deb", name="git", version="2.0")
+        # The packages of the first layer are also installed in the second one.
+        layer2_packages = [*layer1_packages, ("pkg:deb/git@2.0", new_package)]
+        layers = [
+            SimpleNamespace(
+                layer_id="layer1",
+                get_installed_packages=mock.Mock(return_value=iter(layer1_packages)),
+            ),
+            SimpleNamespace(
+                layer_id="layer2",
+                get_installed_packages=mock.Mock(return_value=iter(layer2_packages)),
+            ),
+        ]
+        image = SimpleNamespace(
+            distro=Distro(identifier="debian"), image_id="image1", layers=layers
+        )
+        progress_logger = mock.Mock()
+
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            docker.scan_image_for_system_packages(project, image, progress_logger)
+
+        self.assertEqual(21, project.discoveredpackages.count())
+        curl_package = project.discoveredpackages.get(name="curl")
+        self.assertEqual("img-image1-layer-01-layer1", curl_package.tag)
+        self.assertEqual(["/usr/bin/missing"], curl_package.missing_resources)
+        self.assertEqual([resource], list(curl_package.codebase_resources.all()))
+        git_package = project.discoveredpackages.get(name="git")
+        self.assertEqual("img-image1-layer-02-layer2", git_package.tag)
+
+        messages = [call.args[0] for call in progress_logger.call_args_list]
+        self.assertEqual(12, len(messages))
+        self.assertEqual("Collecting system packages from layer 1/2", messages[0])
+        self.assertTrue(messages[1].startswith("Progress: 10% (2/20)"))
+        self.assertEqual("Collecting system packages from layer 2/2", messages[11])
+
+    def test_scanpipe_pipes_docker_create_system_package(self):
+        project = make_project()
+        curl1 = make_resource_file(
+            project, "img/layer1/bin/curl", rootfs_path="/bin/curl", sha256="aaa"
+        )
+        curl2 = make_resource_file(
+            project, "img/layer2/bin/curl", rootfs_path="/bin/curl", sha256="bbb"
+        )
+        readme = make_resource_file(
+            project, "img/layer2/README", rootfs_path="/README", sha256="ccc"
+        )
+        _, package = make_installed_packages(["bin/curl", "README", "missing"])[0]
+        package.resources[0].sha256 = "aaa"
+        package.resources[1].sha256 = "ccc"
+        layer = SimpleNamespace(layer_id="layer2")
+
+        # The number of queries does not depend on the number of installed files.
+        with self.assertNumQueries(6):
+            docker.create_system_package(project, "pkg", package, layer, "tag")
+
+        created_package = project.discoveredpackages.get()
+        self.assertEqual("tag", created_package.tag)
+        self.assertEqual(["/missing"], created_package.missing_resources)
+        self.assertEqual(["bin/curl"], created_package.modified_resources)
+        self.assertCountEqual([readme, curl2], created_package.codebase_resources.all())
+
+        readme.refresh_from_db()
+        self.assertEqual(flag.SYSTEM_PACKAGE, readme.status)
+        curl2.refresh_from_db()
+        self.assertEqual(flag.SYSTEM_PACKAGE, curl2.status)
+        # Same file in another layer
+        curl1.refresh_from_db()
+        self.assertEqual("", curl1.status)
+
+    def test_scanpipe_pipes_docker_create_codebase_resources(self):
+        project = make_project()
+        layer_location = project.codebase_path / "img" / "layer1"
+        (layer_location / "bin").mkdir(parents=True)
+        curl_location = layer_location / "bin" / "curl"
+        curl_location.write_text("content")
+        # The layer ID is the SHA256 of the archive, any file will do.
+        layer = Layer(
+            archive_location=str(curl_location), extracted_location=str(layer_location)
+        )
+        image = SimpleNamespace(
+            image_id="image1", extracted_location="img", layers=[layer]
+        )
+
+        docker.create_codebase_resources(project, image, batch_size=1)
+
+        tag = "img-image1-layer-01-ed7002"
+        expected = [
+            ("img", "", "", "", "directory"),
+            ("img/layer1", "img", "", tag, "directory"),
+            ("img/layer1/bin", "img/layer1", "/bin", tag, "directory"),
+            ("img/layer1/bin/curl", "img/layer1/bin", "/bin/curl", tag, "file"),
+        ]
+        fields = ["path", "parent_path", "rootfs_path", "tag", "type"]
+        resources = project.codebaseresources.all()
+        self.assertEqual(expected, list(resources.values_list(*fields)))
+        self.assertEqual("9a0364b9e99bb480dd25e1f0284c8555", resources[3].md5)
+        self.assertEqual(layer.layer_id, resources[1].extra_data["layer"]["layer_id"])
 
     def test_pipes_docker_get_layers_data(self):
         p1 = Project.objects.create(name="Analysis")

@@ -22,6 +22,7 @@
 
 import logging
 from collections import defaultdict
+from itertools import chain
 
 from django.conf import settings
 
@@ -128,12 +129,39 @@ def get_purl_lookup_key(plain_purl):
     return lowercase_name_package_url.to_string()
 
 
+def get_lookup_purl(package):
+    """
+    Return the plain PURL used to look up the vulnerabilities of the `package`.
+    This is the source package for Debian, as the advisories are not available for
+    the binary packages built from it.
+    """
+    # The dependencies do not have source packages.
+    source_packages = getattr(package, "source_packages", None)
+    if package.type != "deb" or not source_packages:
+        return get_plain_purl(package.package_url)
+
+    try:
+        source_package_url = PackageURL.from_string(source_packages[0])
+        # The source PURL can be without a namespace, and without a version when it is
+        # the same as the one of the binary package.
+        lookup_package_url = PackageURL(
+            type=package.type,
+            namespace=package.namespace,
+            name=source_package_url.name,
+            version=source_package_url.version or package.version,
+        )
+    except ValueError:
+        return get_plain_purl(package.package_url)
+
+    return lookup_package_url.to_string()
+
+
 def get_packages_by_plain_purl(packages):
-    """Return the `packages` that have a PURL, grouped by plain PURL."""
+    """Return the `packages` that have a PURL, grouped by plain PURL to look up."""
     packages_by_plain_purl = defaultdict(list)
     for package in packages:
-        if package_url := package.package_url:
-            packages_by_plain_purl[get_plain_purl(package_url)].append(package)
+        if package.package_url:
+            packages_by_plain_purl[get_lookup_purl(package)].append(package)
     return dict(packages_by_plain_purl)
 
 
@@ -236,7 +264,7 @@ def get_vulnerabilities_by_plain_purl(plain_purls, chunk_size):
     Return the vulnerabilities of each matched plain PURL from `plain_purls`, by
     `get_purl_lookup_key` of the plain PURL.
     The vulnerabilities of all the qualifiers and subpath variants of a plain PURL
-    are merged, without duplicates.
+    are merged, without duplicates, keeping the fixes of all the variants.
     """
     vulnerabilities_by_plain_purl = defaultdict(dict)
 
@@ -252,7 +280,14 @@ def get_vulnerabilities_by_plain_purl(plain_purls, chunk_size):
             vulnerabilities_by_uid = vulnerabilities_by_plain_purl[lookup_key]
             for vulnerability in get_affected_by_vulnerabilities(package_data):
                 advisory_uid = vulnerability["advisory_uid"]
-                vulnerabilities_by_uid.setdefault(advisory_uid, vulnerability)
+                stored = vulnerabilities_by_uid.setdefault(advisory_uid, vulnerability)
+                # The fixes can differ between variants, such as the Debian releases.
+                fixed_by_packages = [
+                    *(stored.get("fixed_by_packages") or []),
+                    *(vulnerability.get("fixed_by_packages") or []),
+                ]
+                if fixed_by_packages:
+                    stored["fixed_by_packages"] = list(dict.fromkeys(fixed_by_packages))
 
     return {
         plain_purl: list(vulnerabilities_by_uid.values())
@@ -276,12 +311,15 @@ def fetch_vulnerabilities(
 ):
     """
     Fetch and store vulnerabilities for each provided `packages`.
-    The PURLs, without qualifiers and subpath, are used for the lookups in batch of
-    `chunk_size` per request.
+    The PURLs from `get_lookup_purl` are used for the lookups in batch of `chunk_size`
+    per request.
     The vulnerabilities of every matched package are replaced, including with an
     empty list, only once all the lookups succeeded.
     """
     packages_by_plain_purl = get_packages_by_plain_purl(packages)
+    if not packages_by_plain_purl:
+        return
+
     vulnerabilities_by_plain_purl = get_vulnerabilities_by_plain_purl(
         plain_purls=list(packages_by_plain_purl),
         chunk_size=chunk_size,
@@ -300,14 +338,19 @@ def fetch_vulnerabilities(
             package.affected_by_vulnerabilities = affected_by
             unsaved_objects.append(package)
 
+    checked_packages = list(chain.from_iterable(packages_by_plain_purl.values()))
+    model_class = checked_packages[0].__class__
     if unsaved_objects:
-        model_class = unsaved_objects[0].__class__
         model_class.objects.bulk_update(
             objs=unsaved_objects,
             fields=["affected_by_vulnerabilities"],
             batch_size=1000,
         )
-        logger(
-            f"{len(unsaved_objects)} {model_class._meta.verbose_name_plural} updated "
-            f"with vulnerability data."
-        )
+
+    vulnerable_count = sum(
+        1 for package in checked_packages if package.affected_by_vulnerabilities
+    )
+    logger(
+        f"{vulnerable_count:,d} vulnerable out of {len(checked_packages):,d} "
+        f"{model_class._meta.verbose_name_plural} checked."
+    )

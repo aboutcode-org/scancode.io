@@ -220,8 +220,22 @@ GitLab project in a subgroup, use the URL ending with ``.git``.
 .. note::
     Use an ``https://`` URL. The redirects are not followed, so an ``http://`` URL
     redirected to ``https://`` fails. SSH URLs (``git@github.com:...``, ``ssh://``),
-    unencrypted ``git://`` URLs, local paths, ``file://`` URLs, and repositories on a
-    private or internal network address are refused.
+    unencrypted ``git://`` URLs, local paths, ``file://`` URLs, repository names with a
+    ``$`` character, and repositories on a private or internal network address are
+    refused.
+
+The Git submodules declared in the repository ``.gitmodules`` file are not fetched by
+default. Enable the ``fetch_git_submodules`` project setting, documented in
+:ref:`project_configuration`, to also fetch those submodules, including nested ones,
+each as a shallow clone.
+
+The symlinks located in the extraction directory of an archive, such as
+``archive.zip-extract/``, are removed before the extraction, and reported as an error
+in the project messages. For the ``map_deploy_to_develop`` pipeline, this applies to
+the whole ``from/`` or ``to/`` directory an archive is extracted to.
+
+The symlinks of the repository are not followed when looking for the input files, for
+example by the ``load_inventory`` pipeline.
 
 .. _inputs_authentication:
 

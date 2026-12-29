@@ -25,9 +25,12 @@ import uuid
 import warnings
 from datetime import datetime
 from functools import wraps
+from types import SimpleNamespace
 from unittest import mock
 
 from django.apps import apps
+
+from packagedcode.models import PackageWithResources
 
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
@@ -128,6 +131,25 @@ def make_package(project, package_url, **data):
     package.set_package_url(package_url)
     package.save()
     return package
+
+
+def make_installed_packages(resource_paths):
+    """Return 20 system packages, the first one, curl, with the ``resource_paths``."""
+    curl = PackageWithResources(type="deb", name="curl", version="1.0")
+    curl.resources = [
+        SimpleNamespace(path=path, get_path=mock.Mock(return_value=path))
+        for path in resource_paths
+    ]
+    curl.to_dict = mock.Mock(
+        return_value={"type": "deb", "name": "curl", "version": "1.0"}
+    )
+    installed_packages = [("pkg:deb/curl@1.0", curl)]
+
+    for index in range(19):
+        package = PackageWithResources(type="deb", name=f"lib{index}", version="1")
+        installed_packages.append((f"pkg:deb/lib{index}@1", package))
+
+    return installed_packages
 
 
 def make_dependency(project, **data):

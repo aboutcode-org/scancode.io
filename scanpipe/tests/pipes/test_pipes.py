@@ -559,6 +559,49 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         self.assertEqual("CodebaseResource", error.model)
         self.assertEqual({"resource_path": "notice.NOTICE"}, error.details)
 
+    @mock.patch("scanpipe.pipes.scancode.get_resource_info")
+    def test_scanpipe_pipes_make_codebase_resource_with_info(self, mock_get_info):
+        project = make_project()
+        resource = pipes.make_codebase_resource(
+            project,
+            location=str(project.codebase_path / "notice.NOTICE"),
+            resource_info={"type": "file", "name": "notice.NOTICE", "size": 12},
+            tag="layer",
+        )
+
+        mock_get_info.assert_not_called()
+        resource.refresh_from_db()
+        self.assertEqual("notice.NOTICE", resource.path)
+        self.assertEqual(12, resource.size)
+        self.assertEqual("layer", resource.tag)
+
+    def test_scanpipe_pipes_bulk_create_codebase_resources(self):
+        project = make_project()
+        CodebaseResource.objects.create(project=project, path="a.txt", tag="existing")
+        paths = ["a.txt", "b.txt", "c.txt", "c.txt"]
+        resources = [CodebaseResource(project=project, path=path) for path in paths]
+
+        with self.assertNumQueries(6):
+            pipes.bulk_create_codebase_resources(iter(resources), batch_size=2)
+
+        created_paths = list(project.codebaseresources.values_list("path", flat=True))
+        self.assertEqual(["a.txt", "b.txt", "c.txt"], created_paths)
+        self.assertEqual("existing", project.codebaseresources.get(path="a.txt").tag)
+        self.assertEqual(0, project.projectmessages.count())
+
+    def test_scanpipe_pipes_bulk_create_codebase_resources_invalid_path(self):
+        project = make_project()
+        # Name of a file that is not encoded in UTF-8, as returned by os.walk().
+        invalid_path = "caf\udce9.txt"
+        paths = ["a.txt", invalid_path, "b.txt"]
+        resources = [CodebaseResource(project=project, path=path) for path in paths]
+
+        pipes.bulk_create_codebase_resources(resources)
+
+        created_paths = list(project.codebaseresources.values_list("path", flat=True))
+        self.assertEqual(["a.txt", "b.txt"], created_paths)
+        self.assertEqual(0, project.projectmessages.count())
+
     def test_scanpipe_add_resource_to_package(self):
         project1 = Project.objects.create(name="Analysis")
         resource1 = make_resource_file(project=project1, path="filename.ext")
@@ -584,6 +627,23 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         # resource.
         scancode.add_resource_to_package(package1.package_uid, resource1, project1)
         self.assertEqual(len(resource1.for_packages), 1)
+
+    def test_scanpipe_add_resource_to_package_ignored_pattern(self):
+        project1 = Project.objects.create(name="Analysis")
+        ignored_resource = make_resource_file(
+            project=project1, path="ignored.ext", status=flag.IGNORED_PATTERN
+        )
+        package1 = pipes.update_or_create_package(project1, package_data1)
+
+        scancode.add_resource_to_package(
+            package1.package_uid, ignored_resource, project1
+        )
+        self.assertFalse(ignored_resource.for_packages)
+        self.assertEqual(0, package1.codebase_resources.count())
+        self.assertEqual(0, project1.projectmessages.count())
+
+        scancode.add_resource_to_package("not_available", ignored_resource, project1)
+        self.assertEqual(0, project1.projectmessages.count())
 
     def test_scanpipe_loop_progress_as_context_manager(self):
         total_iterations = 100
@@ -689,6 +749,20 @@ class ScanPipePipesTransactionTest(TransactionTestCase):
         self.assertEqual("from", from_resource.tag)
         to_resource = p1.codebaseresources.get(path="to/a.txt")
         self.assertEqual("to", to_resource.tag)
+
+    def test_scanpipe_pipes_collect_and_create_codebase_resources_progress(self):
+        project = make_project()
+        for index in range(20):
+            (project.codebase_path / f"file{index}.txt").touch()
+
+        progress_logger = mock.Mock()
+        pipes.collect_and_create_codebase_resources(
+            project, progress_logger=progress_logger
+        )
+
+        self.assertEqual(20, project.codebaseresources.count())
+        self.assertEqual(10, progress_logger.call_count)
+        progress_logger.assert_called_with("Progress: 100% (20/20)")
 
     def test_scanpipe_pipes_collect_and_create_codebase_resources_existing(self):
         p1 = Project.objects.create(name="Analysis")

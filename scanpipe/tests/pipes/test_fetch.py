@@ -34,6 +34,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.test import override_settings
 
+import git
 import requests
 import urllib3
 from requests import auth as request_auth
@@ -558,9 +559,9 @@ class ScanPipeFetchPipesTest(TestCase):
         git_env = mock_clone_from.call_args.kwargs["env"]
         self.assertEqual("http.followRedirects", git_env["GIT_CONFIG_KEY_0"])
         self.assertEqual("false", git_env["GIT_CONFIG_VALUE_0"])
-        self.assertEqual("http.curloptResolve", git_env["GIT_CONFIG_KEY_1"])
+        self.assertIn("http.curloptResolve", git_env.values())
         expected = "github.com:443:140.82.121.4"
-        self.assertEqual(expected, git_env["GIT_CONFIG_VALUE_1"])
+        self.assertIn(expected, git_env.values())
 
         self.assertEqual(url, download.uri)
         self.assertEqual("scancode.io.git", download.filename)
@@ -595,6 +596,232 @@ class ScanPipeFetchPipesTest(TestCase):
         self.assertEqual("Unsafe URL: https://internal.host", str(cm.exception))
         mock_mkdtemp.assert_not_called()
         mock_clone_from.assert_not_called()
+
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    @mock.patch("git.repo.base.Repo.clone_from")
+    def test_scanpipe_pipes_fetch_git_repo_rejects_variable_in_name(
+        self, mock_clone_from, mock_get_git_environment
+    ):
+        expected = 'The "$" character is not supported in a Git repository name.'
+        for name in ["$VARIABLE.git", "${VARIABLE}.git", "$VARIABLE.git/"]:
+            with self.assertRaisesMessage(ValueError, expected):
+                fetch.fetch_git_repo(f"https://example.com/{name}")
+        mock_clone_from.assert_not_called()
+
+        # The other parts of the URL are not used in the path of the clone.
+        fetch.fetch_git_repo("https://user:pa$$word@example.com/$org/repository.git")
+        mock_clone_from.assert_called_once()
+
+    def test_scanpipe_pipes_fetch_get_git_clone_url(self):
+        clone_url_by_url = {
+            "https://gitlab.com/libeigen/eigen": "https://gitlab.com/libeigen/eigen.git",
+            "https://github.com/org/repo/": "https://github.com/org/repo.git",
+            "https://github.com/org/repo.git": "https://github.com/org/repo.git",
+            "https://git.sr.ht/~sircmpwn/scdoc": "https://git.sr.ht/~sircmpwn/scdoc",
+        }
+        for url, expected in clone_url_by_url.items():
+            self.assertEqual(expected, fetch.get_git_clone_url(url))
+
+    def make_git_repo(self, path, submodule_urls=None, origin_url=None):
+        """
+        Create a Git repository with the ``submodule_urls``, by submodule path.
+        Git does not fetch a submodule whose repository was already created.
+        """
+        repo = git.Repo.init(path)
+        self.addCleanup(repo.close)
+        repo.create_remote("origin", origin_url or "https://github.com/org/main.git")
+
+        for submodule_path, submodule_url in (submodule_urls or {}).items():
+            commit = "1" * 40
+            if (path / submodule_path).exists():
+                commit = git.Repo(path / submodule_path).head.commit.hexsha
+            gitlink = f"160000,{commit},{submodule_path}"
+            repo.git.update_index("--add", "--cacheinfo", gitlink)
+            with (path / ".gitmodules").open("a") as gitmodules:
+                gitmodules.write(
+                    f'[submodule "{submodule_path}"]\n'
+                    f'path = "{submodule_path}"\n'
+                    f"url = {submodule_url}\n"
+                )
+
+        git_with_user = repo.git(c=["user.name=Test", "user.email=test@example.com"])
+        git_with_user.commit("--allow-empty", "--message=Commit")
+
+    @staticmethod
+    def resolve_host(host, port):
+        ip = "10.0.0.5" if host == "internal.host" else "140.82.121.4"
+        return ScanPipeFetchPipesTest.make_addrinfo(ip)
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    def test_scanpipe_pipes_fetch_git_submodules(self, mock_getaddrinfo):
+        mock_getaddrinfo.side_effect = self.resolve_host
+        run_git_submodule = fetch.run_git_submodule
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir)
+            self.make_git_repo(path / "sub" / "nested")
+            self.make_git_repo(path / "sub", {"nested": "../nested.git"})
+            self.make_git_repo(path / "eigen")
+            submodule_urls = {
+                "eigen": "https://gitlab.com/libeigen/eigen",
+                "sub": "https://github.com/org/sub.git",
+            }
+            self.make_git_repo(path, submodule_urls)
+
+            with mock.patch.object(
+                fetch, "run_git_submodule", side_effect=run_git_submodule
+            ) as mock_run:
+                fetch.fetch_git_submodules(path)
+
+            clone_urls = fetch.get_submodule_urls(path)
+            nested_clone_urls = fetch.get_submodule_urls(path / "sub")
+
+        expected = {
+            "eigen": "https://gitlab.com/libeigen/eigen.git",
+            "sub": "https://github.com/org/sub.git",
+        }
+        self.assertEqual(expected, clone_urls)
+        expected = {"nested": "https://github.com/org/nested.git"}
+        self.assertEqual(expected, nested_clone_urls)
+
+        init_args = ("init",)
+        update_args = ("update", "--depth=1", "--checkout")
+        commands = [call.args[1:] for call in mock_run.call_args_list]
+        self.assertEqual([init_args, update_args, init_args, update_args], commands)
+        git_environment = mock_run.call_args_list[1].kwargs["env"]
+        expected = fetch.get_git_environment(*clone_urls.values())
+        self.assertEqual(expected, git_environment)
+        git_environment = mock_run.call_args_list[3].kwargs["env"]
+        expected = fetch.get_git_environment(*nested_clone_urls.values())
+        self.assertEqual(expected, git_environment)
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    def test_scanpipe_pipes_fetch_git_submodules_unsafe_url(self, mock_getaddrinfo):
+        mock_getaddrinfo.side_effect = self.resolve_host
+        unsafe_urls = [
+            "git@github.com:org/sub.git",
+            "ssh://git@github.com/org/sub.git",
+            "https://user:SECRET@internal.host/sub.git?token=SECRET",
+        ]
+        for unsafe_url in unsafe_urls:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                submodule_urls = {
+                    "safe": "https://github.com/org/safe.git",
+                    "unsafe": unsafe_url,
+                }
+                self.make_git_repo(Path(temp_dir), submodule_urls)
+                expected = 'Cannot fetch Git submodule "unsafe", unsafe URL: '
+                with self.assertRaisesMessage(ValueError, expected) as cm:
+                    fetch.fetch_git_submodules(Path(temp_dir))
+                self.assertNotIn("SECRET", str(cm.exception))
+                self.assertFalse((Path(temp_dir) / "safe").exists())
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    def test_scanpipe_pipes_fetch_git_submodules_unsafe_url_hidden_from_gitpython(
+        self, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.side_effect = self.resolve_host
+        submodule_urls = {
+            "*": "https://github.com/org/safe.git",
+            "!unsafe": "http://internal.host/sub.git",
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self.make_git_repo(Path(temp_dir), submodule_urls)
+            # Git reads the path on the section line, GitPython ignores it.
+            gitmodules = Path(temp_dir) / ".gitmodules"
+            gitmodules.write_text(
+                '[submodule "*"]\npath = "*"\nurl = https://github.com/org/safe.git\n'
+                '[submodule "!unsafe"]\npath = other\nurl = http://internal.host/a.git\n'
+                '[submodule "!unsafe"] path = "!unsafe"\n'
+            )
+            expected = 'Cannot fetch Git submodule "!unsafe"'
+            with self.assertRaisesMessage(ValueError, expected):
+                fetch.fetch_git_submodules(Path(temp_dir))
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    def test_scanpipe_pipes_fetch_git_submodules_limits(self, mock_getaddrinfo):
+        mock_getaddrinfo.side_effect = self.resolve_host
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir)
+            self.make_git_repo(path / "sub" / "nested")
+            self.make_git_repo(path / "sub", {"nested": "../nested.git"})
+            self.make_git_repo(path, {"sub": "../sub.git"})
+
+            expected = "More than 1 Git submodules"
+            with mock.patch.object(fetch, "GIT_SUBMODULE_MAX_COUNT", 1):
+                with self.assertRaisesMessage(ValueError, expected):
+                    fetch.fetch_git_submodules(path)
+
+            expected = "More than 1 levels of nested Git submodules"
+            with mock.patch.object(fetch, "GIT_SUBMODULE_MAX_DEPTH", 1):
+                with self.assertRaisesMessage(ValueError, expected):
+                    fetch.fetch_git_submodules(path)
+
+    @mock.patch("scanpipe.pipes.fetch.socket.getaddrinfo")
+    def test_scanpipe_pipes_fetch_git_submodules_path_variable(self, mock_getaddrinfo):
+        mock_getaddrinfo.side_effect = self.resolve_host
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir)
+            self.make_git_repo(path / "$VARIABLE" / "nested")
+            self.make_git_repo(path / "$VARIABLE", {"nested": "../nested.git"})
+            self.make_git_repo(path, {"$VARIABLE": "../sub.git"})
+            with mock.patch.dict("os.environ", {"VARIABLE": "value"}):
+                fetch.fetch_git_submodules(path)
+            nested_urls = fetch.get_submodule_urls(path / "$VARIABLE")
+
+        self.assertEqual({"nested": "https://github.com/org/nested.git"}, nested_urls)
+
+    def test_scanpipe_pipes_fetch_run_git_submodule_environment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir)
+            self.make_git_repo(path, {"sub": "ssh://git@127.0.0.1:1/org/sub.git"})
+            fetch.run_git_submodule(path, "init")
+            # The environment applies to the clone process started by Git.
+            with self.assertRaisesMessage(ValueError, "transport 'ssh' not allowed"):
+                fetch.run_git_submodule(path, "update", env=fetch.get_git_environment())
+
+    def test_scanpipe_pipes_fetch_get_submodule_paths_without_gitmodules(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self.make_git_repo(Path(temp_dir), {"sub": "../sub.git"})
+            self.assertEqual(
+                [Path(temp_dir) / "sub"], fetch.get_submodule_paths(Path(temp_dir))
+            )
+            (Path(temp_dir) / ".gitmodules").unlink()
+            self.assertEqual([], fetch.get_submodule_paths(Path(temp_dir)))
+
+    @mock.patch("scanpipe.pipes.fetch.fetch_git_submodules")
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    @mock.patch("git.repo.base.Repo.clone_from")
+    def test_scanpipe_pipes_fetch_url_fetch_submodules(
+        self, mock_clone_from, mock_get_git_environment, mock_fetch_git_submodules
+    ):
+        url = "https://github.com/org/main.git"
+        fetch.fetch_url(url)
+        mock_fetch_git_submodules.assert_not_called()
+
+        download = fetch.fetch_url(url, fetch_submodules=True)
+        mock_fetch_git_submodules.assert_called_once_with(download.path)
+
+    @override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": ["127.0.0.1:1"]})
+    @mock.patch("git.repo.base.Repo.clone_from")
+    def test_scanpipe_pipes_fetch_git_repo_submodules_failure(self, mock_clone_from):
+        # Nothing listens on this port.
+        url = "https://user:SECRET@127.0.0.1:1/org/main.git"
+
+        def make_clone(to_path, **kwargs):
+            self.make_git_repo(to_path, {"sub": "../sub.git"}, origin_url=url)
+
+        mock_clone_from.side_effect = make_clone
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with self.assertRaises(ValueError) as cm:
+                fetch.fetch_git_repo(url, to=temp_dir, fetch_submodules=True)
+            self.assertEqual([], list(Path(temp_dir).iterdir()))
+
+        error_message = str(cm.exception)
+        self.assertIn("git submodule update failed", error_message)
+        self.assertIn("clone of 'https://127.0.0.1:1/org/sub.git'", error_message)
+        self.assertNotIn("SECRET", error_message)
 
     @staticmethod
     def make_addrinfo(*ips):
@@ -843,9 +1070,14 @@ class ScanPipeFetchPipesTest(TestCase):
             "::1",
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
+            "::169.254.169.254",
+            "::ffff:0:169.254.169.254",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::169.254.169.254",
             "fc00::1",
             "fe80::1",
             "fe80::1%eth0",
+            "fec0::1",
             "ff02::1",
         ]
         for ip_address in unsafe_ip_addresses:
@@ -854,6 +1086,7 @@ class ScanPipeFetchPipesTest(TestCase):
         public_ip_addresses = [
             "93.184.216.34",
             "::ffff:93.184.216.34",
+            "64:ff9b::93.184.216.34",
             "2606:4700:4700::1111",
         ]
         for ip_address in public_ip_addresses:
@@ -1263,11 +1496,21 @@ class ScanPipeFetchPipesTest(TestCase):
         git_environment = fetch.get_git_environment("http://Example.com:8080/a.git")
         expected = {
             "GIT_TERMINAL_PROMPT": "0",
-            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_COUNT": "7",
             "GIT_CONFIG_KEY_0": "http.followRedirects",
             "GIT_CONFIG_VALUE_0": "false",
-            "GIT_CONFIG_KEY_1": "http.curloptResolve",
-            "GIT_CONFIG_VALUE_1": (
+            "GIT_CONFIG_KEY_1": "http.lowSpeedLimit",
+            "GIT_CONFIG_VALUE_1": "1",
+            "GIT_CONFIG_KEY_2": "http.lowSpeedTime",
+            "GIT_CONFIG_VALUE_2": "30",
+            "GIT_CONFIG_KEY_3": "protocol.allow",
+            "GIT_CONFIG_VALUE_3": "never",
+            "GIT_CONFIG_KEY_4": "protocol.http.allow",
+            "GIT_CONFIG_VALUE_4": "always",
+            "GIT_CONFIG_KEY_5": "protocol.https.allow",
+            "GIT_CONFIG_VALUE_5": "always",
+            "GIT_CONFIG_KEY_6": "http.curloptResolve",
+            "GIT_CONFIG_VALUE_6": (
                 "example.com:8080:[2606:4700:4700::1111],93.184.216.34"
             ),
         }
@@ -1280,8 +1523,8 @@ class ScanPipeFetchPipesTest(TestCase):
 
         with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": ["git.internal"]}):
             git_environment = fetch.get_git_environment(url)
-        self.assertEqual("1", git_environment["GIT_CONFIG_COUNT"])
-        self.assertNotIn("GIT_CONFIG_KEY_1", git_environment)
+        self.assertEqual("6", git_environment["GIT_CONFIG_COUNT"])
+        self.assertNotIn("http.curloptResolve", git_environment.values())
 
         for unsupported_url in ["file:///srv/repository.git", "ssh://host/repo.git"]:
             with self.assertRaisesMessage(ValueError, "Unsafe URL"):

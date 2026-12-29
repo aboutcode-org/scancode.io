@@ -25,6 +25,7 @@ import multiprocessing
 import os
 import sys
 import tempfile
+from concurrent import futures
 from pathlib import Path
 from unittest import expectedFailure
 from unittest import mock
@@ -547,9 +548,13 @@ class ScanPipeScancodePipesTest(TestCase):
         mapped_resource = make_resource_file(
             project, "to/org/example/Bar.class", status=flag.REQUIRES_REVIEW
         )
+        ignored_resource = make_resource_file(
+            project, "to/org/example/Ignored.class", status=flag.IGNORED_PATTERN
+        )
 
         scancode.set_codebase_resource_for_package(new_resource, package)
         scancode.set_codebase_resource_for_package(mapped_resource, package)
+        scancode.set_codebase_resource_for_package(ignored_resource, package)
 
         new_resource.refresh_from_db()
         self.assertEqual(flag.APPLICATION_PACKAGE, new_resource.status)
@@ -558,6 +563,10 @@ class ScanPipeScancodePipesTest(TestCase):
         mapped_resource.refresh_from_db()
         self.assertEqual(flag.REQUIRES_REVIEW, mapped_resource.status)
         self.assertEqual([package], list(mapped_resource.discovered_packages.all()))
+
+        ignored_resource.refresh_from_db()
+        self.assertEqual(flag.IGNORED_PATTERN, ignored_resource.status)
+        self.assertEqual([], list(ignored_resource.discovered_packages.all()))
 
     def test_scanpipe_pipes_scancode_get_packages_with_purl_from_resources(self):
         project = Project.objects.create(name="Analysis")
@@ -669,6 +678,38 @@ class ScanPipeScancodePipesTest(TestCase):
         ]
         self.assertEqual([("NOTICE", "Notice text\n")], key_files)
 
+    @mock.patch("scanpipe.pipes.scancode.get_max_workers")
+    def test_scanpipe_pipes_scancode_get_resources_info(self, mock_get_max_workers):
+        locations = [
+            str(self.data / "aboutcode" / "notice.NOTICE"),
+            str(self.data / "aboutcode"),
+        ]
+        expected = [scancode.get_resource_info(location) for location in locations]
+        self.assertEqual(
+            "7ffbed4ff93b4da01f2ba5c271c851d419aa25b8", expected[0]["sha1"]
+        )
+        self.assertEqual("directory", expected[1]["type"])
+
+        mock_get_max_workers.return_value = 0
+        self.assertEqual(expected, list(scancode.get_resources_info(locations)))
+
+        mock_get_max_workers.return_value = 2
+        # The start method of the platform may not support the project functions.
+        with mock.patch(
+            "scanpipe.pipes.scancode.futures.ProcessPoolExecutor",
+            futures.ThreadPoolExecutor,
+        ):
+            self.assertEqual(expected, list(scancode.get_resources_info(locations)))
+
+    @mock.patch("scanpipe.pipes.scancode.get_resource_info")
+    def test_scanpipe_pipes_scancode_get_resource_info_or_empty(self, mock_get_info):
+        mock_get_info.side_effect = PermissionError("Permission denied")
+        self.assertEqual({}, scancode.get_resource_info_or_empty("file.txt"))
+
+        mock_get_info.side_effect = None
+        mock_get_info.return_value = {"type": "file"}
+        self.assertEqual({"type": "file"}, scancode.get_resource_info_or_empty("file"))
+
     def test_scanpipe_pipes_scancode_assemble_package_function(self):
         project = Project.objects.create(name="Analysis")
         filename = "package_assembly_codebase.json"
@@ -680,7 +721,7 @@ class ScanPipeScancodePipesTest(TestCase):
         resource = project.codebaseresources.get(name="package.json")
 
         # This assembly should not trigger that many queries.
-        with self.assertNumQueries(15):
+        with self.assertNumQueries(13):
             scancode.assemble_package(resource, project, processed_paths)
 
         self.assertEqual(1, project.discoveredpackages.count())
@@ -714,6 +755,55 @@ class ScanPipeScancodePipesTest(TestCase):
             "test/get_package_resources/this-should-be-returned",
         ]
         self.assertEqual(sorted(expected_resources), sorted(associated_resources))
+
+    def test_scanpipe_pipes_scancode_assemble_packages_logging(self):
+        project = make_project(name="Analysis")
+        filename = "package_assembly_codebase.json"
+        project_scan_location = self.data / "scancode" / filename
+        input.load_inventory_from_toolkit_scan(project, project_scan_location)
+
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            scancode.assemble_packages(project, progress_logger=None)
+
+        with self.assertLogs("scanpipe.pipes", level="DEBUG") as logs:
+            scancode.assemble_packages(project, progress_logger=None)
+        expected = "DEBUG:scanpipe.pipes:  Package data: pkg:npm/test@0.1.0"
+        self.assertIn(expected, logs.output)
+
+    @mock.patch("scanpipe.pipes.update_or_create_license_detection")
+    def test_scanpipe_pipes_scancode_collect_license_detections_logging(
+        self, mock_update_or_create
+    ):
+        project = make_project(name="Analysis")
+        license_detections = [{"identifier": "mit-1"}]
+        make_resource_file(project, "file.txt", license_detections=license_detections)
+
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            scancode.collect_and_create_license_detections(project)
+
+        mock_update_or_create.assert_called_once()
+
+    def test_scanpipe_pipes_scancode_assemble_packages_excludes_ignored_resources(
+        self,
+    ):
+        project = Project.objects.create(name="Analysis")
+        filename = "package_assembly_codebase.json"
+        project_scan_location = self.data / "scancode" / filename
+        input.load_inventory_from_toolkit_scan(project, project_scan_location)
+        project.discoveredpackages.all().delete()
+
+        updated = flag.flag_ignored_patterns(
+            project.codebaseresources.all(), ["*this-should-be-returned"]
+        )
+        self.assertEqual(1, updated)
+        scancode.assemble_packages(project, progress_logger=lambda: None)
+
+        self.assertEqual(1, project.discoveredpackages.count())
+        package = project.discoveredpackages.get()
+        associated_resources = [r.path for r in package.codebase_resources.all()]
+        self.assertEqual(
+            ["test/get_package_resources/package.json"], associated_resources
+        )
 
     def test_scanpipe_pipes_scancode_get_detection_data(self):
         detection_entry = {
@@ -771,7 +861,8 @@ class ScanPipeScancodePipesTest(TestCase):
         copy_input(package_json_location, project1.codebase_path)
         collect_and_create_codebase_resources(project1)
         scancode.scan_for_application_packages(project1, assemble=False)
-        scancode.process_package_data(project1)
+        with self.assertNoLogs("scanpipe.pipes", level="INFO"):
+            scancode.process_package_data(project1)
 
         self.assertEqual(1, project1.discoveredpackages.count())
         self.assertEqual(6, project1.discovereddependencies.count())

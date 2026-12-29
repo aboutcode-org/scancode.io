@@ -188,6 +188,7 @@ class ScanPipeFormsTest(TestCase):
         project = form.save()
 
         expected = {
+            "fetch_git_submodules": None,
             "ignored_patterns": ["*.ext", "dir/*"],
             "ignored_vulnerabilities": None,
             "policies": "",
@@ -239,6 +240,7 @@ class ScanPipeFormsTest(TestCase):
 
         project = form.save()
         expected = {
+            "fetch_git_submodules": None,
             "ignored_patterns": None,
             "ignored_vulnerabilities": None,
             "ignored_dependency_scopes": [
@@ -283,6 +285,34 @@ class ScanPipeFormsTest(TestCase):
         project = form.save()
         self.assertEqual(policies_as_yaml.strip(), project.settings["policies"])
         self.assertEqual(license_policies_index, project.get_license_policy_index())
+
+    def test_scanpipe_forms_project_settings_form_fetch_git_submodules(self):
+        data = {
+            "name": self.project1.name,
+            "fetch_git_submodules": True,
+        }
+        form = ProjectSettingsForm(data=data, instance=self.project1)
+        self.assertTrue(form.is_valid())
+        project = form.save()
+        self.assertTrue(project.settings["fetch_git_submodules"])
+        self.assertEqual({"fetch_git_submodules": True}, project.get_env())
+
+        # Saving other fields with the box unchecked saves None, so it does not
+        # override fetch_git_submodules: true from scancode-config.yml.
+        config_file = project.input_path / "scancode-config.yml"
+        config_file.write_text("fetch_git_submodules: true\n")
+        self.addCleanup(config_file.unlink, missing_ok=True)
+
+        data = {"name": "new name", "product_name": "Product"}
+        form = ProjectSettingsForm(data=data, instance=project)
+        self.assertTrue(form.is_valid())
+        project = form.save()
+        self.assertIsNone(project.settings["fetch_git_submodules"])
+        expected = {
+            "fetch_git_submodules": True,
+            "product_name": "Product",
+        }
+        self.assertEqual(expected, project.get_env())
 
     def test_scanpipe_forms_project_settings_form_purl(self):
         data_invalid_purl = {
