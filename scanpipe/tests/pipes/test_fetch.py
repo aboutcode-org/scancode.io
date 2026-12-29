@@ -596,6 +596,21 @@ class ScanPipeFetchPipesTest(TestCase):
         mock_mkdtemp.assert_not_called()
         mock_clone_from.assert_not_called()
 
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment")
+    @mock.patch("git.repo.base.Repo.clone_from")
+    def test_scanpipe_pipes_fetch_git_repo_rejects_variable_in_name(
+        self, mock_clone_from, mock_get_git_environment
+    ):
+        expected = 'The "$" character is not supported in a Git repository name.'
+        for name in ["$VARIABLE.git", "${VARIABLE}.git", "$VARIABLE.git/"]:
+            with self.assertRaisesMessage(ValueError, expected):
+                fetch.fetch_git_repo(f"https://example.com/{name}")
+        mock_clone_from.assert_not_called()
+
+        # The other parts of the URL are not used in the path of the clone.
+        fetch.fetch_git_repo("https://user:pa$$word@example.com/$org/repository.git")
+        mock_clone_from.assert_called_once()
+
     @staticmethod
     def make_addrinfo(*ips):
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in ips]
