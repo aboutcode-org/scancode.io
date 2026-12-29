@@ -234,6 +234,9 @@ The symlinks located in the extraction directory of an archive, such as
 in the project messages. For the ``map_deploy_to_develop`` pipeline, this applies to
 the whole ``from/`` or ``to/`` directory an archive is extracted to.
 
+The symlinks of the repository are not followed when looking for the input files, for
+example by the ``load_inventory`` pipeline.
+
 .. _inputs_authentication:
 
 Authentication

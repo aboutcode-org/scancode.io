@@ -348,6 +348,41 @@ class ScanPipeModelsTest(TestCase):
         cloned_subscription = cloned_project2.webhooksubscriptions.get()
         self.assertNotEqual(subscription1.uuid, cloned_subscription.uuid)
 
+    def test_scanpipe_project_model_clone_copy_inputs_from_repository(self):
+        outside_dir = Path(tempfile.mkdtemp())
+        (outside_dir / "secret.txt").write_text("secret")
+
+        repository = self.project1.input_path / "repository.git"
+        (repository / "docs").mkdir(parents=True)
+        (repository / "file_link").symlink_to(outside_dir / "secret.txt")
+        (repository / "dir_link").symlink_to(outside_dir)
+        config_file = repository / "docs" / scanpipe_settings.CONFIG_FILE
+        config_file.write_text("product_name: From repository")
+
+        cloned_project = self.project1.clone("cloned project", copy_inputs=True)
+        self.assertEqual(["repository.git"], cloned_project.input_root)
+        self.assertEqual({}, cloned_project.get_env())
+        cloned_repository = cloned_project.input_path / "repository.git"
+        self.assertTrue((cloned_repository / "file_link").is_symlink())
+        self.assertTrue((cloned_repository / "dir_link").is_symlink())
+        cloned_config_file = cloned_repository / "docs" / scanpipe_settings.CONFIG_FILE
+        self.assertEqual(config_file.read_text(), cloned_config_file.read_text())
+
+    def test_scanpipe_project_model_inputs_symlinks(self):
+        outside_file = Path(tempfile.mkdtemp()) / "scan.json"
+        outside_file.touch()
+        input_link = self.project1.input_path / "input_link.json"
+        input_link.symlink_to(outside_file)
+        repository = self.project1.input_path / "repository.git"
+        repository.mkdir()
+        (repository / "file.json").touch()
+        (repository / "file_link.json").symlink_to(outside_file)
+
+        expected = [input_link, repository, repository / "file.json"]
+        self.assertEqual(expected, sorted(self.project1.inputs()))
+        expected = [input_link, repository / "file.json"]
+        self.assertEqual(expected, sorted(self.project1.inputs(extensions=[".json"])))
+
     def test_scanpipe_project_model_inputs_and_input_files_and_input_root(self):
         self.assertEqual([], list(self.project1.inputs()))
         self.assertEqual([], self.project1.input_files)

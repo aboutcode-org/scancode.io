@@ -824,7 +824,7 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
             for input_source in self.inputsources.all():
                 input_source.clone(to_project=new_project)
             # Copy the files from the input work directory
-            for input_location in self.inputs():
+            for input_location in self.inputs("*"):
                 new_project.copy_input_from(input_location)
 
         if copy_pipelines:
@@ -1125,18 +1125,22 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         recursively".
         Use the `*` pattern to only list the root content.
         The returned paths can be limited to the provided list of ``extensions``.
+
+        The symlinks located in an input directory are not included: in a Git
+        repository, their target can be any file of the server.
         """
+        paths = (
+            path
+            for path in self.input_path.glob(pattern)
+            if path.parent == self.input_path or not path.is_symlink()
+        )
         if not extensions:
-            return self.input_path.glob(pattern)
+            return paths
 
         if not isinstance(extensions, list | tuple):
             raise TypeError("extensions should be a list or tuple")
 
-        return (
-            path
-            for path in self.input_path.glob(pattern)
-            if str(path).endswith(tuple(extensions))
-        )
+        return (path for path in paths if str(path).endswith(tuple(extensions)))
 
     @property
     def input_files(self):
