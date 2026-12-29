@@ -281,6 +281,22 @@ class ScanPipeVulnerabilitiesPipesTest(TestCase):
         (vulnerability,) = checked_package["vulnerabilities"]
         self.assertTrue(vulnerability["is_failing"])
 
+    def test_scanpipe_vulnerabilities_check_project_vulnerabilities_source_package(
+        self,
+    ):
+        project = make_project()
+        for name in ["libsqlite3-0", "libsqlite3-dev"]:
+            make_package(
+                project,
+                package_url=f"pkg:deb/debian/{name}@3.46.1-7?arch=amd64",
+                source_packages=["pkg:deb/debian/sqlite3"],
+                affected_by_vulnerabilities=[{"advisory_id": "CVE-1"}],
+            )
+
+        (checked_package,) = check_project_vulnerabilities(project)
+        self.assertEqual("pkg:deb/debian/sqlite3@3.46.1-7", checked_package["label"])
+        self.assertEqual(1, len(checked_package["vulnerabilities"]))
+
     def test_scanpipe_vulnerabilities_check_project_vulnerabilities_merged_values(self):
         project = make_project()
         advisories = [
