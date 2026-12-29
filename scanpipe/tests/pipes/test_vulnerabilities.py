@@ -429,6 +429,7 @@ class ScanPipeVulnerabilitiesPipesTest(TestCase):
 
         self.assertEqual("fix unknown", get_label(None))
         self.assertEqual("no fix", get_label([]))
+        self.assertEqual("no fix", get_label(["pkg:deb/debian/a@0?distro=sid"]))
         fixes = ["pkg:pypi/other@2.0", "pkg:pypi/a@1.3", "pkg:pypi/a@1.2%2Bfix?b=c"]
         expected = "fixed by 1.2+fix, 1.3, pkg:pypi/other@2.0"
         self.assertEqual(expected, get_label(fixes))

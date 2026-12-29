@@ -105,7 +105,12 @@ def merge_advisories(advisories):
         (value for value in reversed(SSVC_DECISIONS) if value in ssvc_decisions), ""
     )
     fixes = [advisory.get("fixed_by_packages") for advisory in advisories]
-    fixed_by_packages = list(dict.fromkeys(chain.from_iterable(filter(None, fixes))))
+    # Debian uses the version 0 for a release that was never affected: not a fix.
+    fixed_by_packages = [
+        purl
+        for purl in dict.fromkeys(chain.from_iterable(filter(None, fixes)))
+        if not purl.split("?")[0].endswith("@0")
+    ]
 
     return {
         "identifiers": list(dict.fromkeys(identifiers)),
