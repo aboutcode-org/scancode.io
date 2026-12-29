@@ -26,10 +26,10 @@ import sys
 from django.core.management.base import CommandError
 
 from scanpipe.management.commands import ProjectCommand
-from scanpipe.pipes.compliance import SCORE_FIELDS
-from scanpipe.pipes.compliance import SSVC_DECISIONS
-from scanpipe.pipes.compliance import check_project_vulnerabilities
-from scanpipe.pipes.vulnerability_report import get_report
+from scanpipe.pipes.vulnerabilities import SCORE_FIELDS
+from scanpipe.pipes.vulnerabilities import SSVC_DECISIONS
+from scanpipe.pipes.vulnerabilities import check_project_vulnerabilities
+from scanpipe.pipes.vulnerabilities import get_report
 
 
 def bounded_score(maximum):
