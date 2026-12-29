@@ -64,6 +64,9 @@ DEFAULTS = {
     "FETCH_DIGEST_AUTH": {},
     # Syntax in .env: SCANCODEIO_FETCH_HEADERS="host=Header1=value,Header2=value;"
     "FETCH_HEADERS": {},
+    # Optional API tokens for GitHub or GitLab
+    "GITHUB_TOKEN": "",
+    "GITLAB_TOKEN": "",
     # This webhook will be added as WebhookSubscription for each new project.
     # Syntax in .env: SCANCODEIO_GLOBAL_WEBHOOK=target_url=https://webhook.url,
     # trigger_on_each_run=False,include_summary=True,include_results=False

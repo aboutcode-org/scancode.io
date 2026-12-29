@@ -632,6 +632,24 @@ Example for a GitHub private repository::
 
     SCANCODEIO_FETCH_HEADERS="raw.github.com=Authorization=token <YOUR_TOKEN>"
 
+.. _scancodeio_settings_github_token:
+
+SCANCODEIO_GITHUB_TOKEN
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Optional GitHub personal access token used when querying the GitHub API::
+
+    SCANCODEIO_GITHUB_TOKEN="<YOUR_GITHUB_TOKEN>"
+
+.. _scancodeio_settings_gitlab_token:
+
+SCANCODEIO_GITLAB_TOKEN
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Optional GitLab personal access token used when querying the GitLab API::
+
+    SCANCODEIO_GITLAB_TOKEN="<YOUR_GITLAB_TOKEN>"
+
 .. _scancodeio_settings_netrc_location:
 
 SCANCODEIO_NETRC_LOCATION
