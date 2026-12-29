@@ -25,12 +25,17 @@ file. That file will have to be uploaded as one of the Project inputs:
   configuration file as part of the project inputs with the ``--input-file`` option.
 - In the :ref:`rest_api`: Using the ``upload_file`` or ``input_urls`` fields.
 
+.. note::
+    A ``scancode-config.yml`` file found in the scanned codebase, for example in an
+    extracted archive, is ignored unless
+    :ref:`scancodeio_settings_trust_codebase_config` is enabled.
+
 Template
 ^^^^^^^^
 
 To simplify the configuration process, we provide a template for the
 ``scancode-config.yml`` file. You can download it from the following link:
-`download scancode-config.yml template <https://raw.githubusercontent.com/nexB/scancode.io/main/docs/scancode-config.yml>`_
+`download scancode-config.yml template <https://raw.githubusercontent.com/aboutcode-org/scancode.io/main/docs/scancode-config.yml>`_
 
 Once downloaded, follow these steps:
 
@@ -122,6 +127,8 @@ Here are some examples:
 You can also **use regular expressions for more complex matching**.
 Remember that these patterns will be applied recursively to all files and directories
 within the project.
+Resources matching these patterns are flagged as ``ignored-pattern`` and are not
+assigned to packages during package assembly.
 
 .. warning::
     Be cautious when specifying patterns to avoid unintended exclusions.
@@ -193,3 +200,22 @@ Instead of providing a separate ``policies.yml`` file, policies can be directly
 defined within the project configuration.
 This can be done through the web UI, see :ref:`user_interface_project_settings`,
 or by using a ``scancode-config.yml`` file.
+
+.. _project_configuration_settings_attribution_template:
+
+attribution_template
+^^^^^^^^^^^^^^^^^^^^
+
+Provide a custom template for the :ref:`output_files_attribution` output, in place of
+the default one.
+
+This can be done through the web UI, see :ref:`user_interface_project_settings`,
+or by using a ``scancode-config.yml`` file:
+
+.. code-block:: yaml
+
+    attribution_template: |
+      <h1>Attribution for {{ project.name }}</h1>
+      {% for package in packages %}
+        <p>{{ package.package_url }}</p>
+      {% endfor %}

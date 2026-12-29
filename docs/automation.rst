@@ -32,10 +32,11 @@ to integrate ScanCode.io into your GitHub workflows.
 
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: scancode-inputs
-      - uses: aboutcode-org/scancode-action@main
+          persist-credentials: false
+      - uses: aboutcode-org/scancode-action@v1
         with:
           pipelines: "scan_codebase"
           output-formats: "json xlsx spdx cyclonedx"
@@ -62,7 +63,7 @@ Integrate ScanCode.io into your Jenkins pipelines with a simple Jenkinsfile.
                     sh '''
                         docker run --rm \
                           -v "${WORKSPACE}":/codedrop \
-                          ghcr.io/aboutcode-org/scancode.io:latest \
+                          ghcr.io/aboutcode-org/scancode.io:latest-full \
                           run scan_codebase /codedrop \
                           > scancode_results.json
                     '''

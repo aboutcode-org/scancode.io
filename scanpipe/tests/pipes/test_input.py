@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,14 +18,17 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import json
 import tempfile
+import types
 from pathlib import Path
 
 from django.core.management import call_command
 from django.test import TestCase
+
+import openpyxl
 
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
@@ -48,7 +51,7 @@ class ScanPipeInputPipesTest(TestCase):
         tool_name = input.get_tool_name_from_scan_headers(
             scan_data=json.loads(input_location.read_text())
         )
-        self.assertEqual("scanpipe", tool_name)
+        self.assertEqual("ScanCode.io", tool_name)
 
         input_location = self.data / "asgiref" / "asgiref-3.3.0_toolkit_scan.json"
         tool_name = input.get_tool_name_from_scan_headers(
@@ -74,6 +77,18 @@ class ScanPipeInputPipesTest(TestCase):
             self.assertEqual(
                 "LICENSE_2", input.get_unique_filename("LICENSE", dest_path)
             )
+
+    def test_scanpipe_pipes_input_copy_input_directory_keeps_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source_dir = Path(tmp_dir) / "repository"
+            source_dir.mkdir()
+            (source_dir / "outside_link").symlink_to(Path(__file__))
+
+            destination = input.copy_input(source_dir, Path(tmp_dir) / "codebase")
+
+            copied_link = destination / "outside_link"
+            self.assertTrue(copied_link.is_symlink())
+            self.assertEqual(Path(__file__), copied_link.readlink())
 
     def test_scanpipe_pipes_input_copy_input_filename_collision(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -125,6 +140,37 @@ class ScanPipeInputPipesTest(TestCase):
         self.assertEqual(18, project.codebaseresources.count())
         self.assertEqual(2, project.discoveredpackages.count())
         self.assertEqual(4, project.discovereddependencies.count())
+
+    def test_scanpipe_pipes_scancode_load_inventory_from_toolkit_scan_path_traversal(
+        self,
+    ):
+        project = Project.objects.create(name="Analysis")
+        input_location = self.data / "scancode" / "path_traversal_toolkit_scan.json"
+        input.load_inventory_from_toolkit_scan(project, input_location)
+
+        self.assertEqual(0, project.codebaseresources.count())
+        error = project.projectmessages.get()
+        expected = (
+            'Resource path "../../etc/passwd" contains "..": '
+            "path_traversal_toolkit_scan.json not imported."
+        )
+        self.assertEqual(expected, error.description)
+        self.assertEqual("load_inventory_from_toolkit_scan", error.model)
+
+    def test_scanpipe_pipes_scancode_load_inventory_from_scanpipe_path_traversal(self):
+        project = Project.objects.create(name="Analysis")
+        scan_data = {
+            "files": [
+                {"path": "file.txt", "type": "file"},
+                {"path": "../../etc/passwd", "type": "file"},
+            ]
+        }
+        input.load_inventory_from_scanpipe(project, scan_data)
+
+        resource_paths = project.codebaseresources.values_list("path", flat=True)
+        self.assertEqual(["file.txt"], list(resource_paths))
+        error = project.projectmessages.get()
+        self.assertEqual({"path": "../../etc/passwd"}, error.details)
 
     def test_scanpipe_pipes_scancode_load_inventory_from_scanpipe(self):
         project = Project.objects.create(name="1")
@@ -192,6 +238,29 @@ class ScanPipeInputPipesTest(TestCase):
         self.assertEqual(2, project1.discoveredpackages.count())
         self.assertEqual(8, project1.discovereddependencies.count())
         self.assertEqual(0, project1.codebaserelations.count())
+
+    def test_scanpipe_pipes_input_get_worksheet_data_sparse_rows(self):
+        input_location = self.data / "outputs" / "sparse_rows_inventory.xlsx"
+        workbook = openpyxl.load_workbook(
+            input_location, read_only=True, data_only=True
+        )
+        worksheet_data = input.get_worksheet_data(worksheet=workbook["RESOURCES"])
+
+        self.assertIsInstance(worksheet_data, types.GeneratorType)
+        # The rows after the XLSX maximum, and the values outside of the header
+        # columns are ignored. The short rows are padded with None.
+        expected = [
+            {"path": "sparse/file.txt", "type": "file", "name": "file.txt"},
+            {"path": "sparse/short.txt", "type": None, "name": None},
+        ]
+        self.assertEqual(expected, list(worksheet_data))
+
+    def test_scanpipe_pipes_input_load_inventory_from_xlsx_sparse_rows(self):
+        project1 = Project.objects.create(name="Analysis")
+        input_location = self.data / "outputs" / "sparse_rows_inventory.xlsx"
+        input.load_inventory_from_xlsx(project1, input_location)
+        resource_paths = list(project1.codebaseresources.values_list("path", flat=True))
+        self.assertEqual(["sparse/file.txt", "sparse/short.txt"], resource_paths)
 
     def test_scanpipe_pipes_input_load_inventory_from_xlsx_layers_sheet(self):
         project1 = Project.objects.create(name="Analysis")

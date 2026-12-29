@@ -20,8 +20,11 @@ services:
     # Skip migrate when the DB schema is already up to date (faster reload)
     command: sh -c "
       ./manage.py migrate --check || ./manage.py migrate;
-      ./manage.py runserver --skip-checks 0.0.0.0:8001"
+      ./manage.py runserver --skip-checks --insecure 0.0.0.0:8001"
+    healthcheck:
+      test: ["CMD", "wait-for-it", "--timeout=2", "localhost:8001"]
     volumes:
+      - ./aboutcode:/opt/scancodeio/aboutcode
       - ./scancodeio:/opt/scancodeio/scancodeio
       - ./scanpipe:/opt/scancodeio/scanpipe
     ports:
@@ -30,7 +33,6 @@ services:
 
   # Volume mount keeps code in sync. Restart manually with: make restart-worker
   worker:
-    build: *dev-build
     image: scancodeio:dev
     env_file:
       - .env
@@ -39,6 +41,7 @@ services:
       --queue-class scancodeio.worker.ScanCodeIOQueue
       --verbosity 1"
     volumes:
+      - ./aboutcode:/opt/scancodeio/aboutcode
       - ./scancodeio:/opt/scancodeio/scancodeio
       - ./scanpipe:/opt/scancodeio/scanpipe
 

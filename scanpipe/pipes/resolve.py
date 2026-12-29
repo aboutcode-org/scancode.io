@@ -32,9 +32,11 @@ from django.core.exceptions import ObjectDoesNotExist
 import python_inspector.api as python_inspector
 import saneyaml
 from attributecode.model import About
+from attributecode.model import PathField
 from packagedcode import APPLICATION_PACKAGE_DATAFILE_HANDLERS
 from packagedcode.licensing import get_license_detections_and_expression
 from packageurl import PackageURL
+from packageurl.contrib.django.models import PACKAGE_URL_FIELDS
 
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredPackage
@@ -143,6 +145,35 @@ def create_packages_and_dependencies(project, packages, resolved=False):
                 update_or_create_dependency(project, dependency_data)
 
 
+def get_datafile_resource(package):
+    """Return the only codebase resource of the ``package``, if it has only one."""
+    datafile_resource = None
+    codebase_resources = package.codebase_resources.all()
+    if len(codebase_resources) == 1:
+        datafile_resource = codebase_resources[0]
+    return datafile_resource
+
+
+def create_sbom_dependency(
+    project, for_package, resolved_to_package, datafile_resource
+):
+    """Create a DiscoveredDependency declared in an SBOM."""
+    DiscoveredDependency.objects.create(
+        project=project,
+        dependency_uid=str(uuid.uuid4()),
+        for_package=for_package,
+        resolved_to_package=resolved_to_package,
+        datafile_resource=datafile_resource,
+        is_runtime=True,
+        is_pinned=True,
+        is_direct=True,
+        **{
+            field_name: getattr(resolved_to_package, field_name)
+            for field_name in PACKAGE_URL_FIELDS
+        },
+    )
+
+
 def create_dependencies_from_packages_extra_data(project):
     """
     Create Dependency objects from the Package extra_data values.
@@ -159,10 +190,7 @@ def create_dependencies_from_packages_extra_data(project):
     ).prefetch_related("codebase_resources")
 
     for for_package in packages_with_depends_on:
-        datafile_resource = None
-        codebase_resources = for_package.codebase_resources.all()
-        if len(codebase_resources) == 1:
-            datafile_resource = codebase_resources[0]
+        datafile_resource = get_datafile_resource(for_package)
 
         for bom_ref in for_package.extra_data.get("depends_on", []):
             try:
@@ -174,17 +202,19 @@ def create_dependencies_from_packages_extra_data(project):
                 )
                 continue
 
-            DiscoveredDependency.objects.create(
-                project=project,
-                dependency_uid=str(uuid.uuid4()),
-                for_package=for_package,
-                resolved_to_package=resolved_to_package,
-                datafile_resource=datafile_resource,
-                is_runtime=True,
-                is_pinned=True,
-                is_direct=True,
+            create_sbom_dependency(
+                project, for_package, resolved_to_package, datafile_resource
             )
             created_count += 1
+
+    project_dependency_packages = project_packages.filter(
+        extra_data__is_project_dependency=True
+    ).prefetch_related("codebase_resources")
+
+    for resolved_to_package in project_dependency_packages:
+        datafile_resource = get_datafile_resource(resolved_to_package)
+        create_sbom_dependency(project, None, resolved_to_package, datafile_resource)
+        created_count += 1
 
     return created_count
 
@@ -194,22 +224,22 @@ def get_packages_from_manifest(input_location, package_registry=None):
     Resolve packages or get packages data from a package manifest file/
     lockfile/SBOM at `input_location`.
     """
-    logger.info(f"> Get packages from manifest: {input_location}")
+    logger.debug(f"> Get packages from manifest: {input_location}")
     default_package_type = get_default_package_type(input_location)
     # we only try to resolve packages if file at input_location is
     # a package manifest, and ignore for other files
     if not default_package_type:
-        logger.info("  Package type not found.")
+        logger.debug("  Package type not found.")
         return
 
     # Get resolvers for available packages/SBOMs in the registry
     resolver = package_registry.get(default_package_type)
     if resolver:
-        logger.info(f"  Using resolver={resolver.__name__}")
+        logger.debug(f"  Using resolver={resolver.__name__}")
         resolved_packages = resolver(input_location=input_location)
         return resolved_packages
     else:
-        logger.info(f"  No resolvers available for type={default_package_type}")
+        logger.debug(f"  No resolvers available for type={default_package_type}")
 
 
 def get_manifest_resources(project):
@@ -220,6 +250,23 @@ def get_manifest_resources(project):
             resource.update(status=flag.APPLICATION_PACKAGE)
 
     return project.codebaseresources.filter(status=flag.APPLICATION_PACKAGE)
+
+
+def warn_spdx_tag_value_documents(project):
+    """Add a project warning for each SPDX tag-value document, as not supported."""
+    spdx_resources = project.codebaseresources.no_status().filter(
+        extension__iexact=".spdx"
+    )
+    for resource in spdx_resources:
+        if spdx.is_spdx_tag_value_document(resource.location):
+            project.add_warning(
+                description=(
+                    "SPDX tag-value documents are not supported, "
+                    "please provide the SPDX document in JSON or YAML format."
+                ),
+                model="warn_spdx_tag_value_documents",
+                object_instance=resource,
+            )
 
 
 def resolve_pypi_packages(input_location):
@@ -236,7 +283,7 @@ def resolve_pypi_packages(input_location):
         prefer_source=True,
         # Activate the verbosity and send it to the logger.
         verbose=True,
-        printer=logger.info,
+        printer=logger.debug,
     )
 
     packages = resolution_output.packages
@@ -248,8 +295,76 @@ def resolve_pypi_packages(input_location):
     return packages
 
 
-def resolve_about_package(input_location):
-    """Resolve the package from the ``input_location`` .ABOUT file."""
+# Fields of an .ABOUT file with a path to a file that ``About`` reads.
+ABOUT_FILE_FIELDS = ("license_file", "notice_file", "changelog_file", "author_file")
+
+
+class AboutFileLocations(About):
+    """
+    Resolve the locations of the file fields of an .ABOUT file without reading
+    them: the file fields are plain ``PathField`` in place of ``FileTextField``.
+    """
+
+    def set_standard_fields(self):
+        super().set_standard_fields()
+        for field_name in ABOUT_FILE_FIELDS:
+            path_field = PathField(name=field_name)
+            self.fields[field_name] = path_field
+            setattr(self, field_name, path_field)
+
+
+def get_about_file_locations(about_location):
+    """
+    Return the locations of the existing files referenced by the .ABOUT file at
+    ``about_location``, resolved by ``About`` the way it reads them.
+    """
+    about_file_locations = AboutFileLocations(location=about_location)
+    file_locations = []
+
+    for field_name in ABOUT_FILE_FIELDS:
+        field_value = about_file_locations.fields[field_name].value
+        # A field keeps its raw value when the validation of a previous field
+        # failed: ``About`` does not read its files either.
+        if isinstance(field_value, dict):
+            file_locations.extend(filter(None, field_value.values()))
+
+    return file_locations
+
+
+def is_safe_about_location(location, allowed_root):
+    """
+    Return True if the ``location`` is a regular file in ``allowed_root``, with its
+    symlinks resolved. A file of the server, or a special file such as /dev/zero
+    or a FIFO, is not safe to read.
+    """
+    resolved_path = Path(location).resolve()
+    is_in_root = resolved_path.is_relative_to(Path(allowed_root).resolve())
+    return is_in_root and resolved_path.is_file()
+
+
+def has_safe_file_references(about_location, allowed_root):
+    """
+    Return True if all the files referenced by the .ABOUT file at
+    ``about_location`` are safe to read by ``About``, as it reads them as soon as
+    it is built.
+    """
+    return all(
+        is_safe_about_location(location, allowed_root)
+        for location in get_about_file_locations(about_location)
+    )
+
+
+def resolve_about_package(input_location, allowed_root=None):
+    """
+    Resolve the package from the ``input_location`` .ABOUT file. Its referenced
+    files must be in ``allowed_root``, the .ABOUT file directory by default:
+    otherwise nothing is read and an empty mapping is returned.
+    """
+    allowed_root = allowed_root or Path(input_location).parent
+    if not has_safe_file_references(input_location, allowed_root):
+        logger.warning(f"{input_location} references unsafe files: not loaded.")
+        return {}
+
     about = About(location=input_location)
     about_data = about.as_dict()
     package_data = about_data.copy()
@@ -313,7 +428,7 @@ def convert_spdx_expression(license_expression_spdx):
 
 def spdx_package_to_package_data(spdx_package):
     """Convert the provided spdx_package into package_data."""
-    package_url_dict = {}
+    package_url_dict = {"type": "generic"}
     # Store the original "SPDXID" as package_uid for dependencies resolution.
     package_uid = spdx_package.spdx_id
 
@@ -371,7 +486,8 @@ def spdx_relationship_to_dependency_data(spdx_relationship):
     dependency_data = {
         "for_package_uid": for_package_uid,
         "resolve_to_package_uid": resolve_to_package_uid,
-        "is_runtime": True,
+        "is_runtime": spdx_relationship.is_runtime_dependency,
+        "is_optional": spdx_relationship.is_optional_dependency,
         "is_resolved": True,
         "is_direct": True,
     }
@@ -382,12 +498,11 @@ def get_spdx_document_from_file(input_location):
     """Return the loaded SPDX document from the `input_location` file."""
     input_path = Path(input_location)
 
-    if str(input_path).endswith((".yml", ".yaml")):
-        spdx_document = saneyaml.load(input_path.read_text())
-    else:
-        spdx_document = json.loads(input_path.read_text())
-
     try:
+        if input_path.suffix.lower() in (".yml", ".yaml"):
+            spdx_document = saneyaml.load(input_path.read_bytes())
+        else:
+            spdx_document = json.loads(input_path.read_bytes())
         spdx.validate_document(spdx_document)
     except Exception as e:
         raise Exception(f'SPDX document "{input_path.name}" is not valid: {e}')
@@ -415,9 +530,12 @@ def resolve_spdx_dependencies(input_location):
     return [
         spdx_relationship_to_dependency_data(spdx_relationship)
         for spdx_relationship in spdx_relationships
-        if spdx_relationship.spdx_id != "NOASSERTION"
-        and spdx_relationship.related_spdx_id != "NOASSERTION"
-        and spdx_relationship.relationship != "DESCRIBES"
+        if spdx_relationship.spdx_id not in ["NOASSERTION", "NONE"]
+        and spdx_relationship.related_spdx_id not in ["NOASSERTION", "NONE"]
+        and (
+            spdx_relationship.is_dependency_relationship
+            or spdx_relationship.is_depends_on_relationship
+        )
     ]
 
 
@@ -432,13 +550,17 @@ def get_default_package_type(input_location):
         if handler.is_datafile(input_location):
             return handler.default_package_type
 
-    if input_location.endswith((".spdx", ".spdx.json", ".spdx.yml")):
+    if input_location.endswith((".spdx.json", ".spdx.yml")):
+        return "spdx"
+
+    # "sbom.json" is also a common name for SPDX documents.
+    if input_location.endswith("bom.json") and spdx.is_spdx_document(input_location):
         return "spdx"
 
     if input_location.endswith(("bom.json", ".cdx.json", "bom.xml", ".cdx.xml")):
         return "cyclonedx"
 
-    if input_location.endswith((".json", ".xml", ".yml", ".yaml")):
+    if input_location.lower().endswith((".json", ".xml", ".yml", ".yaml", ".spdx")):
         if cyclonedx.is_cyclonedx_bom(input_location):
             return "cyclonedx"
         if spdx.is_spdx_document(input_location):
@@ -511,15 +633,19 @@ def get_manifest_headers(resource):
 def extract_headers(input_location, extract_fields):
     """Read a file from the given location and extracts specified fields."""
     input_path = Path(input_location)
-    document_data = input_path.read_text()
+    document_data = input_path.read_bytes()
 
     if str(input_location).endswith(".json"):
-        cyclonedx_document = json.loads(document_data)
-        extracted_headers = {
-            field: value
-            for field, value in cyclonedx_document.items()
-            if field in extract_fields
-        }
-        return extracted_headers
+        document = json.loads(document_data)
+    elif str(input_location).endswith((".yml", ".yaml")):
+        document = saneyaml.load(document_data)
+    else:
+        return {}
 
-    return {}
+    if not isinstance(document, dict):
+        return {}
+
+    extracted_headers = {
+        field: value for field, value in document.items() if field in extract_fields
+    }
+    return extracted_headers

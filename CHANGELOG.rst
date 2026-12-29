@@ -5,6 +5,201 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.6.2 (2026-12-22)
+--------------------
+
+* fix(sbom): skip CycloneDX nested components without a bom-ref by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2459
+* fix(pipes): remove secrets from input URLs in logs and fetch errors by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2460
+* fix(matchcode): load match results with non-UTF-8 or binary files by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2464
+* fix(pipes): skip resources outside the codebase in the file readers by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2465
+
+v38.6.1 (2026-12-18)
+--------------------
+
+* fix(sbom): import only SPDX relationships that imply a dependency by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2449
+* fix(security): redact secret URLs from logs and delivery errors by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2454
+* fix(d2d): find JVM packages in source files that are not UTF-8 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2455
+* fix(diff): decode non-UTF-8 text files in the resource diff view by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2456
+* chore(deps): upgrade typecode to 31.0.0 and other dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2451
+* chore(deps): upgrade scorecode to 0.1.0 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2453
+
+v38.6.0 (2026-12-16)
+--------------------
+
+* fix(sbom): load the dependencies of the CycloneDX root component by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2442
+* fix(sbom): export the project dependency graph in SPDX by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2444
+* fix(sbom): load SBOMs with a byte order mark and SPDX documents named sbom.json by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2437
+* fix(search): combine plain terms with field terms using AND by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2436
+* fix(output): sort packages with the same purl by creation order by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2435
+* fix(webhooks): deliver default subscriptions when a run fails by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2430
+* refactor(d2d): keep the resource status while scanning instead of restoring it after by @JonoYang in https://github.com/aboutcode-org/scancode.io/pull/2423
+
+v38.5.1 (2026-12-11)
+--------------------
+
+* fix: encode the PURL qualifiers of discovered dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2421
+* fix(d2d): upgrade go-inspector to stop warnings on binaries that are not Go by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2424
+* fix(d2d): return only binaries from executable_binaries by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2425
+* fix(d2d): do not fail when map_paths_resource has no logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2426
+* fix(pipes): skip dependencies without a purl instead of crashing by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2427
+* fix: do not fail when pipes run without a logger by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2428
+
+v38.5.0 (2026-12-10)
+--------------------
+
+* feat: add current_step and can_start to RunSerializer by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2359
+* feat(d2d): ignore Python packaging files on the deployed side by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2414
+* fix: restore multiprocessing on Python 3.14 with the fork start method by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2417
+* fix(cli): support all printable formats and spec versions in run command by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2413
+* fix: handle RunInProgressError in delete-project and flush-projects by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2374
+* fix(scanpipe): raise CodebaseResource.extension max_length to 255 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2400
+* chore(deps): upgrade dependencies, including scancode-toolkit 33.0.0 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2419
+* chore(deps): upgrade dependencies and semver for GHSA-3qgw-g8j9-rcg4 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2412
+* chore(lint): enforce Python style rules with ruff by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2416
+
+v38.4.1 (2026-12-02)
+--------------------
+
+* fix(docker): serve static files in the dev stack when DEBUG is off by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2409
+
+v38.4.0 (2026-12-01)
+--------------------
+
+* feat: clone GitHub and GitLab repository URLs given as inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2391
+* fix: allow non-owner UIDs access in the Docker image by @Samk1710 in https://github.com/aboutcode-org/scancode.io/pull/2394
+* fix: accept Package URLs as run command inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2390
+* fix: warn when a folder is dropped in the inputs upload by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2389
+* fix: ignore NuGet metadata files in extracted .nupkg archives by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2388
+* fix: harden attribution links, service links, and resource diffs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2387
+* fix: correct pipeline run outcomes and analysis results by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2384
+* fix: add a web healthcheck so compose up --wait waits for migrations by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2382
+* fix: hide version numbers from anonymous users when authentication is required by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2381
+* fix: bound the work done on untrusted inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2380
+* fix: preserve PURLs on CycloneDX dependencies by @codewithfourtix in https://github.com/aboutcode-org/scancode.io/pull/2366
+* fix: do not load SPDX tag-value .spdx files as JSON #2363 by @Jean-Regis-M in https://github.com/aboutcode-org/scancode.io/pull/2365
+* fix: store headers of SPDX YAML SBOMs in sboms_headers #2362 by @Jean-Regis-M in https://github.com/aboutcode-org/scancode.io/pull/2364
+* fix: dropdown IDs, add tag badges, and fallback delete label in project inputs by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2355
+* fix: derive dependency package type from the purl in ignored_dependency_scopes filtering by @MGpromax in https://github.com/aboutcode-org/scancode.io/pull/2218
+* docs: document the attribution template setting and the .scancode location by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2386
+* docs: start the web service before running the CLI tutorials by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2383
+* chore: upgrade python-inspector to v0.15.4 by @TG1999 in https://github.com/aboutcode-org/scancode.io/pull/2395 and https://github.com/aboutcode-org/scancode.io/pull/2398
+* chore: bump HealthyCode docker image to v0.2.1 by @keshav-space in https://github.com/aboutcode-org/scancode.io/pull/2397
+* chore: sort pipeline entry points and exclude .DS_Store from Docker builds by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2399
+
+v38.3.2 (2026-11-25)
+--------------------
+
+**Security:** this release fixes vulnerabilities reported by Trail of Bits, see the
+`security advisories <https://github.com/aboutcode-org/scancode.io/security/advisories>`_.
+Upgrading is recommended for all deployments.
+
+**Upgrade notes:**
+
+* Input URLs, Docker registries, git repositories, and webhooks only connect to
+  public addresses. List the private services they must reach in the new
+  ``SCANCODEIO_ALLOWED_PRIVATE_HOSTS`` setting, as ``host:port`` entries: for
+  example the DejaCode instance receiving the webhooks (the host and port of its
+  ``SITE_URL``), the ``SCANCODEIO_GLOBAL_WEBHOOK`` target, internal artifact
+  repositories and Docker registries, and a private HTTP(S) proxy. Webhooks to a
+  private host that is not listed are rejected when created, and fail when
+  delivered. The host and port of the ``PURLDB_URL`` setting are always allowed,
+  for the webhooks of the PurlDB scan worker.
+* The configuration files found in the scanned codebase (``scancode-config.yml``,
+  ``policies.yml``, and the ``.scancode/`` directory) are ignored by default.
+  Provide them as project inputs, or enable the new
+  ``SCANCODEIO_TRUST_CODEBASE_CONFIG`` setting if all scanned codebases are trusted.
+* The vulnerability lookup requires VulnerableCode 40.2.0 or later, and the pipeline
+  run fails when VulnerableCode returns an error or an incomplete response.
+* Starting, stopping, and deleting a pipeline run require a POST request.
+
+**Changes:**
+
+* fix: enforce destination checks on outbound HTTP, git and webhook connections by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2377
+* fix: complete and fail-closed vulnerability lookups, include CycloneDX metadata children by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2377
+* fix: render imported URLs as links only for http and https schemes by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2377
+* fix: require POST for pipeline actions, validate FederatedCode paths, bound PURL inference by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2377
+* fix: ignore the configuration files found in the scanned codebase by default by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2377
+* fix: reload the page without URL credentials #2243 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2376
+* chore: upgrade dependencies, uv and service images by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2375
+* fix: store ``CodebaseResource.file_type`` as a TextField #1833 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2370
+* fix: use the generic type for SPDX packages without a PURL #1914 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2369
+* fix: do not share the ``seen_resources`` default across ``get_resource_tree`` calls by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2368
+* fix: raise a clear error when rerunning a pipeline on existing resources #1712 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2367
+* fix: unhandled AttributeError on JSON and YAML lists in ``is_spdx_document`` by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2361
+* fix: skip matched extensions in ``match_unmapped_resources`` by @AradhyaTiwari10 in https://github.com/aboutcode-org/scancode.io/pull/2339
+* fix: ignore macOS ``.DS_Store`` files by default #1874 by @codewithfourtix in https://github.com/aboutcode-org/scancode.io/pull/2286
+* fix: update link references from nexB/scancode.io to aboutcode-org/scancode.io by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2357
+* fix: update the Docker nginx image by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2353
+
+v38.3.1 (2026-11-18)
+--------------------
+
+* fix: harden the handling of imported data and container images by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2350
+* fix: map JVM .class files to their sources using the SourceFile attribute by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2345
+
+v38.3.0 (2026-11-18)
+--------------------
+
+* feat: expose the ``is_addon`` attribute in the pipelines REST API by @StefanFl in https://github.com/aboutcode-org/scancode.io/pull/2281
+* feat: [code-genetics] determine the origin of files from combined origin matches #1929 by @tdruez
+* feat: [code-genetics] resolve conflicting origins to detect the ultimate origin of files #1930 by @tdruez
+* feat: add post steps that always run at the end of a pipeline, even when it fails #2310 by @tdruez
+* feat: list unavailable pipelines with their reason in the project creation form and reject them in the forms and REST API #2311 by @tdruez
+* feat: add the ``scan_nix_package`` pipeline for a single nixpkg by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2291
+* feat: attribute shaded Maven classes to their dependency packages #2247 by @chinyeungli
+* feat: resolve shade relocation placeholders and use the from/ POM #2284 by @chinyeungli
+* feat: verify Maven shaded classes against dependency JAR contents #2288 by @chinyeungli
+* feat: map DWARF paths to their ``.in`` template files by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2272
+* fix: harden the handling of project files and external inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2348
+* fix: keep the D2D default ecosystem config unchanged across runs #2341 by @tdruez
+* fix: download the Maven package scan files to the project tmp directory #2342 by @tdruez
+* fix: keep deploy-to-develop statuses in ``scan_maven_package`` #2322 by @tdruez
+* fix: skip non-UTF-8 files when loading JSON map files by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2333
+* fix: use ScanCode.io as the ``tool_name`` in place of scanpipe #1556 by @ziadhany
+* fix: round score after subtraction in ``normalize_score_and_model`` by @Rucha0901 in https://github.com/aboutcode-org/scancode.io/pull/2294
+* chore: improve the Docker image build by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2326
+* chore: upgrade dependencies, uv and Docker images by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2309
+
+v38.2.0 (2026-10-22)
+--------------------
+
+* ``docker-compose.yml`` now runs the published ``ghcr.io/aboutcode-org/scancode.io``
+  image instead of building it locally: use ``docker compose pull`` to install and
+  upgrade. If you run local code changes, add
+  ``COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml`` to your ``.env`` file
+  to keep building the image from your checkout, otherwise your changes are not used.
+* Fix the offline installation: ``make offline-package`` now packages the published
+  images with the main ``docker-compose.yml``. ``docker-compose-offline.yml`` is
+  removed.
+* feat: create basic ScanCode.io pipeline and pipes for other reachability tools by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2240
+* feat: [code-genetics] create standardized data models for origins #1925 by @tdruez
+* feat: [code-genetics] create importers for detailed scan results #1926 by @tdruez
+* fix: downgrade pluggy from 1.7.0 to 1.6.0 by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2267
+* docs: [code-genetics] document the OriginMatch data model #1925 by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2270
+* chore: upgrade the Docker images to Python 3.14 and Debian trixie by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2258
+* chore: upgrade certifi, uv, dependencies and service images by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2274
+
+v38.1.0 (2026-09-28)
+--------------------
+
+* feat: add pipeline specialized in Maven package scan by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/1953
+* chore: upgrade Docker images and dependencies to latest version by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2221
+* Create pipeline for symbol reachability by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2151
+* Enhance D2D pipeline to identify generated code #1900 by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2216
+* cravex2-reachability: Expose reachability in API  by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2213
+* Create documentation for reachability analysis by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2211
+* feat: add ability to configure content of the JSON output by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2222
+* fix: serve files as_attachment only when too large by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2223
+* Create a ScanCode.io pipeline to integrate Grimoire by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2202
+* Update healthcode docker image by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2234
+* Add Haskell D2D Mapping support #2233 by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2235
+* Skip ARCHIVE_PROCESSED flag for archives that were not extracted #2231 by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2236
+* Ensure the status was not updated after scanned #2228 by @chinyeungli in https://github.com/aboutcode-org/scancode.io/pull/2229
+* Invert healthycode repo score and update scan_repo_health output by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2238
+* Bump fetchcode to 0.8.5 by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2239
+* Fix scan_repo_health pipeline by @TG1999 in https://github.com/aboutcode-org/scancode.io/pull/2241
+* Bump healthycode image to version 0.2.0 by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2242
+
 v38.0.0 (2026-07-10)
 --------------------
 

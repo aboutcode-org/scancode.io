@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,18 +18,45 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from django.test import TestCase
 
 from scanpipe.models import CodebaseResource
+from scanpipe.pipes.compliance import flag_compliance_files
 from scanpipe.pipes.compliance import get_project_compliance_alerts
 from scanpipe.tests import make_package
 from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_directory
 from scanpipe.tests import make_resource_file
 
 
 class ScanPipeCompliancePipesTest(TestCase):
+    def test_scanpipe_compliance_flag_compliance_files(self):
+        project = make_project()
+        licenses_dir = make_resource_directory(
+            project, "licenses", rootfs_path="/licenses"
+        )
+        license_file = make_resource_file(
+            project, "licenses/mit.txt", rootfs_path="/licenses/mit.txt"
+        )
+        source_file = make_resource_file(
+            project, "sourcemirror/a.tar", rootfs_path="/sourcemirror/a.tar"
+        )
+        sibling_file = make_resource_file(
+            project, "licenses-tool/main.py", rootfs_path="/licenses-tool/main.py"
+        )
+
+        flag_compliance_files(project)
+        licenses_dir.refresh_from_db()
+        license_file.refresh_from_db()
+        source_file.refresh_from_db()
+        sibling_file.refresh_from_db()
+        self.assertEqual("compliance-licenses", licenses_dir.status)
+        self.assertEqual("compliance-licenses", license_file.status)
+        self.assertEqual("compliance-sourcemirror", source_file.status)
+        self.assertEqual("", sibling_file.status)
+
     def test_scanpipe_compliance_get_project_compliance_alerts(self):
         project = make_project()
         make_resource_file(

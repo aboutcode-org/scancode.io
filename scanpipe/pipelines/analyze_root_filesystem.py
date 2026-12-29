@@ -77,7 +77,9 @@ class RootFS(Pipeline):
     def collect_and_create_codebase_resources(self):
         """Collect and label all image files as CodebaseResource."""
         for rfs in self.root_filesystems:
-            rootfs.create_codebase_resources(self.project, rfs)
+            rootfs.create_codebase_resources(
+                self.project, rfs, progress_logger=self.log
+            )
 
     def collect_and_create_system_packages(self):
         """
@@ -86,10 +88,12 @@ class RootFS(Pipeline):
         """
         with self.save_errors(rootfs.DistroNotFound, rootfs.DistroNotSupported):
             for rfs in self.root_filesystems:
-                rootfs.scan_rootfs_for_system_packages(self.project, rfs)
+                rootfs.scan_rootfs_for_system_packages(
+                    self.project, rfs, progress_logger=self.log
+                )
 
     def flag_uninteresting_codebase_resources(self):
-        """Flag files—not worth tracking—that don’t belong to any system packages."""
+        """Flag files (not worth tracking) that don't belong to any system packages."""
         rootfs.flag_uninteresting_codebase_resources(self.project)
 
     def scan_for_application_packages(self):

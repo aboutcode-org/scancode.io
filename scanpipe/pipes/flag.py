@@ -48,6 +48,7 @@ IGNORED_DATA_FILE_NO_CLUES = "ignored-data-file-no-clues"
 IGNORED_DOC_FILE = "ignored-doc-file"
 IGNORED_FROM_CONFIG = "ignored-from-config"
 IGNORED_BY_MAX_FILE_SIZE = "ignored-by-max-file-size"
+IGNORED_OUTSIDE_CODEBASE = "ignored-outside-codebase"
 
 COMPLIANCE_LICENSES = "compliance-licenses"
 COMPLIANCE_SOURCEMIRROR = "compliance-sourcemirror"
@@ -69,6 +70,8 @@ NOT_DEPLOYED = "not-deployed"
 LICENSE_ISSUE = "license-mismatch-declared-vs-detected"
 GENERATED = "generated-file"
 
+SHADED_CLASS = "shaded-class"
+
 
 # Target files that should be ignored during processing as those are related to the app
 # configuration.
@@ -78,6 +81,18 @@ DEFAULT_IGNORED_PATTERNS = [
     "policies.yml",  # when located in the root dir
     "*/policies.yml",
     "*/__MACOSX*",  # macOS metadata folder
+    ".DS_Store",  # macOS Finder metadata, when located in the root dir
+    "*/.DS_Store",
+    # NuGet package metadata, only in extracted .nupkg archives
+    "*.nupkg-extract/_rels/.rels",
+    "*.nupkg-extract/[Content_Types].xml",
+    "*.nupkg-extract/package/services/metadata/*",
+    "*.nupkg-extract/.signature.p7s",
+    "*.nupkg-extract/*.png",
+    "*.nupkg-extract/*.runtimeconfig.json",
+    "*.nupkg-extract/*.dll.config",
+    "*.nupkg-extract/*.exe.config",
+    "*.nupkg-extract/*.shasum",
 ]
 
 

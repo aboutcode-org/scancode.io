@@ -440,7 +440,8 @@ Using cURL:
 .. note::
     - Webhooks will only be triggered for active subscriptions.
     - If ``trigger_on_each_run`` is set to ``false``, the webhook will only trigger
-      after all pipeline runs are completed.
+      after all pipeline runs are completed, or after a failed run, as the
+      following runs are not started.
     - The ``include_summary`` and ``include_results`` fields allow customization of
       the webhook payload.
 
@@ -680,7 +681,7 @@ Displays the results as JSON content compatible with ScanCode data format.
     {
         "headers": [
             {
-                "tool_name": "scanpipe",
+                "tool_name": "ScanCode.io",
                 "tool_version": "21.8.2",
                 "[...]": "[...]"
             }
@@ -750,7 +751,8 @@ This action starts (send to the task queue) a pipeline run for execution.
 Stop pipeline
 ^^^^^^^^^^^^^
 
-This action stops a "running" pipeline.
+This action stops a "running" pipeline. It requires the asynchronous execution,
+see :ref:`scancodeio_settings_async`.
 
 ``POST /api/runs/8d5c3962-5fca-47d7-b8c8-47a19247714e/stop_pipeline/``
 

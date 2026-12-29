@@ -90,7 +90,8 @@ def collect_and_store_grimoire_metric(project, repo_url, logger=None):
 
     try:
         run_command_safely(command_args=command_args)
-        logger("GrimoireLab metrics pipeline completed successfully")
+        if logger:
+            logger("GrimoireLab metrics pipeline completed successfully")
         return metrics_output_path
     except subprocess.SubprocessError:
         raise RuntimeError("Grimoirelab-metrics client failure")
@@ -187,8 +188,7 @@ def normalize_score_and_model(score_data):
             f"Invalid score value it should be between 0 and 1, score: {score}"
         )
 
-    score = round(score, 2)
-    score = 1.0 - score
+    score = round(1.0 - score, 2)
 
     score_ecosystem = score_meta.get("ecosystem") or ""
     score_model = score_meta.get("model") or ""

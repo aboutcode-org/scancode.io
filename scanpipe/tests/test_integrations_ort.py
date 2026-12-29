@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 """
 Test suite for validating ScanCode.io integrations with OSS Review Toolkit (ORT).
@@ -81,7 +81,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 5,
         "vulnerable_packages": 1,
-        "dependencies": 1,
+        "dependencies": 5,
         "vulnerabilities": 10,
         "purls": [
             "pkg:pypi/amqp@5.1.1",
@@ -95,7 +95,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 5,
         "vulnerable_packages": 1,
-        "dependencies": 0,
+        "dependencies": 5,
         "vulnerabilities": 1,
         "purls": [
             "pkg:npm/%40ort/concluded-license@1.0?classifier=sources",
@@ -109,7 +109,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 5,
         "vulnerable_packages": 0,
-        "dependencies": 0,
+        "dependencies": 5,
         "vulnerabilities": 0,
         "purls": [
             "pkg:npm/%40ort/concluded-license@1.0?classifier=sources",
@@ -131,9 +131,10 @@ TEST_DATA = {
         "resources": 1,
         "packages": 12,
         "vulnerable_packages": 0,
-        "dependencies": 11,
+        "dependencies": 7,
         "vulnerabilities": 0,
         "purls": [
+            "pkg:generic/proj1@0.0.1",
             "pkg:golang/gopkg.in/yaml.v3@3.0.1",
             "pkg:maven/pkg1-grp/pkg1@0.0.1",
             "pkg:maven/pkg2-grp/pkg2@0.0.1",
@@ -141,16 +142,16 @@ TEST_DATA = {
             "pkg:maven/pkg4-grp/pkg4@0.0.1",
             "pkg:maven/pkg6-grp/pkg6@0.0.1",
             "pkg:maven/pkg7-grp/pkg7@0.0.1",
-            "pkg:unknown/proj1@0.0.1",
         ],
     },
     "ort-reporter-spdx-2.3/synthetic-scan-result-expected-output.spdx.json": {
         "resources": 1,
         "packages": 12,
         "vulnerable_packages": 0,
-        "dependencies": 11,
+        "dependencies": 7,
         "vulnerabilities": 0,
         "purls": [
+            "pkg:generic/proj1@0.0.1",
             "pkg:golang/gopkg.in/yaml.v3@3.0.1",
             "pkg:maven/pkg1-grp/pkg1@0.0.1",
             "pkg:maven/pkg2-grp/pkg2@0.0.1",
@@ -158,7 +159,6 @@ TEST_DATA = {
             "pkg:maven/pkg4-grp/pkg4@0.0.1",
             "pkg:maven/pkg6-grp/pkg6@0.0.1",
             "pkg:maven/pkg7-grp/pkg7@0.0.1",
-            "pkg:unknown/proj1@0.0.1",
         ],
     },
 }

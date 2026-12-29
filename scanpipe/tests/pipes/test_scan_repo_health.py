@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import json
 import shutil
@@ -31,6 +31,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from scanpipe.pipelines.scan_repo_health import ScanRepoHealth
+from scanpipe.pipes.repo_health import collect_and_store_grimoire_metric
 from scanpipe.pipes.repo_health import is_valid_vcs_url
 from scanpipe.pipes.repo_health import normalize_score_and_model
 
@@ -62,6 +63,16 @@ class ScanRepoGrimoirelabTest(TestCase):
         self.pipeline.get_repo_url_input()
         with self.assertRaisesMessage(RuntimeError, expected_msg):
             self.pipeline.collect_and_store_grimoire_metric()
+
+    @patch("scanpipe.pipes.repo_health.run_command_safely")
+    def test_scanpipe_pipes_repo_health_collect_and_store_grimoire_metric_no_logger(
+        self, mock_run_command
+    ):
+        metrics_output_path = collect_and_store_grimoire_metric(
+            project=self.pipeline.project,
+            repo_url="https://github.com/example/repo.git",
+        )
+        self.assertEqual("metrics.json", metrics_output_path)
 
     def test_invalid_input_sources(self):
         """Test handling of invalid number of input sources."""
@@ -133,7 +144,13 @@ class ScanRepoGrimoirelabTest(TestCase):
         metadata = {"ecosystem": "npm", "model": "health", "version": "0.1"}
         expected_model = "npm-health-0.1"
 
-        for value, expected_score in [(0.0, 1.0), (1.0, 0.0), (0.5, 0.5)]:
+        for value, expected_score in [
+            (0.0, 1.0),
+            (1.0, 0.0),
+            (0.5, 0.5),
+            (0.7, 0.3),
+            (0.2, 0.8),
+        ]:
             score_data = {"value": value, "metadata": metadata}
             with self.subTest(value=value):
                 self.assertEqual(

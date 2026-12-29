@@ -19,7 +19,7 @@ ScanCode Web UI while introducing you to the interface's various features.
 
 Requirements
 ------------
-We’ll assume that you have:
+We'll assume that you have:
 
 - Installed **ScanCode.io** locally
 - Access to the web application from your preferred browser on http://localhost/ or
@@ -62,7 +62,7 @@ Instructions
 The previous screenshot shows the ScanCode.io home screen with the new
 "alpine-httpie" project and other existing projects. The home screen also shows
 a summary of the number of **Packages**, **Code Resources**, and
-**Errors**—if any—discovered during the scan process. It also contains any
+**Errors** (if any) discovered during the scan process. It also contains any
 **Pipelines** used and their execution status, i.e.:
 
  - **Not started**

@@ -29,6 +29,7 @@ from django.core.management.base import CommandError
 from django.utils.crypto import get_random_string
 
 from scanpipe.management.commands import extract_tag_from_input_file
+from scanpipe.management.commands.output import PRINTABLE_FORMATS
 from scanpipe.pipes.fetch import SCHEME_TO_FETCHER_MAPPING
 
 
@@ -52,21 +53,35 @@ class Command(BaseCommand):
             "input_location",
             help=(
                 "Input location: file, directory, and URL supported."
-                'Multiple values can be provided using the "input1,input2" syntax.'
+                'Multiple values can be provided using the "input1,input2" syntax. '
+                'Encode the commas of a Package URL qualifier value as "%%2C".'
             ),
         )
         parser.add_argument("--project", required=False, help="Project name.")
         parser.add_argument(
             "--format",
             default="json",
-            choices=["json", "spdx", "cyclonedx", "attribution", "ort-package-list"],
-            help="Specifies the output serialization format for the results.",
+            metavar=f"{{{','.join(PRINTABLE_FORMATS)}}}",
+            help=(
+                "Specifies the output serialization format for the results. "
+                "To specify a CycloneDX or SPDX spec version, use the "
+                'syntax "cyclonedx:VERSION", e.g. "cyclonedx:1.5".'
+            ),
         )
 
     def handle(self, *args, **options):
         pipelines = options["pipelines"]
         input_location = options["input_location"]
         output_format = options["format"]
+
+        # Validated before running the pipelines, as the output is generated last.
+        format_name = output_format.split(":", maxsplit=1)[0]
+        if format_name not in PRINTABLE_FORMATS:
+            raise CommandError(
+                f"argument --format: invalid choice: '{output_format}' "
+                f"(choose from {', '.join(PRINTABLE_FORMATS)})"
+            )
+
         # Generate a random name for the project if not provided
         project_name = options["project"] or get_random_string(10)
 
@@ -93,7 +108,7 @@ class Command(BaseCommand):
         input_options = defaultdict(list)
 
         for location in input_location.split(","):
-            if location.startswith(tuple(SCHEME_TO_FETCHER_MAPPING.keys())):
+            if location.startswith((*SCHEME_TO_FETCHER_MAPPING.keys(), "pkg:")):
                 input_options["input_urls"].append(location)
 
             else:

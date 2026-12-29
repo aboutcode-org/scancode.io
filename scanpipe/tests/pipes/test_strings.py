@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import sys
 from pathlib import Path
@@ -30,6 +30,7 @@ from scanpipe import pipes
 from scanpipe.models import Project
 from scanpipe.pipes import strings
 from scanpipe.pipes.input import copy_input
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeSourceStringsPipesTest(TestCase):
@@ -54,7 +55,25 @@ class ScanPipeSourceStringsPipesTest(TestCase):
         result_extra_data_strings = main_file.extra_data.get("source_strings")
 
         expected_extra_data_strings = [
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$%^&*()_-+=",  # noqa
+            (
+                "abcdefghijklmnopqrstuvwxyz"
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$%^&*()_-+="
+            ),
             "Enter the desired length of your password:",
         ]
         self.assertCountEqual(expected_extra_data_strings, result_extra_data_strings)
+
+    @skipIf(sys.platform != "linux", "Only supported on Linux")
+    def test_scanpipe_pipes_strings_outside_codebase(self):
+        (self.project1.codebase_path / "outside_dir_link").symlink_to(
+            Path(__file__).parent
+        )
+        resource = make_resource_file(
+            self.project1, f"outside_dir_link/{Path(__file__).name}"
+        )
+
+        strings.collect_and_store_resource_strings(self.project1)
+
+        resource.refresh_from_db()
+        self.assertEqual({}, resource.extra_data)
+        self.assertEqual("ignored-outside-codebase", resource.status)

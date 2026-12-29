@@ -28,7 +28,7 @@ from pathlib import Path
 
 import git
 
-VERSION = "38.0.0"
+VERSION = "38.6.2"
 
 PROJECT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = PROJECT_DIR.parent
@@ -99,8 +99,8 @@ def command_line():
     if "--version" in sys.argv:
         from scancode_config import __version__ as scancode_toolkit_version
 
-        print(f"ScanCode.io version: {__version__}")
-        print(f"ScanCode-toolkit version: v{scancode_toolkit_version}")
+        sys.stdout.write(f"ScanCode.io version: {__version__}\n")
+        sys.stdout.write(f"ScanCode-toolkit version: v{scancode_toolkit_version}\n")
         sys.exit(0)
 
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "scancodeio.settings")

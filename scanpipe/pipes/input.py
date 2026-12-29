@@ -29,6 +29,7 @@ from django.core.validators import EMPTY_VALUES
 from django.db import models
 
 import openpyxl
+from openpyxl.xml.constants import MAX_ROW
 from typecode.contenttype import get_type
 
 from scanpipe import pipes
@@ -66,7 +67,9 @@ def copy_input(input_location, dest_path):
     destination = destination_dir / filename
 
     if input_path.is_dir():
-        shutil.copytree(input_location, destination)
+        # Copy the symlinks as symlinks, as their target can be any file of the
+        # server, for example in a cloned Git repository.
+        shutil.copytree(input_location, destination, symlinks=True)
     else:
         if not os.path.exists(destination_dir):
             os.makedirs(destination_dir)
@@ -123,6 +126,20 @@ def load_inventory_from_toolkit_scan(project, input_location):
     loaded from the ScanCode-toolkit scan results located at ``input_location``.
     """
     scanned_codebase = scancode.get_virtual_codebase(project, input_location)
+
+    # A ".." path would target a file of the server, and changes the codebase tree
+    # built from the paths: the whole scan is refused, nothing is imported.
+    if parent_segment_path := scancode.get_parent_segment_path(scanned_codebase):
+        project.add_error(
+            description=(
+                f'Resource path "{parent_segment_path}" contains "..": '
+                f"{Path(input_location).name} not imported."
+            ),
+            model="load_inventory_from_toolkit_scan",
+            details={"path": parent_segment_path},
+        )
+        return
+
     scancode.create_discovered_licenses(project, scanned_codebase)
     scancode.create_discovered_packages(project, scanned_codebase)
     scancode.create_codebase_resources(project, scanned_codebase)
@@ -179,17 +196,24 @@ worksheet_name_to_model = {
 
 
 def get_worksheet_data(worksheet):
-    """Return the data from provided ``worksheet`` as a list of dict."""
+    """Yield the data of each non-empty row of the provided ``worksheet`` as a dict."""
+    # A sparse worksheet generates every empty row up to its last row number, as wide
+    # as its declared dimension or its last cell, from a few bytes of input: the
+    # dimension is ignored, the rows are limited to the XLSX format maximum and to the
+    # header columns, and yielded one at a time.
+    worksheet.reset_dimensions()
     try:
         header = [cell.value for cell in next(worksheet.rows)]
     except StopIteration:
-        return {}
+        return
 
-    worksheet_data = [
-        dict(zip(header, row))
-        for row in worksheet.iter_rows(min_row=2, values_only=True)
-    ]
-    return worksheet_data
+    rows = worksheet.iter_rows(
+        min_row=2, max_row=MAX_ROW, max_col=len(header), values_only=True
+    )
+    for row in rows:
+        is_empty_row = all(value is None for value in row)
+        if not is_empty_row:
+            yield dict(zip(header, row))
 
 
 def clean_xlsx_field_value(model_class, field_name, value):
@@ -253,7 +277,7 @@ def load_inventory_from_xlsx(project, input_location, extra_data_prefix=None):
                 object_maker_func(project, cleaned_data)
 
     if "LAYERS" in workbook:
-        layers_data = get_worksheet_data(worksheet=workbook["LAYERS"])
+        layers_data = list(get_worksheet_data(worksheet=workbook["LAYERS"]))
         extra_data = {"layers": layers_data}
         if extra_data_prefix:
             extra_data = {extra_data_prefix: extra_data}

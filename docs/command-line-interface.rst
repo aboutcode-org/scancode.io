@@ -41,9 +41,8 @@ Additionally, you can start a new Docker container and execute multiple
             web scanpipe create-project my_project --input-file="/sources/image.tar"
 
 .. note::
-    In a local development installation, the ``scanpipe`` command is directly
-    available as an entry point in your virtualenv and is located at
-    ``<scancode.io_root_dir>/bin/scanpipe``.
+    In a :ref:`local_development_installation` setup, open a shell in the ``web``
+    container with ``make bash``, then run the ``scanpipe`` command.
 
 `$ scanpipe --help`
 -------------------
@@ -510,7 +509,8 @@ images together.
 `$ scanpipe execute --project PROJECT`
 --------------------------------------
 
-Executes the next pipeline of the ``PROJECT`` project queue.
+Executes the pipelines of the ``PROJECT`` project queue, one after the other.
+The command fails on the first pipeline that does not succeed.
 
 Optional arguments:
 
@@ -556,8 +556,9 @@ Optional arguments:
 Refer to :ref:`Mount projects workspace <mount_projects_workspace_volume>` to access
 your outputs on the host machine when running with Docker.
 
-.. tip:: To specify a CycloneDX spec version (default to latest), use the syntax
-  ``cyclonedx:VERSION`` as format value. For example: ``--format cyclonedx:1.5``.
+.. tip:: To specify a CycloneDX or SPDX spec version (default to latest), use the syntax
+  ``cyclonedx:VERSION`` or ``spdx:VERSION`` as format value.
+  For example: ``--format cyclonedx:1.5``.
 
 
 .. _cli_report:
@@ -608,7 +609,8 @@ worksheet::
 -----------------------------------------------
 
 Check for compliance issues in Project.
-Exit with a non-zero status if compliance issues are present in the project.
+Exit with a non-zero status if compliance issues are present in the project,
+or if its license policies are invalid.
 The compliance alert indicates how the license expression complies with provided
 policies.
 
@@ -687,6 +689,9 @@ Optional arguments:
 
 Delete all project data and their related work directories created more than a
 specified number of days ago.
+
+Projects with queued or running pipeline runs are skipped with a warning. The
+confirmation count and ``--dry-run`` output include only eligible projects.
 
 Optional arguments:
 
@@ -774,8 +779,10 @@ Optional arguments:
 
 - ``--project PROJECT_NAME``: Provide a project name; otherwise, a random value is
   generated.
-- ``--format {json,spdx,cyclonedx,attribution}``: Specify the output format.
-  **The default format is JSON**.
+- ``--format {json,attribution,spdx,cyclonedx,ort-package-list}``: Specify the output
+  format. **The default format is JSON**.
+  To specify a CycloneDX or SPDX spec version, use the ``cyclonedx:VERSION`` or
+  ``spdx:VERSION`` syntax, such as ``--format cyclonedx:1.5``.
 
 For example, running the ``inspect_packages`` pipeline on a manifest file:
 
@@ -800,6 +807,11 @@ Using a URL as input is also supported:
 
     $ run scan_single_package https://url.com/package.zip > results.json
     $ run analyze_docker_image docker://postgres:16 > results.json
+    $ run scan_single_package pkg:npm/lodash@4.17.21 > results.json
+
+Multiple inputs are separated by commas. In a Package URL, encode the commas of a
+qualifier value as ``%2C``, such as
+``pkg:deb/debian/curl@7.50.3?checksums=sha1:abc%2Csha256:def``.
 
 In the last example, the ``--format`` option is used to generate a CycloneDX SBOM
 instead of the default JSON output.
@@ -816,7 +828,7 @@ See the :ref:`cli_output` for more information about supported output formats.
 Verifies the analysis results of a project against expected package and dependency
 counts.
 This command is designed to ensure that a project's scan results meet specific
-expectations — for example, that a minimum number of packages or dependencies were
+expectations, for example, that a minimum number of packages or dependencies were
 discovered, or that vulnerability counts match expected baselines.
 
 Optional arguments:

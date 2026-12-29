@@ -23,6 +23,7 @@
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -40,8 +41,13 @@ from scanpipe.pipes.reachability import ReachabilityStatus
 from scanpipe.pipes.reachability import ResourceAnalyzer
 from scanpipe.pipes.reachability import ResourcePatchMatcher
 from scanpipe.pipes.reachability import classify_reachability
+from scanpipe.pipes.reachability import collect_patch_symbols
+from scanpipe.pipes.reachability import collect_resource_index
+from scanpipe.pipes.reachability import generate_advisory_reachability_report
+from scanpipe.pipes.reachability import set_advisories_reachability
 from scanpipe.pipes.symbols import TS_QUERIES
 from scanpipe.pipes.symbols import SymbolExtractor
+from scanpipe.tests import make_resource_file
 
 
 @skipIf(sys.platform == "darwin", "Not supported on macOS")
@@ -52,9 +58,12 @@ class SymbolReachabilityPipesTest(TestCase):
         self.project1 = Project.objects.create(name="Analysis")
         self.project1.codebase_path.mkdir(parents=True, exist_ok=True)
 
+    # The local file:// repository is not a safe URL to clone, this check is tested
+    # in ``test_scanpipe_pipes_reachability_collect_patch_symbols_unsafe_url``.
+    @patch("scanpipe.pipes.reachability.get_git_environment", return_value={})
     @patch.object(Project, "package_vulnerabilities", new_callable=PropertyMock)
     def test_end_to_end_symbol_reachability_pipeline(
-        self, mock_package_vulnerabilities
+        self, mock_package_vulnerabilities, mock_get_git_environment
     ):
         """
         Global end-to-end test for the symbol reachability pipeline.
@@ -238,7 +247,7 @@ class SymbolReachabilityPipesTest(TestCase):
                 "advisories": [
                     {
                         "advisory_uid": "AVID-1",
-                        "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                        "is_reachable": ReachabilityStatus.UNKNOWN.value,
                         "details": [
                             {
                                 "resource_path": "src/file2.py",
@@ -246,7 +255,7 @@ class SymbolReachabilityPipesTest(TestCase):
                                     "vcs_url": "https://example.com",
                                     "commit_hash": "def456",
                                 },
-                                "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                                "is_reachable": ReachabilityStatus.UNKNOWN.value,
                                 "tool_details": [],
                                 "vulnerable_symbols": [],
                                 "fixed_symbols": [],
@@ -257,7 +266,7 @@ class SymbolReachabilityPipesTest(TestCase):
                                     "vcs_url": "https://example.com",
                                     "commit_hash": "abc123",
                                 },
-                                "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                                "is_reachable": ReachabilityStatus.UNKNOWN.value,
                                 "tool_details": [],
                                 "vulnerable_symbols": ["vuln_sym1"],
                                 "fixed_symbols": ["fixed_sym1"],
@@ -266,7 +275,7 @@ class SymbolReachabilityPipesTest(TestCase):
                     },
                     {
                         "advisory_uid": "AVID-2",
-                        "is_reachable": "no",
+                        "is_reachable": ReachabilityStatus.UNKNOWN.value,
                         "details": [
                             {
                                 "resource_path": "src/file3.py",
@@ -274,7 +283,7 @@ class SymbolReachabilityPipesTest(TestCase):
                                     "vcs_url": "https://example2.com",
                                     "commit_hash": "46a4asf",
                                 },
-                                "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                                "is_reachable": ReachabilityStatus.UNKNOWN.value,
                                 "tool_details": [],
                                 "vulnerable_symbols": [],
                                 "fixed_symbols": [],
@@ -285,7 +294,7 @@ class SymbolReachabilityPipesTest(TestCase):
                                     "vcs_url": "https://example.com",
                                     "commit_hash": "abc123",
                                 },
-                                "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                                "is_reachable": ReachabilityStatus.UNKNOWN.value,
                                 "tool_details": [],
                                 "vulnerable_symbols": ["vuln_sym1"],
                                 "fixed_symbols": ["fixed_sym1"],
@@ -296,6 +305,78 @@ class SymbolReachabilityPipesTest(TestCase):
             }
 
             self.assertEqual(report, expected_report)
+
+    def test_scanpipe_pipes_reachability_collect_resource_index_outside_codebase(
+        self,
+    ):
+        (self.project1.codebase_path / "outside_dir_link").symlink_to(
+            Path(__file__).parent
+        )
+        resource = make_resource_file(
+            self.project1,
+            f"outside_dir_link/{Path(__file__).name}",
+            programming_language="Python",
+        )
+
+        self.assertEqual({}, collect_resource_index([resource]))
+
+    def test_scanpipe_pipes_reachability_set_advisories_reachability(self):
+        status_priority = {"yes": 3, "unknown": 2, "no": 1}
+        advisories = [
+            {"is_reachable": "unknown", "details": []},
+            {"is_reachable": "unknown", "details": [{"is_reachable": "no"}]},
+            {
+                "is_reachable": "unknown",
+                "details": [{"is_reachable": "no"}, {"is_reachable": "yes"}],
+            },
+        ]
+
+        set_advisories_reachability(advisories, status_priority)
+
+        statuses = [advisory["is_reachable"] for advisory in advisories]
+        self.assertEqual(["unknown", "no", "yes"], statuses)
+
+    def test_scanpipe_pipes_reachability_generate_advisory_report_statuses(self):
+        def make_resource(path, advisory_uid, is_reachable):
+            resource = MagicMock()
+            resource.path = path
+            resource.extra_data = {
+                "symbols_reachability": [
+                    {"advisory_uids": [advisory_uid], "is_reachable": is_reachable}
+                ]
+            }
+            return resource
+
+        not_reachable = ReachabilityStatus.NOT_REACHABLE.value
+        unknown = ReachabilityStatus.UNKNOWN.value
+        reachable = ReachabilityStatus.REACHABLE.value
+        patches = [{"advisory_uids": ["NO-RESULT", "NO", "UNKNOWN", "YES"]}]
+        candidate_resources = [
+            make_resource("no.py", "NO", not_reachable),
+            make_resource("unknown1.py", "UNKNOWN", unknown),
+            make_resource("unknown2.py", "UNKNOWN", not_reachable),
+            make_resource("yes1.py", "YES", not_reachable),
+            make_resource("yes2.py", "YES", reachable),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_file = os.path.join(tmpdir, "reachability.json")
+            self.project1.get_output_file_path = MagicMock(return_value=output_file)
+            report = generate_advisory_reachability_report(
+                self.project1, patches, candidate_resources
+            )
+
+        status_by_advisory = {
+            advisory["advisory_uid"]: advisory["is_reachable"]
+            for advisory in report["advisories"]
+        }
+        expected = {
+            "NO-RESULT": unknown,
+            "NO": not_reachable,
+            "UNKNOWN": unknown,
+            "YES": reachable,
+        }
+        self.assertEqual(expected, status_by_advisory)
 
     def _run_reachability_pipeline(
         self,
@@ -360,7 +441,8 @@ class SymbolReachabilityPipesTest(TestCase):
 
         run = self.project1.add_pipeline("analyze_symbols_reachability")
         pipeline = run.make_pipeline_instance()
-        pipeline.execute()
+        with patch("scanpipe.pipes.reachability.get_git_environment", return_value={}):
+            pipeline.execute()
 
         resource.refresh_from_db()
         results = resource.extra_data.get("symbols_reachability")
@@ -669,6 +751,42 @@ class FleetManagement:
 
         self.assertEqual(outer_class_name, "FleetManagement")
         self.assertEqual(inner_class_name, "FleetManagement.DroneController")
+
+    @patch("scanpipe.pipes.reachability.Repo")
+    def test_scanpipe_pipes_reachability_collect_patch_symbols_unsafe_url(
+        self, mock_repo
+    ):
+        unsafe_vcs_urls = {
+            "file:///srv/repository": "[redacted]",
+            "ssh://git.example/repository.git": "ssh://git.example",
+            "http://127.0.0.1/repository.git": "http://127.0.0.1",
+        }
+        for vcs_url, redacted_url in unsafe_vcs_urls.items():
+            patches = [{"vcs_url": vcs_url, "commit_hash": "07ec0de1"}]
+            with self.assertRaisesMessage(Exception, f"Unsafe URL: {redacted_url}"):
+                collect_patch_symbols(patches)
+
+        mock_repo.clone_from.assert_not_called()
+
+    @patch("socket.getaddrinfo")
+    @patch("scanpipe.pipes.reachability.Repo")
+    def test_scanpipe_pipes_reachability_collect_patch_symbols_git_env(
+        self, mock_repo, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("140.82.121.4", 0))
+        ]
+        vcs_url = "https://github.com/aboutcode-org/test"
+        patches = [{"vcs_url": vcs_url, "commit_hash": "07ec0de1"}]
+
+        with patch("scanpipe.pipes.reachability.PatchAnalyzer"):
+            collect_patch_symbols(patches)
+
+        git_environment = mock_repo.clone_from.call_args.kwargs["env"]
+        self.assertEqual("0", git_environment["GIT_TERMINAL_PROMPT"])
+        self.assertEqual("false", git_environment["GIT_CONFIG_VALUE_0"])
+        expected = "github.com:443:140.82.121.4"
+        self.assertEqual(expected, git_environment["GIT_CONFIG_VALUE_1"])
 
     def test_classify_reachability(self):
         """

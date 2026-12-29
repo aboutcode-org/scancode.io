@@ -88,10 +88,40 @@ This directory allows to provide configuration files and customization for a Sca
 project directly through the codebase files.
 
 For example, to provide a custom attribution template to your project, add it in a
-:guilabel:`.scancode/` directory located at the root of your codebase before uploading
-it to ScanCode.io. The expected location of the attribution template is::
+:guilabel:`.scancode/` directory located at the root of the project codebase. The
+expected location of the attribution template is::
 
-  .scancode/templates/attribution.html
+  codebase/.scancode/templates/attribution.html
+
+See :ref:`output_files_attribution` for when this location is used.
+
+This directory is only used when :ref:`scancodeio_settings_trust_codebase_config`
+is enabled.
+
+.. _scancodeio_settings_trust_codebase_config:
+
+SCANCODEIO_TRUST_CODEBASE_CONFIG
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default, ScanCode.io only reads the ``scancode-config.yml`` and ``policies.yml``
+configuration files from the project inputs, and ignores the configuration found in
+the scanned codebase: the ``scancode-config.yml`` and ``policies.yml`` files of the
+codebase immediate subdirectories, and the :guilabel:`.scancode/` directory.
+
+The scanned codebase is usually third-party code, such as a downloaded package or a
+supplier archive. Its configuration files would let its authors decide how it is
+analyzed: for example, ignore its vulnerabilities or files, replace the license
+policies, or rewrite the attribution notice.
+
+Enable this setting only when every scanned codebase is trusted, for example when
+ScanCode.io only scans your own repositories that store their configuration::
+
+    SCANCODEIO_TRUST_CODEBASE_CONFIG=True
+
+In all other cases, provide the configuration as a project input, in the project
+settings, or with the :ref:`scancodeio_settings_policies_file` setting.
+
+Default: ``False``
 
 SCANCODEIO_PROCESSES
 ^^^^^^^^^^^^^^^^^^^^
@@ -114,6 +144,9 @@ To disable both multiprocessing and threading, use "-1"::
     Multiprocessing and threading are disabled by default on operating system
     where the multiprocessing start method is not "fork", such as on macOS.
 
+.. note::
+    The scan of the system packages always runs in at least one separate process.
+
 .. _scancodeio_settings_async:
 
 SCANCODEIO_ASYNC
@@ -122,24 +155,16 @@ SCANCODEIO_ASYNC
 When enabled, pipeline runs are **executed asynchronously**, meaning that users can
 continue using the app while the pipeline are run in the background.
 
-The ASYNC mode is **enabled by default in a "Run with Docker" configuration** but
-**disabled in a "Local development" setup**.
+The ASYNC mode is **enabled by default** in the Docker setups: pipeline runs are sent
+to a task queue and executed by the ``worker`` service.
 
-It is possible to enable ASYNC mode in a "local development" setup with the following
-setting::
+To execute the pipeline runs synchronously in the web server process instead, add
+the following setting to your ``.env`` file::
 
-    SCANCODEIO_ASYNC=True
+    SCANCODEIO_ASYNC=False
 
-Once enabled, pipeline runs will be sent to a task queue instead of being executed
-synchronously in the web server process.
-
-.. warning::
-    The ASYNC mode required a **Redis server** and running a **tasks worker** using
-    ``$ make worker``.
-
-    On macOS, the ASYNC mode requires the following line in your environment::
-
-        export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+.. note::
+    A synchronous pipeline run cannot be stopped.
 
 SCANCODEIO_TASK_TIMEOUT
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -212,7 +237,7 @@ A valid policies file is required to enable compliance-related features.
 
 - Licenses are referenced by the ``license_key``.
 - A Policy is defined with ``label`` and ``compliance_alert``.
-- The ``compliance_alert`` accepts 3 values: '' for an empty string, warning, and error.
+- The ``compliance_alert`` accepts the values listed in :ref:`policies`.
 
 .. note::
     When the policy feature is enabled, the ``compliance_alert`` values are
@@ -251,7 +276,8 @@ to provide some progress about pipeline run execution.
 Default: ``INFO``
 
 The ``DEBUG`` value can be provided to this setting to see all ScanCode.io debug
-messages to help track down configuration issues for example.
+messages, including the details of each processed file, package, and dependency, to
+help track down configuration issues for example.
 This mode can be enabled globally through the ``.env`` file::
 
     SCANCODEIO_LOG_LEVEL=DEBUG
@@ -260,13 +286,7 @@ Or, in the context of running a :ref:`scanpipe command <command_line_interface>`
 
 .. code-block:: console
 
-    $ SCANCODEIO_LOG_LEVEL=DEBUG bin/scanpipe [command]
-
-The web server can be started in DEBUG mode with:
-
-.. code-block:: console
-
-    $ SCANCODEIO_LOG_LEVEL=DEBUG make run
+    $ docker compose exec -e SCANCODEIO_LOG_LEVEL=DEBUG web scanpipe [command]
 
 .. _scancodeio_settings_site_url:
 
@@ -304,6 +324,8 @@ Example configuration in the ``.env`` file::
 The available options are:
 
 - ``target_url`` (**required**): The URL where the webhook payload will be sent.
+  The redirects are not followed: use the final URL, such as ``https://`` in place
+  of an ``http://`` URL redirected to it.
 - ``trigger_on_each_run`` (**default**: ``False``): If ``True``, the webhook is triggered
   on every pipeline run.
 - ``include_summary`` (**default**: ``False``): If ``True``, a summary of the pipeline
@@ -314,7 +336,62 @@ The available options are:
 If this setting is provided, ScanCode.io will create a webhook subscription
 **only for newly created projects that are not clones**.
 
+A ``target_url`` on a private host is only reached when this host is listed in
+:ref:`scancodeio_settings_allowed_private_hosts`.
+
 Default: ``{}`` (no global webhook is set)
+
+.. _scancodeio_settings_allowed_private_hosts:
+
+SCANCODEIO_ALLOWED_PRIVATE_HOSTS
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+ScanCode.io only connects to public addresses for the input URLs, the git
+repositories, and the webhooks: a host resolving to a private, loopback,
+link-local, shared (CGNAT), reserved, or multicast address is rejected, when the
+URL is entered and again at connection time.
+
+This setting lists the private services that are allowed, such as an internal
+artifact repository or the DejaCode instance receiving the webhooks, as a
+comma-separated list of ``host:port`` entries, without scheme::
+
+    SCANCODEIO_ALLOWED_PRIVATE_HOSTS=dejacode.internal:8000,artifacts.internal:8081,10.0.0.5:8080
+
+A host matches when it is written exactly as in the URLs, case aside. Write IPv6
+addresses in brackets: ``[fd00::1]:8000``. An entry without port only allows the
+default ports, 80 and 443.
+
+For DejaCode, list the host and port of its ``SITE_URL`` setting, for example
+``dejacode.internal:8000`` for ``SITE_URL=http://dejacode.internal:8000``.
+
+The host and port of the :ref:`PURLDB_URL <scancodeio_settings_purldb>` setting are
+always allowed: the PurlDB scan worker sends its scan results to this service.
+
+.. warning::
+    The users of all projects can reach a listed service, with any path, through
+    their input URLs and webhooks. List the most specific address: a service that
+    requires authentication, rather than a reverse proxy serving several
+    applications on the same host and port.
+
+    This setting is a protection in the application. Also restrict the network
+    access of the ScanCode.io web and worker services to what they need, for
+    example with an outbound firewall, and enable
+    :ref:`scancodeio_settings_require_authentication` so that only known users can
+    create projects.
+
+.. note::
+    When a proxy is configured with the ``HTTP_PROXY`` and ``HTTPS_PROXY``
+    environment variables, the connection check applies to the proxy address: list
+    the proxy host when it is private. The proxy resolves the target host itself,
+    so its own policy must block the private addresses.
+
+.. note::
+    For a ``docker://`` input, the registry host is checked before the image is
+    fetched. The image is then fetched by skopeo, which resolves the host again and
+    follows the redirects of the registry: restrict the outbound network access as
+    described above.
+
+Default: ``""`` (no private host is allowed)
 
 TIME_ZONE
 ^^^^^^^^^
@@ -397,6 +474,43 @@ If authentication is enabled on your MatchCode.io instance, you can provide the
 API key using ``MATCHCODEIO_API_KEY``::
 
     MATCHCODEIO_API_KEY=insert_your_api_key_here
+
+.. note::
+    MatchCode.io does not report the path of a matched file in its package.
+    The :ref:`pipeline_find_origins` pipeline fetches this path from PurlDB when
+    :ref:`scancodeio_settings_purldb` is configured. Without it, the
+    ``containment`` rule of the :ref:`origin_determination` cannot apply to the
+    MatchCode.io matches.
+
+.. _scancodeio_settings_scanoss:
+
+SCANOSS
+^^^^^^^
+
+`SCANOSS <https://www.scanoss.com/>`_ identifies the origin of files and code
+snippets. You can use the free public service, a premium service, or your own
+instance.
+
+To configure your local environment, set the ``SCANOSS_URL`` in your ``.env``
+file::
+
+    SCANOSS_URL=https://api.osskb.org
+
+If your SCANOSS service requires authentication, you can provide the API key
+using ``SCANOSS_API_KEY``::
+
+    SCANOSS_API_KEY=insert_your_api_key_here
+
+The latest version of the SCANOSS client is used by default. You can pin a
+version using ``SCANOSS_PY_VERSION``::
+
+    SCANOSS_PY_VERSION=1.54.2
+
+.. note::
+    The SCANOSS client is installed in a temporary environment for each scan,
+    using the ``uvx`` executable, which requires access to PyPI.
+    Only the file paths, checksums, sizes, and fingerprints are sent to the
+    SCANOSS service, not the file contents.
 
 .. _scancodeio_settings_federatedcode:
 

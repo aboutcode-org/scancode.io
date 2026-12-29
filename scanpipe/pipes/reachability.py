@@ -34,6 +34,7 @@ from typecode import get_type
 from aboutcode.pipeline import LoopProgress
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredPackage
+from scanpipe.pipes.fetch import get_git_environment
 from scanpipe.pipes.symbols import TS_QUERIES
 from scanpipe.pipes.symbols import SymbolExtractor
 from scanpipe.pipes.symbols import create_sha256_fingerprint
@@ -614,7 +615,11 @@ def save_resource_reachability_report(resource, commit_hash, vcs_url, new_report
         old_commit_hash = patch_info.get("commit_hash")
         old_vcs_url = patch_info.get("vcs_url")
 
-        if old_commit_hash == commit_hash and old_vcs_url == vcs_url:
+        if (
+            old_commit_hash == commit_hash
+            and old_vcs_url == vcs_url
+            and old_report.get("tool_name") == new_report.get("tool_name")
+        ):
             if not replaced:
                 cleaned_reports.append(new_report)
                 replaced = True
@@ -659,7 +664,11 @@ def collect_resource_index(candidate_resources, logger=None):
     for resource in progress.iter(candidate_resources):
         resource_language = resource.programming_language
 
-        file_content = normalize_text(resource.file_content)
+        try:
+            file_content = normalize_text(resource.file_content)
+        except OSError:
+            continue
+
         if not file_content:
             continue
 
@@ -690,7 +699,8 @@ def collect_patch_symbols(patches, logger=None):
     for vcs_url, repo_patches in repo_progress.iter(patches_by_repo.items()):
         with tempfile.TemporaryDirectory(prefix="symbol-reachability-") as repo_path:
             try:
-                repo = Repo.clone_from(vcs_url, repo_path)
+                git_environment = get_git_environment(vcs_url)
+                repo = Repo.clone_from(vcs_url, repo_path, env=git_environment)
             except Exception as e:
                 raise Exception(f"Failed to clone repository {vcs_url}: {e!r}")
 
@@ -764,6 +774,21 @@ def match_patches_to_resources(
             )
 
 
+def set_advisories_reachability(advisories, status_priority):
+    """
+    Set the reachability of each of the ``advisories`` to the status of its details
+    with the highest ``status_priority``. An advisory without details is unchanged.
+    """
+
+    def get_status_priority(status):
+        return status_priority.get(status, 0)
+
+    for advisory in advisories:
+        detail_statuses = [detail["is_reachable"] for detail in advisory["details"]]
+        if detail_statuses:
+            advisory["is_reachable"] = max(detail_statuses, key=get_status_priority)
+
+
 def generate_advisory_reachability_report(project, patches, candidate_resources):
     """
     Generate a reachability report summarizing status by advisory.
@@ -779,6 +804,9 @@ def generate_advisory_reachability_report(project, patches, candidate_resources)
     through at least one resource or patch. If no reachable result exists,
     but at least one result is UNKNOWN, the advisory status is UNKNOWN.
     Otherwise, it is NOT_REACHABLE.
+
+    An advisory without any result is UNKNOWN: no analysis supports a NOT_REACHABLE
+    conclusion, for example when its patch or code language is not supported.
     """
     status_priority = {
         ReachabilityStatus.REACHABLE.value: 3,
@@ -797,7 +825,7 @@ def generate_advisory_reachability_report(project, patches, candidate_resources)
             if adv_uid not in advisory_map:
                 adv_data = {
                     "advisory_uid": adv_uid,
-                    "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                    "is_reachable": ReachabilityStatus.UNKNOWN.value,
                     "details": [],
                 }
                 advisory_map[adv_uid] = adv_data
@@ -807,7 +835,7 @@ def generate_advisory_reachability_report(project, patches, candidate_resources)
         for report in resource.extra_data.get("symbols_reachability", []):
             advisory_uids = report.get("advisory_uids", [])
             is_reachable = (
-                report.get("is_reachable") or ReachabilityStatus.NOT_REACHABLE.value
+                report.get("is_reachable") or ReachabilityStatus.UNKNOWN.value
             )
             patch = report.get("patch", {})
 
@@ -815,7 +843,7 @@ def generate_advisory_reachability_report(project, patches, candidate_resources)
                 if adv_uid not in advisory_map:
                     adv_data = {
                         "advisory_uid": adv_uid,
-                        "is_reachable": ReachabilityStatus.NOT_REACHABLE.value,
+                        "is_reachable": ReachabilityStatus.UNKNOWN.value,
                         "details": [],
                     }
                     advisory_map[adv_uid] = adv_data
@@ -832,11 +860,7 @@ def generate_advisory_reachability_report(project, patches, candidate_resources)
 
                 advisory_map[adv_uid]["details"].append(tool_details)
 
-                current_status = advisory_map[adv_uid]["is_reachable"]
-                if status_priority.get(is_reachable, 0) > status_priority.get(
-                    current_status, 0
-                ):
-                    advisory_map[adv_uid]["is_reachable"] = is_reachable
+    set_advisories_reachability(advisory_map.values(), status_priority)
 
     reachability_output_path = project.get_output_file_path("reachability", "json")
 

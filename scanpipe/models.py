@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import shutil
+import sys
 import uuid
 from collections import Counter
 from collections import defaultdict
@@ -93,7 +94,7 @@ from scorecode.contrib.django.models import PackageScoreMixin
 from scorecode.contrib.django.models import ScorecardChecksMixin
 
 import scancodeio
-from scanpipe import humanize_time
+from aboutcode.pipeline import humanize_time
 from scanpipe import policies
 from scanpipe import tasks
 from scanpipe.settings import scanpipe_settings
@@ -108,6 +109,10 @@ class RunInProgressError(Exception):
 
 class RunNotAllowedToStart(Exception):
     """Previous Runs have not completed yet."""
+
+
+class RunNotStoppable(Exception):
+    """The Run execution cannot be stopped."""
 
 
 class UUIDPKModel(models.Model):
@@ -382,13 +387,22 @@ class AbstractTaskFieldsModel(models.Model):
         """Set the task as "stopped" using a special 99 exitcode value."""
         self.set_task_ended(exitcode=99)
 
+    @property
+    def can_stop(self):
+        """Return True if the task is running and can be stopped."""
+        return self.status == self.Status.RUNNING and scanpipe_settings.ASYNC
+
     def stop_task(self):
         """Stop a "running" task."""
-        self.append_to_log("Stop task requested")
-
+        # A synchronous execution runs in the process of a web request or a command,
+        # which cannot be signaled: the Run would be reported stopped while it keeps
+        # running, then completed.
         if not scanpipe_settings.ASYNC:
-            self.set_task_stopped()
-            return
+            raise RunNotStoppable(
+                "A pipeline cannot be stopped when SCANCODEIO_ASYNC is disabled."
+            )
+
+        self.append_to_log("Stop task requested")
 
         job_status = self.job_status
 
@@ -705,6 +719,8 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
             self.codebaserelations,
             self.discovereddependencies,
             self.discoveredlicenses,
+            self.originmatchs,
+            self.origindeterminations,
             self.codebaseresources,
             self.runs,
         ]
@@ -864,14 +880,73 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         """Return the `tmp` directory as a Path instance."""
         return Path(self.work_path / "tmp")
 
+    def is_in_codebase(self, location):
+        """
+        Return True if the ``location``, with its symlinks resolved, is in the
+        codebase/ directory. A symlink extracted from an input, such as a cloned Git
+        repository or a Docker image layer, can target any file of the server.
+        """
+        codebase_path = self.codebase_path.resolve()
+        return Path(location).resolve().is_relative_to(codebase_path)
+
     def get_codebase_config_directory(self):
         """
         Return the ``.scancode`` config directory if available in the `codebase`
-        directory.
+        directory, when the ``TRUST_CODEBASE_CONFIG`` setting is enabled.
         """
+        if not scanpipe_settings.TRUST_CODEBASE_CONFIG:
+            return
+
         config_directory = self.codebase_path / scanpipe_settings.CONFIG_DIR
         if config_directory.exists():
             return config_directory
+
+    def get_codebase_subdirectory_files(self, filename):
+        """Return the ``filename`` files of the codebase/ immediate subdirectories."""
+        return [
+            path
+            for path in self.codebase_path.glob(f"*/{filename}")
+            if self.is_in_codebase(path)
+        ]
+
+    def add_ignored_codebase_config_warning(self):
+        """
+        Add a warning about the configuration files found in the codebase, ignored
+        as the ``TRUST_CODEBASE_CONFIG`` setting is disabled.
+        """
+        if scanpipe_settings.TRUST_CODEBASE_CONFIG:
+            return
+
+        warning_description = (
+            "Configuration files found in the codebase are ignored. Provide them as "
+            "project inputs, or enable the SCANCODEIO_TRUST_CODEBASE_CONFIG setting "
+            "if all scanned codebases are trusted."
+        )
+        # The archives are extracted on each pipeline run of the project.
+        if self.projectmessages.filter(description=warning_description).exists():
+            return
+
+        ignored_paths = [
+            path
+            for filename in [scanpipe_settings.CONFIG_FILE, "policies.yml"]
+            for path in self.get_codebase_subdirectory_files(filename)
+        ]
+        config_directory = self.codebase_path / scanpipe_settings.CONFIG_DIR
+        if config_directory.exists():
+            ignored_paths.append(config_directory)
+
+        if not ignored_paths:
+            return
+
+        self.add_warning(
+            warning_description,
+            model="Project",
+            details={
+                "resources": [
+                    str(path.relative_to(self.work_path)) for path in ignored_paths
+                ]
+            },
+        )
 
     def get_file_from_work_directory(self, filename):
         """
@@ -883,14 +958,22 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         2. If exactly one ``filename`` file exists in a codebase/ immediate
         subdirectory, return it.
         3. If multiple ``filename`` files are found in subdirectories, report an error.
+
+        The codebase/ subdirectories are only searched when the
+        ``TRUST_CODEBASE_CONFIG`` setting is enabled.
         """
         # Check for the ``filename`` file in the root of the input/ directory.
         root_file = self.input_path / filename
         if root_file.exists():
             return root_file
 
+        # The codebase is the scanned content: its files cannot configure the scan
+        # unless the operator trusts it.
+        if not scanpipe_settings.TRUST_CODEBASE_CONFIG:
+            return
+
         # Search for files in immediate codebase/ subdirectories.
-        subdir_files = list(self.codebase_path.glob(f"*/{filename}"))
+        subdir_files = self.get_codebase_subdirectory_files(filename)
 
         # If exactly one file is found in codebase/ subdirectories, return it.
         if len(subdir_files) == 1:
@@ -942,7 +1025,7 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         if not config_file:
             return
 
-        logger.info(f"Loading env from {config_file.relative_to(self.work_path)}")
+        logger.debug(f"Loading env from {config_file.relative_to(self.work_path)}")
         try:
             return saneyaml.load(config_file.read_text())
         except (saneyaml.YAMLError, Exception):
@@ -1282,7 +1365,7 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
         If `execute_now` is True, the pipeline task is created.
         on_commit() is used to postpone the task creation after the transaction is
         successfully committed.
-        If there isn’t any active transactions, the callback will be executed
+        If there isn't any active transactions, the callback will be executed
         immediately.
         """
         pipeline_class = scanpipe_app.pipelines.get(pipeline_name)
@@ -1626,8 +1709,19 @@ class Project(UUIDPKModel, ExtraDataFieldMixin, UpdateMixin, models.Model):
 
     @cached_property
     def license_policy_index(self):
-        """Return the cached license policy index for this project instance."""
-        return self.get_license_policy_index()
+        """Return the cached license policy index, empty if the policies are invalid."""
+        try:
+            return self.get_license_policy_index()
+        except ValidationError as error:
+            description = (
+                f"Compliance alerts not computed, invalid policies: "
+                f"{' '.join(error.messages)} "
+                f"Fix the policies, reset the project, and run its pipelines again."
+            )
+
+        if not self.projectmessages.filter(description=description).exists():
+            self.add_error(description)
+        return {}
 
     @property
     def license_policies_enabled(self):
@@ -1996,7 +2090,8 @@ class InputSource(UUIDPKModel, ProjectRelatedModel):
         if self.download_url.startswith("http"):
             is_safe_and_available = fetch.check_url(self.download_url)
             if not is_safe_and_available:
-                raise ValidationError(f"Could not fetch: {self.download_url}")
+                url_without_secrets = fetch.remove_url_secrets(self.download_url)
+                raise ValidationError(f"Could not fetch: {url_without_secrets}")
 
         downloaded = fetch.fetch_url(url=self.download_url)
         destination = self.project.move_input_from(downloaded.path)
@@ -2295,9 +2390,9 @@ class Run(UUIDPKModel, ProjectRelatedModel, AbstractTaskFieldsModel):
             percent = round(runtime * 100 / total_runtime, 1)
             output_str = f"{step:{padding}} {runtime:>3} seconds {percent}%"
             if percent > 50:
-                print("\033[41;37m" + output_str + "\033[m")
+                sys.stdout.write("\033[41;37m" + output_str + "\033[m\n")
             else:
-                print(output_str)
+                sys.stdout.write(output_str + "\n")
 
 
 class ComplianceAlertQuerySetMixin:
@@ -2453,8 +2548,12 @@ class CodebaseResourceQuerySet(ComplianceAlertQuerySetMixin, ProjectRelatedQuery
         """
         return self.filter(
             ~Q(extra_data__directory_content="")
-            and ~Q(extra_data__directory_content__in=IGNORED_DIRECTORY_FINGERPRINTS)
+            & ~Q(extra_data__directory_content__in=IGNORED_DIRECTORY_FINGERPRINTS)
         )
+
+    def without_file_fingerprints(self):
+        """Resources that do not have the `halo1` file fingerprint in `extra_data`."""
+        return self.exclude(extra_data__has_key="halo1")
 
     def elfs(self):
         """
@@ -2493,7 +2592,7 @@ class CodebaseResourceQuerySet(ComplianceAlertQuerySetMixin, ProjectRelatedQuery
         )
 
     def executable_binaries(self):
-        return self.union(self.win_exes(), self.macho_binaries(), self.elfs())
+        return self.win_exes() | self.macho_binaries() | self.elfs()
 
     def with_has_children(self):
         """
@@ -2874,7 +2973,7 @@ class CodebaseResource(
         help_text=_("File or directory name of this resource with its extension."),
     )
     extension = models.CharField(
-        max_length=100,
+        max_length=255,
         blank=True,
         help_text=_(
             "File extension for this resource (directories do not have an extension)."
@@ -2893,8 +2992,7 @@ class CodebaseResource(
             "See https://en.wikipedia.org/wiki/Media_type"
         ),
     )
-    file_type = models.CharField(
-        max_length=1024,
+    file_type = models.TextField(
         blank=True,
         help_text=_("Descriptive file type for this resource."),
     )
@@ -2933,6 +3031,13 @@ class CodebaseResource(
             models.Index(fields=["is_binary"]),
             models.Index(fields=["is_text"]),
             models.Index(fields=["project", "parent_path"]),
+            models.Index(fields=["project", "rootfs_path"]),
+            # The default operator class cannot serve the path__startswith lookups.
+            models.Index(
+                name="scanpipe_res_path_prefix_idx",
+                fields=["project", "path"],
+                opclasses=["uuid_ops", "varchar_pattern_ops"],
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -2971,6 +3076,23 @@ class CodebaseResource(
     def location(self):
         """Return the location of the resource as a string."""
         return str(self.location_path)
+
+    @property
+    def is_in_codebase(self):
+        """
+        Return True if the resource location, with its symlinks resolved, is in
+        the project codebase/ directory.
+        """
+        return self.project.is_in_codebase(self.location_path)
+
+    @staticmethod
+    def has_parent_segment(path):
+        """
+        Return True if the resource ``path`` has a ".." segment. The resource location
+        is the ``path`` joined to the codebase/ directory: a "../" path would target
+        any file of the server.
+        """
+        return ".." in Path(path).parts
 
     @property
     def is_file(self):
@@ -3088,6 +3210,9 @@ class CodebaseResource(
         `codebase` is not used in this context but required for compatibility
         with the commoncode.resource.VirtualCodebase class API.
         """
+        if self.is_file or self.is_symlink:
+            return self.project.codebaseresources.none()
+
         exactly_one_sub_directory = "[^/]+$"
         escaped_path = re.escape(self.path)
         children_regex = rf"^{escaped_path}/{exactly_one_sub_directory}"
@@ -3133,6 +3258,9 @@ class CodebaseResource(
         Return the content of the current Resource file using TextCode utilities
         for optimal compatibility.
         """
+        if not self.is_in_codebase:
+            raise OSError(f"{self.path} is located outside of the project codebase.")
+
         from textcode.analysis import numbered_text_lines
         from typecode import get_type
 
@@ -3178,6 +3306,14 @@ class CodebaseResource(
         is created instead of a new DiscoveredPackage instance.
         """
         resource_data = resource_data.copy()
+
+        resource_path = resource_data.get("path") or ""
+        if cls.has_parent_segment(resource_path):
+            message = f'Resource path "{resource_path}" contains "..": not imported.'
+            project.add_error(
+                description=message, model=cls, details={"path": resource_path}
+            )
+            return
 
         cleaned_data = {
             field_name: value
@@ -3388,6 +3524,26 @@ class VulnerabilityQuerySetMixin:
         return vulnerabilities
 
 
+def get_unreached_ids(start_ids, children_ids):
+    """Return the ``start_ids`` that no previous one leads to through its children."""
+    unreached_ids = []
+    reached_ids = set()
+
+    for start_id in start_ids:
+        if start_id in reached_ids:
+            continue
+
+        unreached_ids.append(start_id)
+        ids_to_visit = [start_id]
+        while ids_to_visit:
+            current_id = ids_to_visit.pop()
+            if current_id not in reached_ids:
+                reached_ids.add(current_id)
+                ids_to_visit.extend(children_ids[current_id])
+
+    return unreached_ids
+
+
 class DiscoveredPackageQuerySet(
     VulnerabilityQuerySetMixin,
     PackageURLQuerySetMixin,
@@ -3433,12 +3589,48 @@ class DiscoveredPackageQuerySet(
         """
         return self.filter(resolved_from_dependencies__isnull=False)
 
+    def get_cycle_root_ids(self):
+        """
+        Return the id of the first package, by name, of each dependency cycle that
+        cannot be reached from the Project.
+        """
+        # The ``None`` parent is the Project: it leads to the packages without parent
+        # and to the targets of its own dependencies.
+        parent_and_package_ids = self.order_by("name", "id").values_list(
+            "resolved_from_dependencies__for_package", "id"
+        )
+        package_ids = []
+        children_ids = defaultdict(list)
+        for parent_id, package_id in parent_and_package_ids:
+            package_ids.append(package_id)
+            children_ids[parent_id].append(package_id)
+
+        _, *candidate_ids = get_unreached_ids([None, *package_ids], children_ids)
+        # A candidate can be reached from a later one: ``a`` in ``b <-> c -> a``.
+        return get_unreached_ids(reversed(candidate_ids), children_ids)
+
     def root_packages(self):
         """
         Return packages that are directly related to the Project.
-        Those packages are not used as part of a ``Dependency.resolved_to`` FK.
+        Those packages are not used as part of a ``Dependency.resolved_to`` FK, or are
+        the first one of a dependency cycle that is not reached otherwise.
+        The QuerySet must include all the packages of the Project.
         """
-        return self.filter(resolved_from_dependencies__isnull=True)
+        return self.filter(
+            Q(resolved_from_dependencies__isnull=True)
+            | Q(id__in=self.get_cycle_root_ids())
+        ).distinct()
+
+    def direct_packages(self):
+        """
+        Return packages the Project depends on: the root packages, and the targets
+        of the Project's own dependencies (no ``for_package``).
+        The QuerySet must include all the packages of the Project.
+        """
+        return self.filter(
+            Q(resolved_from_dependencies__for_package__isnull=True)
+            | Q(id__in=self.get_cycle_root_ids())
+        ).distinct()
 
 
 class AbstractPackage(models.Model):
@@ -4368,7 +4560,7 @@ class DiscoveredDependency(
         # Set package_url fields from the ``purl`` string.
         purl = dependency_data.get("purl")
         if purl:
-            purl_data_dict = PackageURL.from_string(purl).to_dict()
+            purl_data_dict = PackageURL.from_string(purl).to_dict(encode=True)
             dependency_data.update(**purl_data_dict)
 
         cleaned_data = {
@@ -4674,6 +4866,10 @@ class WebhookSubscriptionQuerySet(ProjectRelatedQuerySet):
         return self.filter(is_active=True)
 
 
+# Only the start of a Webhook response is kept, as a delivery diagnostic.
+WEBHOOK_RESPONSE_TEXT_MAX_LENGTH = 500
+
+
 class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
     """
     A model to define Webhook subscriptions for Project pipeline execution events.
@@ -4740,7 +4936,7 @@ class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
         )
         run_serializer = RunSerializer(
             instance=pipeline_run,
-            exclude_fields=("url", "project"),
+            exclude_fields=("url", "project", "can_start", "current_step"),
         )
         payload = {
             "project": project_serializer.data,
@@ -4827,6 +5023,8 @@ class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
 
     def deliver(self, pipeline_run, timeout=10):
         """Deliver this Webhook by sending a POST request to the `target_url`."""
+        from scanpipe.pipes import fetch
+
         logger.info(f"Delivering Webhook {self.uuid}")
 
         if not self.is_active:
@@ -4848,20 +5046,27 @@ class WebhookSubscription(UUIDPKModel, ProjectRelatedModel):
         )
 
         try:
-            response = requests.post(
-                url=self.target_url,
+            response = fetch.send_safe_request(
+                self.target_url,
+                "post",
+                include_credentials=False,
                 data=json.dumps(payload, cls=DjangoJSONEncoder),
                 headers={"Content-Type": "application/json"},
                 timeout=timeout,
             )
         except requests.exceptions.RequestException as exception:
-            logger.error(exception)
-            delivery.delivery_error = str(exception)
+            # The exception message can include the secret path and query of the URL.
+            delivery_error = (
+                f"Delivery to {fetch.redact_url(self.target_url)} failed: "
+                f"{exception.__class__.__name__}"
+            )
+            logger.error(f"Webhook {self.uuid}: {delivery_error}")
+            delivery.delivery_error = delivery_error
             delivery.save()
             return delivery
 
         delivery.response_status_code = response.status_code
-        delivery.response_text = response.text
+        delivery.response_text = response.text[:WEBHOOK_RESPONSE_TEXT_MAX_LENGTH]
         delivery.save()
 
         if delivery.success:
@@ -5052,3 +5257,190 @@ class ScorecardCheck(UUIDPKModel, ScorecardChecksMixin):
             details=check.details or [],
             package_score=package_score,
         )
+
+
+class OriginMatchQuerySet(ProjectRelatedQuerySet):
+    def exact_matches(self):
+        return self.filter(match_type__in=self.model.EXACT_MATCH_TYPES)
+
+    def partial_matches(self):
+        return self.exclude(match_type__in=self.model.EXACT_MATCH_TYPES)
+
+
+class OriginMatch(UUIDPKModel, ProjectRelatedModel, ExtraDataFieldMixin, AdminURLMixin):
+    """
+    A candidate origin package for a resource, as reported by an origin tool.
+
+    An origin tool can report several candidates for the same resource, and
+    several tools can report candidates for the same resource. A candidate is not
+    a conclusion: only the confirmed origin, automatically or after review, becomes
+    a discovered package. Origin matches are not included in the output files yet.
+    """
+
+    class MatchType(models.TextChoices):
+        PACKAGE = "package"
+        FILE = "file"
+        DIRECTORY = "directory"
+        APPROXIMATE = "approximate"
+        SNIPPET = "snippet"
+
+    # A directory match can be approximate, so only these types are exact.
+    EXACT_MATCH_TYPES = [MatchType.PACKAGE, MatchType.FILE]
+
+    resource = models.ForeignKey(
+        CodebaseResource,
+        related_name="origin_matches",
+        on_delete=models.CASCADE,
+        editable=False,
+        help_text=_("The matched file or directory."),
+    )
+    purl = models.CharField(
+        max_length=2048,
+        help_text=_("Package URL (PURL) of the candidate origin package."),
+    )
+    match_type = models.CharField(
+        max_length=20,
+        choices=MatchType.choices,
+        help_text=_(
+            "How the resource matched the origin package: the whole package "
+            "archive, an exact file, a directory, an approximate file, or a snippet."
+        ),
+    )
+    tool = models.CharField(
+        max_length=50,
+        help_text=_("Name of the tool that reported this match."),
+    )
+    tool_version = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text=_("Version of the tool that reported this match."),
+    )
+    origin_path = models.CharField(
+        max_length=2000,
+        blank=True,
+        help_text=_("Path of the matched file in the origin package."),
+    )
+    line_ranges = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "Matched line ranges, as a list of mappings with the 'lines' of the "
+            "resource and, when the tool reports them, the corresponding "
+            "'origin_lines' of the origin file."
+        ),
+    )
+    similarity = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Percentage of the resource matched by the origin file, from 0 to 100. "
+            "Empty when the tool does not report it."
+        ),
+    )
+
+    objects = OriginMatchQuerySet.as_manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["purl"]),
+            models.Index(fields=["match_type"]),
+            models.Index(fields=["tool"]),
+            models.Index(fields=["similarity"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["resource", "purl", "match_type", "tool", "origin_path"],
+                name="%(app_label)s_%(class)s_unique_origin_match",
+            ),
+            models.CheckConstraint(
+                condition=Q(similarity__lte=100),
+                name="%(app_label)s_%(class)s_similarity_max_100",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.purl} ({self.match_type} match by {self.tool})"
+
+
+class OriginDeterminationQuerySet(ProjectRelatedQuerySet):
+    def automatic(self):
+        return self.filter(status__in=self.model.AUTOMATIC_STATUSES)
+
+    def confirmed(self):
+        return self.filter(status__in=self.model.CONFIRMED_STATUSES)
+
+
+class OriginDetermination(UUIDPKModel, ProjectRelatedModel):
+    """
+    The origin determined for a resource, selected among its origin matches by a
+    determination rule or by a user.
+
+    The origin is stored as a PURL, independently of the origin matches, so a
+    user decision is kept when the origin tools are run again.
+    """
+
+    class Status(models.TextChoices):
+        AUTO_CONFIRMED = "auto-confirmed"
+        NEEDS_REVIEW = "needs-review"
+        CONFIRMED = "confirmed"
+        NO_ORIGIN = "no-origin"
+
+    CONFIRMED_STATUSES = [Status.AUTO_CONFIRMED, Status.CONFIRMED]
+    # Set by the determination rules, and replaced each time the rules run.
+    AUTOMATIC_STATUSES = [Status.AUTO_CONFIRMED, Status.NEEDS_REVIEW]
+
+    resource = models.OneToOneField(
+        CodebaseResource,
+        related_name="origin_determination",
+        on_delete=models.CASCADE,
+        editable=False,
+        help_text=_("The file or directory whose origin is determined."),
+    )
+    purl = models.CharField(
+        max_length=2048,
+        blank=True,
+        help_text=_(
+            "Package URL (PURL) of the origin package. Empty when no open source "
+            "origin is found, or when the origin needs review and no candidate is "
+            "preferred."
+        ),
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        help_text=_(
+            "Determination status: confirmed automatically by a rule, needs a "
+            "review, confirmed by a user, or no open source origin."
+        ),
+    )
+    rule = models.CharField(
+        max_length=50,
+        blank=True,
+        help_text=_(
+            "Name of the determination rule that set the status. Empty when the "
+            "status is set by a user."
+        ),
+    )
+
+    objects = OriginDeterminationQuerySet.as_manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["purl"]),
+            models.Index(fields=["status"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(status="no-origin", purl="")
+                    | Q(status="needs-review")
+                    | (Q(status__in=["auto-confirmed", "confirmed"]) & ~Q(purl=""))
+                ),
+                name="%(app_label)s_%(class)s_purl_consistent_with_status",
+            ),
+        ]
+
+    def __str__(self):
+        if self.purl:
+            return f"{self.purl} ({self.status})"
+        return self.status

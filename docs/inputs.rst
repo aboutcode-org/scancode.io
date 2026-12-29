@@ -19,6 +19,10 @@ JSON format).
 When uploading through the Web UI, navigate to your project and use the upload
 interface in the "Inputs" panel.
 
+.. note::
+    Folders cannot be uploaded: compress them into an archive, such as ``.zip`` or
+    ``.tar.gz``, before uploading.
+
 For REST API uploads, refer to the :ref:`rest_api` documentation for endpoint details.
 
 .. _inputs_download_url:
@@ -93,6 +97,11 @@ Resolves to: ``https://files.pythonhosted.org/packages/.../Django-5.0.tar.gz``
 .. note::
     When multiple distributions are available, the **sdist** (source distribution) is
     used as the preferred choice.
+
+A specific distribution is selected with its exact name in the ``file_name``
+qualifier, and the input fails when the release has no such distribution::
+
+    pkg:pypi/django@5.0?file_name=Django-5.0-py3-none-any.whl
 
 If no version is provided, the **latest available release** will be fetched::
 
@@ -199,12 +208,20 @@ Git Repository
 You can provide a **Git repository URL** as project input. The repository will be cloned
 (with only the latest commit history) at the start of pipeline execution.
 
-Example::
+Examples::
 
     https://github.com/aboutcode-org/scancode.io.git
+    https://gitlab.com/libeigen/eigen
+
+A URL ending with ``.git`` is cloned from any host. The home URL of a GitHub or GitLab
+repository, such as ``https://gitlab.com/libeigen/eigen``, is also cloned. For a
+GitLab project in a subgroup, use the URL ending with ``.git``.
 
 .. note::
-    SSH URLs (``git@github.com:...``) are not supported. Use HTTPS URLs instead.
+    Use an ``https://`` URL. The redirects are not followed, so an ``http://`` URL
+    redirected to ``https://`` fails. SSH URLs (``git@github.com:...``, ``ssh://``),
+    unencrypted ``git://`` URLs, local paths, ``file://`` URLs, and repositories on a
+    private or internal network address are refused.
 
 .. _inputs_authentication:
 

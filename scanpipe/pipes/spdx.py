@@ -29,6 +29,7 @@ from datetime import datetime
 from datetime import timezone
 from pathlib import Path
 
+import jsonschema
 import saneyaml
 from scancode_config import spdx_license_list_version
 
@@ -48,6 +49,36 @@ SPDX_SCHEMA_2_2_URL = (
 )
 
 EMPTY = [None, "", "NOASSERTION"]
+
+# Relationship types imported as dependencies, other types (COPY_OF, VARIANT_OF,
+# GENERATED_FROM, BUILD_TOOL_OF, ...) do not imply a dependency.
+# The spdx_id element depends on the related_spdx_id element.
+DEPENDS_ON_RELATIONSHIPS = [
+    "CONTAINS",
+    "DEPENDS_ON",
+    "DYNAMIC_LINK",
+    "HAS_PREREQUISITE",
+    "STATIC_LINK",
+]
+# The spdx_id element is a dependency of the related_spdx_id element.
+DEPENDENCY_OF_RELATIONSHIPS = [
+    "BUILD_DEPENDENCY_OF",
+    "CONTAINED_BY",
+    "DEPENDENCY_OF",
+    "DEV_DEPENDENCY_OF",
+    "OPTIONAL_COMPONENT_OF",
+    "OPTIONAL_DEPENDENCY_OF",
+    "PACKAGE_OF",
+    "PREREQUISITE_FOR",
+    "PROVIDED_DEPENDENCY_OF",
+    "RUNTIME_DEPENDENCY_OF",
+    "TEST_DEPENDENCY_OF",
+]
+NON_RUNTIME_DEPENDENCY_RELATIONSHIPS = [
+    "BUILD_DEPENDENCY_OF",
+    "DEV_DEPENDENCY_OF",
+    "TEST_DEPENDENCY_OF",
+]
 
 """
 Generate SPDX Documents.
@@ -563,11 +594,25 @@ class Relationship:
         Return True if this relationship type implies that the spdx_id element
         is a dependency of related_spdx_id.
         """
-        reverse_dependency_types = ["ANCESTOR_OF", "CONTAINS", "DEPENDS_ON"]
-        # Every others types implies that the spdx_id element is a dependency of
-        # related_spdx_id. Such as:
-        # "DEPENDENCY_OF", "DESCENDANT_OF", "PACKAGE_OF", "CONTAINED_BY", ...
-        return self.relationship.upper() not in reverse_dependency_types
+        return self.relationship.upper() in DEPENDENCY_OF_RELATIONSHIPS
+
+    @property
+    def is_depends_on_relationship(self):
+        """
+        Return True if this relationship type implies that the spdx_id element
+        depends on related_spdx_id.
+        """
+        return self.relationship.upper() in DEPENDS_ON_RELATIONSHIPS
+
+    @property
+    def is_runtime_dependency(self):
+        """Return True unless this relationship type is a build, dev, or test one."""
+        return self.relationship.upper() not in NON_RUNTIME_DEPENDENCY_RELATIONSHIPS
+
+    @property
+    def is_optional_dependency(self):
+        """Return True if this relationship type is an optional dependency."""
+        return self.relationship.upper() == "OPTIONAL_DEPENDENCY_OF"
 
 
 @dataclass
@@ -677,15 +722,6 @@ def validate_document(document, schema=SPDX_SCHEMA_2_3_PATH):
     SPDX document validation.
     Requires the `jsonschema` library.
     """
-    try:
-        import jsonschema
-    except ModuleNotFoundError:
-        print(
-            "The `jsonschema` library is required to run the validation.\n"
-            "Install with: `pip install jsonschema`"
-        )
-        raise
-
     if isinstance(document, str):
         document = json.loads(document)
     if isinstance(document, Document):
@@ -701,15 +737,33 @@ def validate_document(document, schema=SPDX_SCHEMA_2_3_PATH):
 
 def is_spdx_document(input_location):
     """Return True if the file at `input_location` is a SPDX Document."""
-    input_location = str(input_location)
-    data = {}
+    location_lower = str(input_location).lower()
 
     with suppress(Exception):
-        if input_location.endswith(".json"):
-            data = json.loads(Path(input_location).read_text())
-        elif input_location.endswith((".yml", ".yaml")):
-            data = saneyaml.load(Path(input_location).read_text())
+        data = {}
+        # ".spdx" is also used for SPDX JSON documents. A tag-value document
+        # fails to parse as JSON and is not considered a SPDX document here.
+        if location_lower.endswith((".json", ".spdx")):
+            data = json.loads(Path(input_location).read_bytes())
+        elif location_lower.endswith((".yml", ".yaml")):
+            data = saneyaml.load(Path(input_location).read_bytes())
 
-    if data.get("SPDXID"):
-        return True
+        if isinstance(data, dict) and data.get("SPDXID"):
+            return True
+
+    return False
+
+
+def is_spdx_tag_value_document(input_location):
+    """
+    Return True if the file at `input_location` is a SPDX Document in the
+    tag-value format, usually stored with the ".spdx" extension.
+    """
+    if not str(input_location).lower().endswith(".spdx"):
+        return False
+
+    with suppress(Exception):
+        text = Path(input_location).read_text(encoding="utf-8-sig")
+        return bool(re.search(r"^SPDXVersion:", text, re.MULTILINE))
+
     return False

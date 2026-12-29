@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,8 +18,9 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import multiprocessing
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -61,6 +62,38 @@ class ScanPipeAppsTest(TestCase):
         with override_settings(SCANPIPE={"POLICIES_FILE": str(policies_files)}):
             scanpipe_app.set_policies()
             self.assertEqual(global_policies, scanpipe_app.policies)
+
+    def test_scanpipe_apps_check_allowed_private_hosts(self):
+        allowed_hosts = ["dejacode.internal:8000"]
+        with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": allowed_hosts}):
+            scanpipe_app.check_allowed_private_hosts()
+
+        allowed_hosts = ["http://dejacode.internal:8000"]
+        with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": allowed_hosts}):
+            with self.assertRaises(ImproperlyConfigured):
+                scanpipe_app.check_allowed_private_hosts()
+
+    def test_scanpipe_apps_multiprocessing_start_method_on_ready(self):
+        default_start_method = multiprocessing.get_all_start_methods()[0]
+        expected = (
+            "fork" if default_start_method == "forkserver" else default_start_method
+        )
+        self.assertEqual(expected, multiprocessing.get_start_method())
+
+    @patch("multiprocessing.set_start_method")
+    @patch("multiprocessing.get_all_start_methods")
+    def test_scanpipe_apps_set_multiprocessing_start_method(
+        self, mock_get_all_start_methods, mock_set_start_method
+    ):
+        mock_get_all_start_methods.return_value = ["forkserver", "spawn", "fork"]
+        scanpipe_app.set_multiprocessing_start_method()
+        mock_set_start_method.assert_called_once_with("fork", force=True)
+
+        for start_methods in [["fork", "spawn", "forkserver"], ["spawn", "fork"]]:
+            mock_set_start_method.reset_mock()
+            mock_get_all_start_methods.return_value = start_methods
+            scanpipe_app.set_multiprocessing_start_method()
+            mock_set_start_method.assert_not_called()
 
     def test_scanpipe_apps_register_pipeline_from_file(self):
         path = self.pipelines_location / "do_nothing.py"
@@ -122,6 +155,53 @@ class ScanPipeAppsTest(TestCase):
         self.assertIn(blank_entry, choices)
         self.assertIn(main_pipeline, choices)
         self.assertNotIn(addon_pipeline, choices)
+
+        unavailable_pipeline = ("scan_nix_package", "scan_nix_package")
+        missing_commands = ["nix-build"]
+        with mock.patch(
+            "scanpipe.pipes.nix.get_missing_commands", return_value=missing_commands
+        ):
+            choices = scanpipe_app.get_pipeline_choices(include_unavailable=False)
+        self.assertIn(main_pipeline, choices)
+        self.assertNotIn(unavailable_pipeline, choices)
+
+    @mock.patch("scanpipe.pipes.nix.get_missing_commands")
+    def test_scanpipe_apps_get_pipelines(self, mock_missing_commands):
+        mock_missing_commands.return_value = ["nix-build"]
+        scan_codebase = scanpipe_app.pipelines["scan_codebase"]
+        scan_nix_package = scanpipe_app.pipelines["scan_nix_package"]
+
+        pipelines = scanpipe_app.get_pipelines()
+        self.assertEqual(scanpipe_app.pipelines, pipelines)
+
+        pipelines = scanpipe_app.get_pipelines(include_addon=False)
+        self.assertIs(scan_codebase, pipelines["scan_codebase"])
+        self.assertIs(scan_nix_package, pipelines["scan_nix_package"])
+        self.assertNotIn("find_vulnerabilities", pipelines)
+
+        pipelines = scanpipe_app.get_pipelines(include_unavailable=False)
+        self.assertIs(scan_codebase, pipelines["scan_codebase"])
+        self.assertNotIn("scan_nix_package", pipelines)
+
+        mock_missing_commands.return_value = []
+        pipelines = scanpipe_app.get_pipelines(include_unavailable=False)
+        self.assertIs(scan_nix_package, pipelines["scan_nix_package"])
+
+    @mock.patch("scanpipe.pipes.nix.get_missing_commands")
+    def test_scanpipe_apps_get_pipeline_unavailable_message(
+        self, mock_missing_commands
+    ):
+        mock_missing_commands.return_value = ["nix-build"]
+        expected = (
+            "scan_nix_package is not available: "
+            "Missing commands: nix-build. Use the full ScanCode.io image."
+        )
+        message = scanpipe_app.get_pipeline_unavailable_message("scan_nix_package")
+        self.assertEqual(expected, message)
+
+        mock_missing_commands.return_value = []
+        message = scanpipe_app.get_pipeline_unavailable_message("scan_nix_package")
+        self.assertEqual("", message)
 
     @filter_warnings("ignore", category=DeprecationWarning, module="scanpipe")
     def test_scanpipe_apps_get_new_pipeline_name(self):

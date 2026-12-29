@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,16 +18,19 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import os
 import uuid
 import warnings
 from datetime import datetime
 from functools import wraps
+from types import SimpleNamespace
 from unittest import mock
 
 from django.apps import apps
+
+from packagedcode.models import PackageWithResources
 
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
@@ -38,6 +41,7 @@ from scanpipe.tests.pipelines.do_nothing import DoNothing
 from scanpipe.tests.pipelines.download_inputs import DownloadInput
 from scanpipe.tests.pipelines.profile_step import ProfileStep
 from scanpipe.tests.pipelines.raise_exception import RaiseException
+from scanpipe.tests.pipelines.with_post_steps import WithPostSteps
 
 scanpipe_app = apps.get_app_config("scanpipe")
 
@@ -45,6 +49,7 @@ scanpipe_app.register_pipeline("do_nothing", DoNothing)
 scanpipe_app.register_pipeline("download_inputs", DownloadInput)
 scanpipe_app.register_pipeline("profile_step", ProfileStep)
 scanpipe_app.register_pipeline("raise_exception", RaiseException)
+scanpipe_app.register_pipeline("with_post_steps", WithPostSteps)
 
 FIXTURES_REGEN = os.environ.get("SCANCODEIO_TEST_FIXTURES_REGEN", False)
 mocked_now = mock.Mock(now=lambda: datetime(2010, 10, 10, 10, 10, 10))
@@ -126,6 +131,25 @@ def make_package(project, package_url, **data):
     package.set_package_url(package_url)
     package.save()
     return package
+
+
+def make_installed_packages(resource_paths):
+    """Return 20 system packages, the first one, curl, with the ``resource_paths``."""
+    curl = PackageWithResources(type="deb", name="curl", version="1.0")
+    curl.resources = [
+        SimpleNamespace(path=path, get_path=mock.Mock(return_value=path))
+        for path in resource_paths
+    ]
+    curl.to_dict = mock.Mock(
+        return_value={"type": "deb", "name": "curl", "version": "1.0"}
+    )
+    installed_packages = [("pkg:deb/curl@1.0", curl)]
+
+    for index in range(19):
+        package = PackageWithResources(type="deb", name=f"lib{index}", version="1")
+        installed_packages.append((f"pkg:deb/lib{index}@1", package))
+
+    return installed_packages
 
 
 def make_dependency(project, **data):

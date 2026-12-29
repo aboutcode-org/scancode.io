@@ -36,20 +36,26 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.forms.models import model_to_dict
 from django.template import Context
 from django.template import Template
+from django.utils.html import escape
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 
 import saneyaml
 import xlsxwriter
 from cyclonedx.model import bom as cdx_bom
 from cyclonedx.model import component as cdx_component
+from cyclonedx.model import dependency as cdx_dependency
 from cyclonedx.model import vulnerability as cdx_vulnerability
 from cyclonedx.output import OutputFormat
 from cyclonedx.output import make_outputter
 from cyclonedx.schema import SchemaVersion
 from cyclonedx.validation.json import JsonStrictValidator
+from license_expression import ExpressionError
 from license_expression import Licensing
 from license_expression import ordered_unique
 from licensedcode.cache import build_spdx_license_expression
 from licensedcode.cache import get_licenses_by_spdx_key
+from licensedcode.cache import get_licenses_db
 from licensedcode.cache import get_licensing
 from licensedcode.models import License
 from scancode_config import __version__ as scancode_toolkit_version
@@ -83,6 +89,7 @@ def get_queryset(project, model_name):
                 "namespace",
                 "name",
                 "version",
+                "pk",
             )
         ),
         "discovereddependency": (
@@ -253,7 +260,11 @@ class JSONResultsGenerator:
         from scanpipe.api.serializers import RunSerializer
 
         runs = project.runs.all()
-        runs = RunSerializer(runs, many=True, exclude_fields=("url", "project"))
+        runs = RunSerializer(
+            runs,
+            many=True,
+            exclude_fields=("url", "project", "can_start", "current_step"),
+        )
 
         messages = project.projectmessages.all()
         messages = ProjectMessageSerializer(messages, many=True)
@@ -261,7 +272,7 @@ class JSONResultsGenerator:
         other_tools = [f"pkg:pypi/scancode-toolkit@{scancode_toolkit_version}"]
 
         headers = {
-            "tool_name": "scanpipe",
+            "tool_name": "ScanCode.io",
             "tool_version": scancodeio_version,
             "other_tools": other_tools,
             "notice": SCAN_NOTICE,
@@ -656,7 +667,7 @@ def _get_spdx_extracted_licenses(license_expressions):
     `license_expressions` list of expressions.
     """
     licensing = Licensing()
-    license_index = get_licenses_by_spdx_key()
+    license_index = get_licenses_by_spdx_key(licenses=get_licenses_db().values())
     urls_fields = [
         "licensedb_url",
         "scancode_url",
@@ -700,12 +711,12 @@ def _get_spdx_extracted_licenses(license_expressions):
     return extracted_licenses
 
 
-def get_dependency_as_spdx_relationship(dependency, document_spdx_id, packages_as_spdx):
+def get_dependency_as_spdx_relationship(dependency, root_spdx_id, packages_as_spdx):
     """Return a spdx.Relationship crafted from the provided ``dependency`` instance."""
     if dependency.for_package:  # Package dependency
         parent_id = dependency.for_package.spdx_id
     else:  # Project dependency
-        parent_id = document_spdx_id
+        parent_id = root_spdx_id
 
     if dependency.is_resolved_to_package:  # Resolved to a Package
         child_id = dependency.resolved_to_package.spdx_id
@@ -785,6 +796,12 @@ def to_spdx(project, version=spdx.SPDX_SPEC_VERSION_2_3, include_files=False):
         packages_as_spdx.append(project_as_root_package)
         describe_spdx_id = project_as_root_package.spdx_id
 
+    # The targets of the project dependencies are not included: they are attached to
+    # the root by their own relationships.
+    root_package_ids = set(
+        project.discoveredpackages.root_packages().values_list("id", flat=True)
+    )
+
     for package in discoveredpackage_qs:
         spdx_package = package.as_spdx()
         packages_as_spdx.append(spdx_package)
@@ -792,17 +809,18 @@ def to_spdx(project, version=spdx.SPDX_SPEC_VERSION_2_3, include_files=False):
         if license_expression := package.declared_license_expression:
             license_expressions.append(license_expression)
 
-        spdx_relationship = spdx.Relationship(
-            spdx_id=describe_spdx_id,
-            related_spdx_id=spdx_package.spdx_id,
-            relationship="DEPENDS_ON",
-        )
-        relationships.append(spdx_relationship)
+        if package.id in root_package_ids:
+            spdx_relationship = spdx.Relationship(
+                spdx_id=describe_spdx_id,
+                related_spdx_id=spdx_package.spdx_id,
+                relationship="DEPENDS_ON",
+            )
+            relationships.append(spdx_relationship)
 
     for dependency in discovereddependency_qs:
         spdx_relationship = get_dependency_as_spdx_relationship(
             dependency,
-            document_spdx_id,
+            describe_spdx_id,
             packages_as_spdx,
         )
         relationships.append(spdx_relationship)
@@ -835,7 +853,7 @@ def to_spdx(project, version=spdx.SPDX_SPEC_VERSION_2_3, include_files=False):
 
 
 def vulnerability_as_cyclonedx(vulnerability_data, component_bom_ref):
-    affects = [cdx_vulnerability.BomTarget(ref=f"urn:cdx:{component_bom_ref}")]
+    affects = [cdx_vulnerability.BomTarget(ref=str(component_bom_ref))]
 
     source = cdx_vulnerability.VulnerabilitySource(
         name="VulnerableCode",
@@ -898,6 +916,28 @@ def vulnerability_as_cyclonedx(vulnerability_data, component_bom_ref):
     )
 
 
+def index_bom_dependencies(bom):
+    """Make ``bom.register_dependency()`` use an index of the dependencies."""
+    dependencies_by_bom_ref = {}
+
+    def register_dependency(target, depends_on=None):
+        dependency = dependencies_by_bom_ref.get(target.bom_ref)
+        if not dependency:
+            dependency = cdx_dependency.Dependency(ref=target.bom_ref)
+            dependencies_by_bom_ref[target.bom_ref] = dependency
+            bom.dependencies.add(dependency)
+
+        for dependable in depends_on or []:
+            dependency.dependencies.add(
+                cdx_dependency.Dependency(ref=dependable.bom_ref)
+            )
+            register_dependency(dependable)
+
+    # The library scans all the dependencies on each call, and the outputter makes one
+    # call per component.
+    bom.register_dependency = register_dependency
+
+
 def get_cyclonedx_bom(project):
     """
     Return a CycloneDX `Bom` object filled with provided `project` data.
@@ -909,6 +949,7 @@ def get_cyclonedx_bom(project):
     )
 
     bom = cdx_bom.Bom()
+    index_bom_dependencies(bom)
     bom.metadata = cdx_bom.BomMetaData(
         component=project_as_root_component,
         tools=[
@@ -931,10 +972,15 @@ def get_cyclonedx_bom(project):
     package_qs = get_queryset(project, "discoveredpackage")
     package_qs = package_qs.prefetch_related("children_packages")
 
+    project_dependency_ids = set(
+        project.discoveredpackages.direct_packages().values_list("id", flat=True)
+    )
+
     for package in package_qs:
         component = package.as_cyclonedx()
         bom.components.add(component)
-        bom.register_dependency(project_as_root_component, [component])
+        if package.id in project_dependency_ids:
+            bom.register_dependency(project_as_root_component, [component])
 
         # Store the component dependencies to be added later since all components need
         # to be added on the BOM first.
@@ -1002,9 +1048,24 @@ def to_cyclonedx(project, version="1.6"):
     return output_file
 
 
+class AttributionLinkTemplate:
+    """
+    License expression ``render()`` template of a link to the license text of each
+    license symbol, with escaped values.
+    """
+
+    def format(self, symbol):
+        return format_html(
+            '<a href="#license_{}">{}</a>', symbol.key, symbol.wrapped.spdx_license_key
+        )
+
+
 def get_expression_as_attribution_links(parsed_expression):
-    template = '<a href="#license_{symbol.key}">{symbol.wrapped.spdx_license_key}</a>'
-    return parsed_expression.simplify().render(template=template)
+    # Not simplified: simplify() is quadratic in the number of license symbols.
+    expression_links = parsed_expression.render(template=AttributionLinkTemplate())
+    # Each license symbol is escaped by format_html(), the operators and the
+    # parentheses added by render() are fixed text.
+    return mark_safe(expression_links)  # noqa: S308
 
 
 def render_template(template_string, context):
@@ -1022,7 +1083,7 @@ def get_attribution_template(project):
     """Return a custom attribution template if provided or the default one."""
     if config_directory := project.get_codebase_config_directory():
         custom_template = config_directory / "templates" / "attribution.html"
-        if custom_template.exists():
+        if custom_template.exists() and project.is_in_codebase(custom_template):
             return custom_template
 
     scanpipe_templates = Path(scanpipe_app.path) / "templates"
@@ -1071,13 +1132,22 @@ def get_package_data_for_attribution(package, licensing):
     package_data["package_url"] = package.package_url
 
     if license_expression := package.declared_license_expression:
-        parsed = licensing.parse(license_expression)
+        try:
+            parsed = licensing.parse(license_expression)
+        except ExpressionError:
+            # An invalid expression is rendered as is, escaped, instead of failing
+            # the attribution of the whole project. It is escaped here as custom
+            # attribution templates can still render the links with "|safe".
+            package_data["expression_links"] = escape(license_expression)
+            return package_data
+
         license_symbols = get_package_expression_symbols(parsed)
 
         package_licenses = [symbol.wrapped for symbol in set(license_symbols)]
         package_data["licenses"] = package_licenses
 
-        expression_links = get_expression_as_attribution_links(parsed)
+        deduplicated_expression = licensing.dedup(parsed)
+        expression_links = get_expression_as_attribution_links(deduplicated_expression)
         package_data["expression_links"] = expression_links
 
     return package_data

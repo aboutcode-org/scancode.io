@@ -28,23 +28,36 @@ import time
 import uuid
 from contextlib import suppress
 from datetime import datetime
+from itertools import batched
 from itertools import islice
 from pathlib import Path
 
+from django.db import DatabaseError
+from django.db import transaction
 from django.db.models import Count
 
+from packageurl import PackageURL
+
+from aboutcode.pipeline import LoopProgress
 from scanpipe.models import AbstractTaskFieldsModel
 from scanpipe.models import CodebaseRelation
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredLicense
 from scanpipe.models import DiscoveredPackage
+from scanpipe.models import OriginMatch
 from scanpipe.pipes import scancode
 
 logger = logging.getLogger("scanpipe.pipes")
 
 
-def make_codebase_resource(project, location, save=True, **extra_fields):
+class CodebaseResourcesExistError(Exception):
+    """The project already has codebase resources."""
+
+
+def make_codebase_resource(
+    project, location, save=True, resource_info=None, **extra_fields
+):
     """
     Create a CodebaseResource instance in the database for the given ``project``.
 
@@ -66,6 +79,8 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
 
     All paths use the POSIX separators.
 
+    The ``resource_info`` is collected from the ``location`` when not provided.
+
     If a CodebaseResource already exists in the ``project`` with the same path,
     the error raised on save() is not stored in the database and the creation is
     skipped.
@@ -78,7 +93,9 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
         parent_path = ""
 
     try:
-        resource_data = scancode.get_resource_info(location=str(location))
+        resource_data = resource_info or scancode.get_resource_info(
+            location=str(location)
+        )
     except OSError as error:
         logger.error(
             f"Failed to read resource at {location}: "
@@ -106,6 +123,21 @@ def make_codebase_resource(project, location, save=True, **extra_fields):
     return codebase_resource
 
 
+def bulk_create_codebase_resources(codebase_resources, batch_size=5000):
+    """
+    Create the ``codebase_resources`` in batches.
+    The resources that cannot be saved, such as a duplicated path, are skipped.
+    """
+    for batch in batched(codebase_resources, batch_size):
+        try:
+            with transaction.atomic():
+                CodebaseResource.objects.bulk_create(batch, ignore_conflicts=True)
+        except (DatabaseError, ValueError):
+            # One invalid resource rejects its whole batch.
+            for codebase_resource in batch:
+                codebase_resource.save(save_error=False)
+
+
 def get_resource_codebase_root(project, resource_path):
     """Return "to" or "from" depending on the resource location in the codebase."""
     relative_path = Path(resource_path).relative_to(project.codebase_path)
@@ -129,16 +161,28 @@ def yield_resources_from_codebase(project):
         )
 
 
-def collect_and_create_codebase_resources(project, batch_size=5000):
+def collect_and_create_codebase_resources(
+    project, batch_size=5000, progress_logger=None
+):
     """
     Collect and create codebase resources including the "to/" and "from/" context using
     the resource tag field.
 
     The default ``batch_size`` can be overridden, although the benefits of a value
     greater than 5000 objects are usually not significant.
+
+    Raise a ``CodebaseResourcesExistError`` if the project already has resources.
     """
+    if project.codebaseresources.exists():
+        raise CodebaseResourcesExistError(
+            "Codebase resources already exist for this project. "
+            "Reset the project before running this pipeline again."
+        )
+
     model_class = CodebaseResource
-    objs = yield_resources_from_codebase(project)
+    resource_count = sum(1 for _ in project.walk_codebase_path())
+    progress = LoopProgress(resource_count, logger=progress_logger)
+    objs = progress.iter(yield_resources_from_codebase(project))
 
     while True:
         batch = list(islice(objs, batch_size))
@@ -160,6 +204,9 @@ def update_or_create_resource(project, resource_data):
         resource.update_from_data(resource_data)
     else:
         resource = CodebaseResource.create_from_data(project, resource_data)
+
+    if not resource:
+        return
 
     for package_uid in for_packages:
         package = project.discoveredpackages.get(package_uid=package_uid)
@@ -250,6 +297,11 @@ def ignore_dependency_scope(project, dependency_data):
         return False
 
     dependency_package_type = dependency_data.get("package_type")
+    purl = dependency_data.get("purl")
+    if not dependency_package_type and purl:
+        # Dependency data from a scancode-toolkit scan has no "package_type"
+        # entry: derive the type from the purl instead.
+        dependency_package_type = PackageURL.from_string(purl).type
     dependency_scope = dependency_data.get("scope")
     if dependency_package_type and dependency_scope:
         if dependency_scope in ignored_scope_index.get(dependency_package_type, []):
@@ -281,6 +333,11 @@ def update_or_create_dependency(
     If the dependency is resolved and a resolved package is created, we have the
     corresponding package_uid at `resolved_to`.
     """
+    # Same as scancode-toolkit assembly: a requirement without a resolvable
+    # purl (e.g. "svn+http://example.com#egg") is not a dependency.
+    if not dependency_data.get("purl"):
+        return
+
     if ignore_dependency_scope(project, dependency_data):
         return  # Do not create the DiscoveredDependency record.
 
@@ -548,6 +605,29 @@ def get_resource_diff_ratio(resource_a, resource_b):
         )
 
 
+# The HTML diff of two resources compares each pair of lines of their replaced
+# blocks: these limits bound the work of a diff, done during the web request.
+RESOURCE_DIFF_MAX_FILE_SIZE = 5_000_000
+RESOURCE_DIFF_MAX_REPLACED_LINE_PAIRS = 250_000
+# The difflib line pair comparison of Python before 3.14 is much slower: 250,000
+# pairs take about 50 seconds, 10,000 pairs about half a second.
+if sys.version_info < (3, 14):
+    RESOURCE_DIFF_MAX_REPLACED_LINE_PAIRS = 10_000
+
+
+def get_replaced_line_pairs_count(from_lines, to_lines):
+    """
+    Return the number of line pairs compared by the HTML diff of ``from_lines`` and
+    ``to_lines``, in their blocks of lines replaced by other lines.
+    """
+    matcher = difflib.SequenceMatcher(a=from_lines, b=to_lines)
+    return sum(
+        (from_end - from_start) * (to_end - to_start)
+        for tag, from_start, from_end, to_start, to_end in matcher.get_opcodes()
+        if tag == "replace"
+    )
+
+
 def poll_until_success(check, sleep=10, **kwargs):
     """
     Given a function `check`, which returns the status of a run, return True
@@ -577,7 +657,7 @@ def poll_until_success(check, sleep=10, **kwargs):
         time.sleep(sleep)
 
 
-def run_command_safely(command_args):
+def run_command_safely(command_args, env=None):
     """
     Execute the external commands following security best practices.
 
@@ -591,6 +671,9 @@ def run_command_safely(command_args):
     - This does not use the Shell (shell=False) to prevent injection vulnerabilities.
     - The command should be provided as a list of ``command_args`` arguments.
     - Only full paths to executable commands should be provided to avoid any ambiguity.
+    - Secrets go in the optional ``env`` mapping or in a file, never in the
+      ``command_args``: they are visible to the other processes of the server.
+    - The error message only includes the executable, not the ``command_args``.
 
     WARNING: If you're incorporating user input into the command, make
     sure to sanitize and validate the input to prevent any malicious commands from
@@ -602,13 +685,93 @@ def run_command_safely(command_args):
         command_args,
         capture_output=True,
         text=True,
+        env=env,
     )
 
     if completed_process.returncode:
         error_msg = (
-            f'Error while executing cmd="{completed_process.args}": '
+            f'Error while executing cmd="{completed_process.args[0]}": '
             f'"{completed_process.stderr.strip()}"'
         )
         raise subprocess.SubprocessError(error_msg)
 
     return completed_process.stdout
+
+
+# The shorter snippet matches are noise, such as a common license header matching
+# unrelated packages: the MIT license header is 19 lines long. Counted in lines,
+# not in percentage, to keep a copy of a few dozen lines in a large file.
+MIN_SNIPPET_LINE_COUNT = 20
+
+
+def get_matched_line_count(origin_match):
+    """Return the number of resource lines covered by the ``origin_match``."""
+    matched_lines = {
+        line
+        for line_range in origin_match.line_ranges
+        for line in range(line_range["lines"][0], line_range["lines"][1] + 1)
+    }
+    return len(matched_lines)
+
+
+def is_short_snippet_match(origin_match):
+    """Return True when ``origin_match`` is a snippet match too short to count."""
+    is_snippet_match = origin_match.match_type == OriginMatch.MatchType.SNIPPET
+    return (
+        is_snippet_match
+        and get_matched_line_count(origin_match) < MIN_SNIPPET_LINE_COUNT
+    )
+
+
+def make_origin_match(resource, tool, tool_version, **origin_match_data):
+    """Return an unsaved OriginMatch of the ``resource`` reported by ``tool``."""
+    return OriginMatch(
+        project=resource.project,
+        resource=resource,
+        tool=tool,
+        tool_version=tool_version,
+        **origin_match_data,
+    )
+
+
+def create_origin_matches(
+    project, tool, results_by_path, make_origin_matches, batch_size=2000
+):
+    """
+    Create OriginMatch records for the ``project`` resources from the
+    ``results_by_path`` mapping of resource path to ``tool`` results.
+    The ``make_origin_matches(resource, results)`` function yields the unsaved
+    OriginMatch instances of a resource. Resources are processed by batches of
+    ``batch_size`` paths.
+    The previous origin matches of ``tool`` are replaced, so a candidate that the
+    tool does not report anymore is not kept. The replacement is atomic: on error,
+    the previous origin matches are kept unchanged.
+    The snippet matches shorter than ``MIN_SNIPPET_LINE_COUNT`` lines are not
+    created. The raw tool results are kept in the project output files.
+    Return the number of processed origin matches and the list of paths missing
+    from the project codebase.
+    """
+    paths = iter(results_by_path)
+    origin_match_count = 0
+    missing_paths = []
+
+    with transaction.atomic():
+        project.originmatchs.filter(tool=tool).delete()
+
+        while batch_paths := list(islice(paths, batch_size)):
+            resources = project.codebaseresources.filter(path__in=batch_paths)
+            resources_by_path = {resource.path: resource for resource in resources}
+            missing_paths.extend(
+                path for path in batch_paths if path not in resources_by_path
+            )
+
+            origin_matches = [
+                origin_match
+                for path, resource in resources_by_path.items()
+                for origin_match in make_origin_matches(resource, results_by_path[path])
+                if not is_short_snippet_match(origin_match)
+            ]
+            OriginMatch.objects.bulk_create(origin_matches, ignore_conflicts=True)
+            origin_match_count += len(origin_matches)
+
+    return origin_match_count, missing_paths

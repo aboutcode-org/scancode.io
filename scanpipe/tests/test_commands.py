@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,10 +18,11 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import datetime
 import json
+import socket
 import tempfile
 import uuid
 from contextlib import redirect_stdout
@@ -40,8 +41,12 @@ from django.test import override_settings
 from django.utils import timezone
 
 import openpyxl
+from scancode_config import __version__ as scancode_toolkit_version
 
+from scancodeio import __version__ as scancodeio_version
+from scancodeio import command_line
 from scanpipe.management import commands
+from scanpipe.management.commands.run import Command as RunCommand
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredPackage
 from scanpipe.models import Project
@@ -59,20 +64,20 @@ from scanpipe.tests import make_resource_file
 scanpipe_app = apps.get_app_config("scanpipe")
 
 
-def task_success(run_pk):
+def task_success(run_pk, start_next_run=True):
     run = Run.objects.get(pk=run_pk)
     run.task_exitcode = 0
     run.save()
 
 
-def task_failure(run_pk):
+def task_failure(run_pk, start_next_run=True):
     run = Run.objects.get(pk=run_pk)
     run.task_output = "Error log"
     run.task_exitcode = 1
     run.save()
 
 
-def raise_interrupt(run_pk):
+def raise_interrupt(run_pk, start_next_run=True):
     raise KeyboardInterrupt
 
 
@@ -80,6 +85,19 @@ class ScanPipeManagementCommandTest(TestCase):
     data = Path(__file__).parent / "data"
     pipeline_name = "analyze_docker_image"
     pipeline_class = scanpipe_app.pipelines.get(pipeline_name)
+
+    def test_scanpipe_management_command_line_version(self):
+        output = StringIO()
+        with mock.patch("sys.argv", ["scanpipe", "--version"]):
+            with redirect_stdout(output), self.assertRaises(SystemExit) as context:
+                command_line()
+
+        self.assertEqual(0, context.exception.code)
+        expected = (
+            f"ScanCode.io version: {scancodeio_version}\n"
+            f"ScanCode-toolkit version: v{scancode_toolkit_version}\n"
+        )
+        self.assertEqual(expected, output.getvalue())
 
     def test_scanpipe_management_command_create_project_base(self):
         out = StringIO()
@@ -425,6 +443,17 @@ class ScanPipeManagementCommandTest(TestCase):
             expected, sorted([path.name for path in project.codebase_path.iterdir()])
         )
 
+    def test_scanpipe_management_command_handle_copy_codebase_keeps_symlinks(self):
+        project = make_project(name="my_project")
+        copy_from = Path(tempfile.mkdtemp())
+        (copy_from / "outside_link").symlink_to(Path(__file__))
+
+        commands.handle_copy_codebase(project, copy_from)
+
+        copied_link = project.codebase_path / "outside_link"
+        self.assertTrue(copied_link.is_symlink())
+        self.assertEqual(Path(__file__), copied_link.readlink())
+
     @filter_warnings("ignore", category=DeprecationWarning, module="scanpipe")
     def test_scanpipe_management_command_add_pipeline(self):
         out = StringIO()
@@ -463,7 +492,11 @@ class ScanPipeManagementCommandTest(TestCase):
         with self.assertRaisesMessage(CommandError, expected):
             call_command("add-pipeline", *options, stdout=out)
 
-    def test_scanpipe_management_command_add_webhook(self):
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_management_command_add_webhook(self, mock_getaddrinfo):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        ]
         out = StringIO()
 
         project = make_project(name="my_project")
@@ -514,6 +547,25 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertTrue(webhook.trigger_on_each_run)
         self.assertTrue(webhook.include_summary)
         self.assertTrue(webhook.include_results)
+
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_management_command_add_webhook_unsafe_url(self, mock_getaddrinfo):
+        mock_getaddrinfo.return_value = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))
+        ]
+        project = make_project(name="my_project")
+        target_url = "http://dejacode.internal:8000/hook"
+        options = [target_url, "--project", project.name]
+
+        expected = f"Unsafe URL: {target_url}. Enter an http:// or https:// URL"
+        with self.assertRaisesMessage(CommandError, expected):
+            call_command("add-webhook", *options, stdout=StringIO())
+        self.assertFalse(project.webhooksubscriptions.exists())
+
+        allowed_hosts = ["dejacode.internal:8000"]
+        with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": allowed_hosts}):
+            call_command("add-webhook", *options, stdout=StringIO())
+        self.assertEqual(target_url, project.webhooksubscriptions.get().target_url)
 
     def test_scanpipe_management_command_show_pipeline(self):
         pipeline_names = [
@@ -617,6 +669,82 @@ class ScanPipeManagementCommandTest(TestCase):
                 returned_value = commands.execute_project(project, run_async=True)
                 mock_start.assert_called_once()
         self.assertIsNone(returned_value)
+
+    @mock.patch("scanpipe.pipelines.Pipeline.execute")
+    def test_scanpipe_management_command_execute_project_function_all_runs(
+        self, mock_execute
+    ):
+        project = make_project(name="my_project")
+        run1 = project.add_pipeline("do_nothing")
+        run2 = project.add_pipeline("do_nothing")
+        run3 = project.add_pipeline("do_nothing")
+
+        mock_execute.side_effect = [(0, ""), (1, "Error log")]
+        expected = "Error during do_nothing execution:\nError log"
+        with self.assertRaisesMessage(CommandError, expected):
+            commands.execute_project(project)
+
+        run1.refresh_from_db()
+        run2.refresh_from_db()
+        run3.refresh_from_db()
+        self.assertEqual(Run.Status.SUCCESS, run1.status)
+        self.assertEqual(Run.Status.FAILURE, run2.status)
+        self.assertEqual(Run.Status.NOT_STARTED, run3.status)
+
+    @mock.patch("scanpipe.pipes.fetch.send_safe_request")
+    @mock.patch("scanpipe.pipelines.Pipeline.execute")
+    def test_scanpipe_management_command_execute_project_function_subscriptions(
+        self, mock_execute, mock_post
+    ):
+        mock_post.return_value = mock.Mock(status_code=200, text="Ok")
+
+        project = make_project(name="success")
+        project.add_webhook_subscription(target_url="https://localhost")
+        project.add_pipeline("do_nothing")
+        run2 = project.add_pipeline("do_nothing")
+        mock_execute.return_value = 0, ""
+        commands.execute_project(project)
+        self.assertEqual(run2, project.webhookdeliveries.get().run)
+
+        project = make_project(name="failure")
+        project.add_webhook_subscription(target_url="https://localhost")
+        project.add_pipeline("do_nothing")
+        run2 = project.add_pipeline("do_nothing")
+        project.add_pipeline("do_nothing")
+        mock_execute.side_effect = [(0, ""), (1, "Error log")]
+        with self.assertRaises(CommandError):
+            commands.execute_project(project)
+        self.assertEqual(run2, project.webhookdeliveries.get().run)
+
+        project = make_project(name="exception")
+        project.add_webhook_subscription(target_url="https://localhost")
+        run1 = project.add_pipeline("do_nothing")
+        project.add_pipeline("do_nothing")
+        exception = ValueError("Error log")
+        with mock.patch("scanpipe.tasks.execute_pipeline_task", side_effect=exception):
+            with self.assertRaisesMessage(CommandError, "Error log"):
+                commands.execute_project(project)
+        self.assertEqual(run1, project.webhookdeliveries.get().run)
+        self.assertEqual(3, mock_post.call_count)
+
+    @override_settings(SCANPIPE={"ASYNC": True})
+    @mock.patch("django_rq.enqueue")
+    @mock.patch("scanpipe.pipelines.Pipeline.execute")
+    def test_scanpipe_management_command_execute_project_function_async_setting(
+        self, mock_execute, mock_enqueue
+    ):
+        project = make_project(name="my_project")
+        run1 = project.add_pipeline("do_nothing")
+        run2 = project.add_pipeline("do_nothing")
+
+        mock_execute.return_value = 0, ""
+        commands.execute_project(project)
+
+        mock_enqueue.assert_not_called()
+        run1.refresh_from_db()
+        run2.refresh_from_db()
+        self.assertEqual(Run.Status.SUCCESS, run1.status)
+        self.assertEqual(Run.Status.SUCCESS, run2.status)
 
     def test_scanpipe_management_command_status(self):
         project = make_project(name="my_project")
@@ -766,10 +894,20 @@ class ScanPipeManagementCommandTest(TestCase):
 
         out = StringIO()
         options = ["--project", project.name, "--no-color"]
+        options.extend(["--format", "json:1.0"])
+        message = (
+            'The ":" version syntax is only supported for the cyclonedx and '
+            "spdx formats."
+        )
+        with self.assertRaisesMessage(CommandError, message):
+            call_command("output", *options, stdout=out)
+
+        out = StringIO()
+        options = ["--project", project.name, "--no-color"]
         options.extend(["--format", "json", "--print"])
         call_command("output", *options, stdout=out)
         out_value = out.getvalue().strip()
-        self.assertIn('"tool_name": "scanpipe"', out_value)
+        self.assertIn('"tool_name": "ScanCode.io"', out_value)
         self.assertIn('"notice": "Generated with ScanCode.io', out_value)
 
         out = StringIO()
@@ -826,6 +964,19 @@ class ScanPipeManagementCommandTest(TestCase):
 
         self.assertFalse(Project.objects.filter(name="my_project").exists())
         self.assertFalse(work_path.exists())
+
+    def test_scanpipe_management_command_delete_project_run_in_progress(self):
+        project = make_project(name="my_project")
+        run = project.add_pipeline("analyze_docker_image")
+        run.set_task_started(task_id=1)
+
+        options = ["--project", project.name, "--no-color", "--no-input"]
+        expected_error = (
+            "Cannot execute this action until all associated pipeline runs are "
+            "completed."
+        )
+        with self.assertRaisesMessage(CommandError, expected_error):
+            call_command("delete-project", *options)
 
     def test_scanpipe_management_command_archive_project(self):
         project = make_project(name="my_project")
@@ -974,6 +1125,55 @@ class ScanPipeManagementCommandTest(TestCase):
         expected = "1 projects would be deleted:\n- project3"
         self.assertEqual(expected, out_value)
 
+    def test_scanpipe_management_command_flush_projects_skips_active_runs(self):
+        running = make_project("running")
+        run = running.add_pipeline("analyze_docker_image")
+        run.set_task_started(task_id=run.pk)
+        running.add_pipeline("analyze_docker_image").set_task_queued()
+        queued = make_project("queued")
+        queued.add_pipeline("analyze_docker_image").set_task_queued()
+        eligible = make_project("eligible")
+
+        warnings = (
+            "Skipping queued: queued or running pipeline\n"
+            "Skipping running: queued or running pipeline\n"
+        )
+        out = StringIO()
+        call_command("flush-projects", "--no-color", "--dry-run", stdout=out)
+        expected = warnings + "1 projects would be deleted:\n- eligible"
+        self.assertEqual(expected, out.getvalue().strip())
+        self.assertTrue(Project.objects.filter(pk=eligible.pk).exists())
+
+        out = StringIO()
+        with mock.patch("builtins.input", return_value="yes") as confirm:
+            call_command("flush-projects", "--no-color", stdout=out)
+        confirm.assert_called_once()
+        self.assertIn(
+            "You have requested the deletion of 1 project.\n", confirm.call_args.args[0]
+        )
+        expected = warnings + "1 project and its related data have been removed."
+        self.assertEqual(expected, out.getvalue().strip())
+        self.assertCountEqual(Project.objects.all(), [running, queued])
+
+    def test_scanpipe_management_command_flush_projects_skips_newly_queued_run(self):
+        eligible = make_project("eligible")
+        make_project("to_delete")
+
+        def queue_during_confirm(_prompt):
+            eligible.add_pipeline("analyze_docker_image").set_task_queued()
+            return "yes"
+
+        out = StringIO()
+        with mock.patch("builtins.input", side_effect=queue_during_confirm) as confirm:
+            call_command("flush-projects", "--no-color", stdout=out)
+        confirm.assert_called_once()
+        expected = (
+            "Skipping eligible: queued or running pipeline\n"
+            "1 project and its related data have been removed."
+        )
+        self.assertEqual(expected, out.getvalue().strip())
+        self.assertEqual([eligible], list(Project.objects.all()))
+
     def test_scanpipe_management_command_create_user(self):
         out = StringIO()
 
@@ -990,8 +1190,9 @@ class ScanPipeManagementCommandTest(TestCase):
         self.assertFalse(user.is_superuser)
 
         message = "User has no api_token"
-        with self.assertRaisesMessage(ObjectDoesNotExist, message):
-            user.api_token
+        self.assertRaisesMessage(
+            ObjectDoesNotExist, message, getattr, user, "api_token"
+        )
 
         username = "verbosity_issue"
         options = ["--no-input", "--generate-api-key", "--verbosity=0"]
@@ -1069,6 +1270,53 @@ class ScanPipeManagementCommandTest(TestCase):
 
         self.assertEqual("do_nothing", runs[1]["pipeline_name"])
         self.assertEqual(["Group1", "Group2"], runs[1]["selected_groups"])
+
+    def test_scanpipe_management_command_run_format(self):
+        input_location = self.data / "codebase"
+
+        for output_format in ["xlsx", "csv", "WRONG", "xlsx:1.0"]:
+            options = ["inspect_packages", input_location, "--format", output_format]
+            expected = (
+                f"argument --format: invalid choice: '{output_format}' "
+                "(choose from json, attribution, spdx, cyclonedx, ort-package-list)"
+            )
+            with self.assertRaisesMessage(CommandError, expected):
+                call_command("run", *options)
+        self.assertFalse(Project.objects.exists())
+
+        out = StringIO()
+        options = ["inspect_packages", input_location, "--format", "cyclonedx:1.5"]
+        with redirect_stdout(out):
+            call_command("run", *options)
+
+        bom_data = json.loads(out.getvalue())
+        self.assertEqual("CycloneDX", bom_data["bomFormat"])
+        self.assertEqual("1.5", bom_data["specVersion"])
+
+    @mock.patch("scanpipe.pipelines.Pipeline.execute")
+    def test_scanpipe_management_command_run_later_pipeline_failure(self, mock_execute):
+        mock_execute.side_effect = [(0, ""), (1, "Error log")]
+        input_location = self.data / "codebase"
+
+        out = StringIO()
+        expected = "Error during do_nothing execution:\nError log"
+        with redirect_stdout(out):
+            with self.assertRaisesMessage(CommandError, expected):
+                call_command("run", "inspect_packages", "do_nothing", input_location)
+        self.assertEqual("", out.getvalue())
+
+    def test_scanpipe_management_command_run_get_input_options_package_url(self):
+        input_file = str(self.data / "d2d" / "jars" / "from-flume-ng-node-1.9.0.zip")
+        package_urls = [
+            "pkg:npm/lodash@4.17.21",
+            "pkg:deb/debian/curl@7.50.3?checksums=sha1:abc%2Csha256:def",
+        ]
+        input_location = ",".join([*package_urls, input_file])
+
+        input_options = RunCommand.get_input_options(input_location)
+
+        expected = {"input_urls": package_urls, "input_files": [input_file]}
+        self.assertEqual(expected, dict(input_options))
 
     @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
     @mock.patch("scanpipe.pipes.fetch.check_url")
@@ -1351,6 +1599,21 @@ class ScanPipeManagementCommandTest(TestCase):
         )
         self.assertEqual(expected, out_value)
 
+    def test_scanpipe_management_command_check_compliance_invalid_policies(self):
+        project = make_project(name="my_project")
+        policies_file = project.input_path / "policies.yml"
+        policies_file.write_text(
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error\n"
+        )
+        make_resource_file(
+            project, path="file", detected_license_expression="gpl-3.0 AND mit"
+        )
+
+        options = ["--project", project.name]
+        error_msg = "Invalid policies: Invalid compliance_alert for license 'gpl-3.0'"
+        with self.assertRaisesMessage(CommandError, error_msg):
+            call_command("check-compliance", *options)
+
     def test_scanpipe_management_command_check_clarity_compliance_only(self):
         project = make_project(name="my_project_clarity")
 
@@ -1404,6 +1667,40 @@ class ScanPipeManagementCommandTest(TestCase):
         out_value = out.getvalue().strip()
         expected = "1 compliance issues detected.\n[scorecard compliance]\n > ERROR"
         self.assertEqual(expected, out_value)
+
+    def test_scanpipe_management_command_check_compliance_warning_fail_level(self):
+        extra_data = {
+            "license_clarity_compliance_alert": "warning",
+            "scorecard_compliance_alert": "warning",
+        }
+        project = make_project(name="my_project", extra_data=extra_data)
+
+        out = StringIO()
+        options = ["--project", project.name, "--fail-level", "ERROR"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, stderr=out)
+        self.assertEqual(cm.exception.code, 0)
+        self.assertEqual("", out.getvalue())
+
+        expected = (
+            "2 compliance issues detected."
+            "\n[license clarity]\n > WARNING"
+            "\n[scorecard compliance]\n > WARNING"
+        )
+
+        out = StringIO()
+        options = ["--project", project.name, "--fail-level", "WARNING"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, stderr=out)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(expected, out.getvalue().strip())
+
+        out = StringIO()
+        options = ["--project", project.name, "--fail-level", "MISSING"]
+        with self.assertRaises(SystemExit) as cm:
+            call_command("check-compliance", *options, stderr=out)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(expected, out.getvalue().strip())
 
     def test_scanpipe_management_command_check_all_compliance_types(self):
         project = make_project(name="my_project_all")

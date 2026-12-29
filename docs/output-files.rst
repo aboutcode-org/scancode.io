@@ -18,15 +18,15 @@ Creating Output Files
 Command Line
 ^^^^^^^^^^^^
 You can output the scan results using the ``output`` command while specifying
-the output file format with the ``–-format`` option:
+the output file format with the ``--format`` option:
 
 .. code-block:: console
 
     $ scanpipe output --project PROJECT --format {json,xlsx,spdx,cyclonedx,attribution}
 
 .. note::
-    The previous command will output the scan results in a file format
-    – as specified – with the output files created in the
+    The previous command will output the scan results in a file format,
+    as specified, with the output files created in the
     ``PROJECT``'s :guilabel:`output/` directory. By default, JSON output
     files are created when no file format is given.
 
@@ -59,7 +59,7 @@ project in your preferred output format within the project page.
 
 .. image:: images/output-files-download-results.png
 
-You can also download the generated results—for any existing project—from the
+You can also download the generated results (for any existing project) from the
 ScanCode.io home screen.
 
 .. image:: images/output-files-projects-list.png
@@ -80,7 +80,7 @@ as shown below
   {
     "headers": [
       {
-        "tool_name": "scanpipe",
+        "tool_name": "ScanCode.io",
         "tool_version": "21.6.10",
         "notice": "Generated with ScanCode and provided on an \"AS IS\" BASIS, WITHOUT WARRANTIES\nOR CONDITIONS OF ANY KIND, either express or implied. No content created from\nScanCode should be considered or used as legal advice. Consult an Attorney\nfor any legal advice.\nScanCode is a free software code scanning tool from nexB Inc. and others.\nVisit https://github.com/aboutcode-org/scancode-toolkit/ for support and download.",
         "uuid": "f06e257e-3126-4220-87c7-13583ced38a0",
@@ -299,6 +299,10 @@ The SPDX output includes:
 - **Files:** A list of scanned files with associated metadata, including licenses and
   copyright notices.
 - **Relationships:** Dependencies and associations between packages and files.
+  The described root depends on the packages that no other package depends on, and on
+  the targets of the project dependencies.
+  When a dependency cycle is not reached this way, its first package, by name, is
+  added.
 - **Licenses:** License expressions for detected components.
 
 .. note::
@@ -319,7 +323,10 @@ The CycloneDX output includes:
 - **Components:** A list of identified software components, including their
   versions and licensing information.
 - **Dependencies:** Relationships between software components, useful for analyzing
-  supply chain risks.
+  supply chain risks. The project depends on the packages that no other package
+  depends on, and on the targets of its own dependencies.
+  When a dependency cycle is not reached this way, its first package, by name, is
+  added.
 - **Vulnerabilities (when available):** If vulnerability scanning is enabled,
   detected vulnerabilities will be included in the CycloneDX output.
 - **Metadata:** Information about the scan, including tool details and execution data.
@@ -334,15 +341,25 @@ Attribution
 ScanCode.io can generate attribution notices of the discovered packages of a project.
 The output format is a HTML page.
 
-The default template output can be customized providing your own template in the
-:guilabel:`.scancode` config directory :ref:`scancodeio_settings_config_dir`.
+The default template output can be customized providing your own template.
 
 You usually want to start with a copy of the default template available at
 ``scanpipe/templates/scanpipe/attribution.html`` and add your modifications.
 
-You can then place your custom template file into the :guilabel:`.scancode` config
-directory in your input files, such as it will end up at
-``codebase/.scancode/templates/attribution.html`` on extraction.
+Provide the template content with the
+:ref:`project_configuration_settings_attribution_template` project setting, from the
+:ref:`user_interface_project_settings` form or a ``scancode-config.yml`` file.
+
+When :ref:`scancodeio_settings_trust_codebase_config` is enabled, the template can
+also be provided in the :guilabel:`.scancode` config directory
+:ref:`scancodeio_settings_config_dir` of the codebase.
+The template is only found at the root of the project codebase, as
+``codebase/.scancode/templates/attribution.html``. This is the case when the codebase
+is copied with ``--copy-codebase``, or when the input archive is extracted by the
+``scan_single_package`` pipeline. Other pipelines, such as ``scan_codebase``, extract
+input archives in a ``<archive>-extract/`` subdirectory where the template is not
+found.
+The ``attribution_template`` project setting takes precedence over this file.
 
 The following variable are available as the template context:
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import collections
 import io
@@ -29,11 +29,13 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase
+from django.test import override_settings
 
 import openpyxl
 import xlsxwriter
@@ -44,6 +46,7 @@ from scancode_config import __version__ as scancode_toolkit_version
 from scanpipe import pipes
 from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
+from scanpipe.pipes import cyclonedx
 from scanpipe.pipes import flag
 from scanpipe.pipes import output
 from scanpipe.settings import scanpipe_settings
@@ -196,7 +199,7 @@ class ScanPipeOutputPipesTest(TestCase):
         self.assertEqual(4, len(results["dependencies"]))
         self.assertEqual(2, len(results["headers"][0]["messages"]))
 
-        self.assertEqual("scanpipe", results["headers"][0]["tool_name"])
+        self.assertEqual("ScanCode.io", results["headers"][0]["tool_name"])
         expected = [f"pkg:pypi/scancode-toolkit@{scancode_toolkit_version}"]
         self.assertEqual(expected, results["headers"][0]["other_tools"])
 
@@ -390,6 +393,38 @@ class ScanPipeOutputPipesTest(TestCase):
         )
         self.assertEqual("1.5", results_json["specVersion"])
 
+    def test_scanpipe_pipes_outputs_to_cyclonedx_vulnerabilities_roundtrip(self):
+        project = make_project(name="project")
+        data = self.data / "cyclonedx/django-4.0.10-vulnerability.json"
+        vulnerabilities = json.loads(data.read_text())["affected_by_vulnerabilities"]
+        make_package(
+            project,
+            "pkg:pypi/django@4.0.10",
+            package_uid="pkg:pypi/django@4.0.10?uuid=1",
+            affected_by_vulnerabilities=vulnerabilities[0:1],
+        )
+        make_package(
+            project,
+            "pkg:pypi/asgiref@3.3.0",
+            affected_by_vulnerabilities=vulnerabilities[1:3],
+        )
+
+        output_file = output.to_cyclonedx(project=project)
+        packages_data = cyclonedx.resolve_cyclonedx_packages(output_file)
+
+        advisory_ids_by_name = {
+            package_data["name"]: sorted(
+                vulnerability["advisory_id"]
+                for vulnerability in package_data["affected_by_vulnerabilities"]
+            )
+            for package_data in packages_data
+        }
+        expected = {
+            "django": ["PYSEC-2023-61"],
+            "asgiref": ["GHSA-rrqc-c2jx-6jgv", "PYSEC-2023-100"],
+        }
+        self.assertEqual(expected, advisory_ids_by_name)
+
     def test_scanpipe_pipes_outputs_get_cyclonedx_bom_dependency_tree(self):
         project = make_project(name="project")
 
@@ -403,21 +438,141 @@ class ScanPipeOutputPipesTest(TestCase):
         make_dependency(project, for_package=a, resolved_to_package=b)
         make_dependency(project, for_package=b, resolved_to_package=c)
 
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(4):
             output_file = output.to_cyclonedx(project=project)
         results_json = json.loads(output_file.read_text())
 
         expected = [
-            {
-                "dependsOn": ["pkg:type/a", "pkg:type/b", "pkg:type/c", "pkg:type/z"],
-                "ref": str(project.uuid),
-            },
+            {"dependsOn": ["pkg:type/a", "pkg:type/z"], "ref": str(project.uuid)},
             {"dependsOn": ["pkg:type/b"], "ref": "pkg:type/a"},
             {"dependsOn": ["pkg:type/c"], "ref": "pkg:type/b"},
             {"ref": "pkg:type/c"},
             {"ref": "pkg:type/z"},
         ]
         self.assertEqual(expected, results_json["dependencies"])
+
+        # Project -> C, a project dependency also reached through B
+        make_dependency(project, resolved_to_package=c)
+        output_file = output.to_cyclonedx(project=project)
+        results_json = json.loads(output_file.read_text())
+        root_dependency = results_json["dependencies"][0]
+        self.assertEqual(str(project.uuid), root_dependency["ref"])
+        expected = ["pkg:type/a", "pkg:type/c", "pkg:type/z"]
+        self.assertEqual(expected, root_dependency["dependsOn"])
+
+    def test_scanpipe_pipes_outputs_get_cyclonedx_bom_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        output_file = output.to_cyclonedx(project=project)
+        results_json = json.loads(output_file.read_text())
+        expected = [
+            {"dependsOn": ["pkg:type/a"], "ref": str(project.uuid)},
+            {"dependsOn": ["pkg:type/b"], "ref": "pkg:type/a"},
+            {"dependsOn": ["pkg:type/a"], "ref": "pkg:type/b"},
+        ]
+        self.assertEqual(expected, results_json["dependencies"])
+
+    @mock.patch("cyclonedx.model.bom.Bom.register_dependency")
+    def test_scanpipe_pipes_outputs_to_cyclonedx_without_register_dependency(
+        self, mock_register_dependency
+    ):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        make_dependency(project, for_package=a, resolved_to_package=b)
+
+        output_file = output.to_cyclonedx(project=project)
+        results_json = json.loads(output_file.read_text())
+
+        # Each call scans all the dependencies: the export time would be quadratic.
+        mock_register_dependency.assert_not_called()
+        expected = [
+            {"dependsOn": ["pkg:type/a"], "ref": str(project.uuid)},
+            {"dependsOn": ["pkg:type/b"], "ref": "pkg:type/a"},
+            {"ref": "pkg:type/b"},
+        ]
+        self.assertEqual(expected, results_json["dependencies"])
+
+    def test_scanpipe_pipes_outputs_to_cyclonedx_shared_bom_ref(self):
+        project = make_project(name="project")
+        # Without a package_uid, the bom_ref is the purl.
+        a1 = make_package(project, "pkg:type/a", package_uid="", description="1")
+        a2 = make_package(project, "pkg:type/a", package_uid="", description="2")
+        b = make_package(project, "pkg:type/b")
+        c = make_package(project, "pkg:type/c")
+
+        def get_component_refs_and_dependencies():
+            output_file = output.to_cyclonedx(project=project)
+            results_json = json.loads(output_file.read_text())
+            component_refs = [entry["bom-ref"] for entry in results_json["components"]]
+            dependencies = {
+                entry["ref"]: entry.get("dependsOn", [])
+                for entry in results_json["dependencies"]
+            }
+            return component_refs, dependencies
+
+        # Project -> A2, B, C
+        # B -> A1
+        make_dependency(project, for_package=b, resolved_to_package=a1)
+        component_refs, dependencies = get_component_refs_and_dependencies()
+        # The library renames the bom_ref of the second component, A2.
+        a1_ref, a2_ref, b_ref, c_ref = component_refs
+        self.assertEqual(
+            ["pkg:type/a", "pkg:type/b", "pkg:type/c"], [a1_ref, b_ref, c_ref]
+        )
+        self.assertTrue(a2_ref.startswith("BomRef."))
+        expected = {
+            str(project.uuid): [a2_ref, b_ref, c_ref],
+            a1_ref: [],
+            a2_ref: [],
+            b_ref: [a1_ref],
+            c_ref: [],
+        }
+        self.assertEqual(expected, dependencies)
+
+        # Project -> B -> A1, A2
+        # A2 -> C, kept on A2 although A1 comes first in the components
+        make_dependency(project, for_package=b, resolved_to_package=a2)
+        make_dependency(project, for_package=a2, resolved_to_package=c)
+        component_refs, dependencies = get_component_refs_and_dependencies()
+        a1_ref, a2_ref, b_ref, c_ref = component_refs
+        expected = {
+            str(project.uuid): [b_ref],
+            a1_ref: [],
+            a2_ref: [c_ref],
+            b_ref: [a1_ref],
+            c_ref: [],
+        }
+        self.assertEqual(expected, dependencies)
+
+    def test_scanpipe_pipes_outputs_to_cyclonedx_load_project_dependencies(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+
+        # Project -> A -> B
+        # Project -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, resolved_to_package=b)
+
+        output_file = output.to_cyclonedx(project=project)
+        packages = cyclonedx.resolve_cyclonedx_packages(output_file)
+        expected = {
+            "pkg:type/a": {"depends_on": ["pkg:type/b"], "is_project_dependency": True},
+            "pkg:type/b": {"is_project_dependency": True},
+        }
+        self.assertEqual(
+            expected,
+            {
+                package["package_uid"]: package.get("extra_data", {})
+                for package in packages
+            },
+        )
 
     def test_scanpipe_pipes_outputs_get_cyclonedx_bom_package_uid_instances(self):
         project = make_project(name="project")
@@ -433,7 +588,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(9):
+        with self.assertNumQueries(11):
             output_file = output.to_spdx(project=project, include_files=True)
         self.assertIn(output_file.name, project.output_root)
 
@@ -524,7 +679,7 @@ class ScanPipeOutputPipesTest(TestCase):
         output_file = output.to_spdx(project=project)
         results_json = json.loads(output_file.read_text())
         self.assertEqual(6, len(results_json["packages"]))
-        self.assertEqual(6, len(results_json["relationships"]))
+        self.assertEqual(5, len(results_json["relationships"]))
 
         # Patch the `created` date and tool version
         results_json["creationInfo"]["created"] = "2000-01-01T01:02:03Z"
@@ -535,6 +690,64 @@ class ScanPipeOutputPipesTest(TestCase):
 
         expected_file = self.data / "spdx" / "dependencies.spdx.json"
         self.assertResultsEqual(expected_file, results)
+
+    def get_spdx_relationships(self, project):
+        output_file = output.to_spdx(project=project)
+        results_json = json.loads(output_file.read_text())
+        relationships = [
+            (
+                relationship["spdxElementId"],
+                relationship["relationshipType"],
+                relationship["relatedSpdxElement"],
+            )
+            for relationship in results_json["relationships"]
+        ]
+        return sorted(relationships)
+
+    def test_scanpipe_pipes_outputs_to_spdx_project_dependencies(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+
+        # Project -> A -> B
+        # Project -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, resolved_to_package=b)
+
+        root_spdx_id = f"SPDXRef-scancodeio-project-{project.uuid}"
+        expected = [
+            (root_spdx_id, "DEPENDS_ON", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", root_spdx_id),
+        ]
+        self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
+
+        # A single input is the root
+        uploaded_file = SimpleUploadedFile("input.zip", content=b"content")
+        input_source = project.add_upload(uploaded_file=uploaded_file)
+        root_spdx_id = f"SPDXRef-scancodeio-input-{input_source.uuid}"
+        expected = [
+            (root_spdx_id, "DEPENDS_ON", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", root_spdx_id),
+        ]
+        self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
+
+    def test_scanpipe_pipes_outputs_to_spdx_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        root_spdx_id = f"SPDXRef-scancodeio-project-{project.uuid}"
+        expected = [
+            (root_spdx_id, "DEPENDS_ON", a.spdx_id),
+            (b.spdx_id, "DEPENDENCY_OF", a.spdx_id),
+            (a.spdx_id, "DEPENDENCY_OF", b.spdx_id),
+        ]
+        self.assertEqual(sorted(expected), self.get_spdx_relationships(project))
 
     @mock.patch("uuid.uuid4")
     def test_scanpipe_pipes_outputs_to_spdx_get_inputs_as_spdx_packages(
@@ -653,7 +866,7 @@ class ScanPipeOutputPipesTest(TestCase):
         call_command("loaddata", fixtures, **{"verbosity": 0})
         project = Project.objects.get(name="asgiref")
 
-        with self.assertNumQueries(35):
+        with self.assertNumQueries(39):
             output_file = output.to_all_formats(project=project)
 
         self.assertEqual("asgiref_outputs.zip", output_file.name)
@@ -712,13 +925,36 @@ class ScanPipeOutputPipesTest(TestCase):
         parsed_expression = licensing.parse(expression)
         rendered = output.get_expression_as_attribution_links(parsed_expression)
         expected = (
+            '<a href="#license_mit">MIT</a>'
+            " AND "
             '<a href="#license_gpl-2.0">GPL-2.0-only</a>'
             " WITH "
             '<a href="#license_classpath-exception-2.0">Classpath-exception-2.0</a>'
-            " AND "
-            '<a href="#license_mit">MIT</a>'
         )
         self.assertEqual(expected, rendered)
+
+    def test_scanpipe_pipes_outputs_attribution_link_template_escaping(self):
+        symbol = SimpleNamespace(
+            key='"><script>alert(1)</script>',
+            wrapped=SimpleNamespace(spdx_license_key="<b>MIT</b>"),
+        )
+        rendered = output.AttributionLinkTemplate().format(symbol=symbol)
+        expected = (
+            '<a href="#license_&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;">'
+            "&lt;b&gt;MIT&lt;/b&gt;</a>"
+        )
+        self.assertEqual(expected, rendered)
+
+    def test_scanpipe_pipes_outputs_get_expression_as_attribution_links_bounded(self):
+        licensing = get_licensing()
+        expression = " OR ".join(["mit", "apache-2.0", "bsd-new", "isc"] * 500)
+        parsed_expression = licensing.parse(expression)
+
+        with mock.patch.object(type(parsed_expression), "simplify") as mock_simplify:
+            rendered = output.get_expression_as_attribution_links(parsed_expression)
+
+        mock_simplify.assert_not_called()
+        self.assertEqual(2000, rendered.count("<a href="))
 
     def test_scanpipe_pipes_outputs_render_template(self):
         template_location = str(self.data / "outputs" / "render_me.html")
@@ -733,6 +969,7 @@ class ScanPipeOutputPipesTest(TestCase):
         rendered = output.render_template_file(template_location, context)
         self.assertEqual("value", rendered)
 
+    @override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True})
     def test_scanpipe_pipes_outputs_get_attribution_template(self):
         project = make_project(name="Analysis")
         template_location = str(output.get_attribution_template(project))
@@ -749,6 +986,27 @@ class ScanPipeOutputPipesTest(TestCase):
         expected_location = "codebase/.scancode/templates/attribution.html"
         self.assertTrue(template_location.endswith(expected_location))
 
+    @override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True})
+    def test_scanpipe_pipes_outputs_get_attribution_template_outside_symlink(self):
+        project = make_project(name="Analysis")
+        custom_template_dir = make_config_directory(project) / "templates"
+        custom_template_dir.mkdir(parents=True)
+        (custom_template_dir / "attribution.html").symlink_to(Path(__file__))
+
+        template_location = str(output.get_attribution_template(project))
+        expected_location = "templates/scanpipe/attribution.html"
+        self.assertTrue(template_location.endswith(expected_location))
+
+    def test_scanpipe_pipes_outputs_get_attribution_template_not_trusted(self):
+        project = make_project(name="Analysis")
+        custom_template_dir = make_config_directory(project) / "templates"
+        custom_template_dir.mkdir(parents=True)
+        (custom_template_dir / "attribution.html").touch()
+
+        template_location = str(output.get_attribution_template(project))
+        expected_location = "templates/scanpipe/attribution.html"
+        self.assertTrue(template_location.endswith(expected_location))
+
     def test_scanpipe_pipes_outputs_get_package_data_for_attribution(self):
         project = make_project(name="Analysis")
         package_data = dict(package_data1)
@@ -759,14 +1017,15 @@ class ScanPipeOutputPipesTest(TestCase):
         data = output.get_package_data_for_attribution(package, get_licensing())
         self.assertEqual("pkg:deb/debian/adduser@3.118?arch=all", data["package_url"])
         expected = (
-            '<a href="#license_gpl-2.0">GPL-2.0-only</a> '
-            'AND <a href="#license_mit">MIT</a>'
+            '<a href="#license_mit">MIT</a> '
+            'AND <a href="#license_gpl-2.0">GPL-2.0-only</a>'
         )
         self.assertEqual(expected, data["expression_links"])
         expected = ["mit", "gpl-2.0"]
         licenses = [license.key for license in data["licenses"]]
         self.assertEqual(sorted(expected), sorted(licenses))
 
+    @override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True})
     def test_scanpipe_pipes_outputs_to_attribution(self):
         project = make_project(name="Analysis")
         package_data = dict(package_data1)
@@ -790,6 +1049,33 @@ class ScanPipeOutputPipesTest(TestCase):
 
         output_file = output.to_attribution(project=project)
         self.assertEqual("EMPTY_TEMPLATE", output_file.read_text())
+
+    def test_scanpipe_pipes_outputs_to_attribution_invalid_expression(self):
+        project = make_project(name="Analysis")
+        package_data = dict(package_data1)
+        package_data["declared_license_expression"] = "mit AND <script>alert(1)"
+        pipes.update_or_create_package(project, package_data)
+
+        output_file = output.to_attribution(project=project)
+
+        attribution = output_file.read_text()
+        expected = "This package is licensed under mit AND &lt;script&gt;alert(1)"
+        self.assertIn(expected, attribution)
+        self.assertNotIn("<script>alert(1)", attribution)
+
+    def test_scanpipe_pipes_outputs_get_package_data_for_attribution_invalid(self):
+        project = make_project(name="Analysis")
+        package_data = dict(package_data1)
+        package_data["declared_license_expression"] = "mit AND <script>alert(1)"
+        package = pipes.update_or_create_package(project, package_data)
+
+        data = output.get_package_data_for_attribution(package, get_licensing())
+
+        # A custom template can render the links with "|safe".
+        rendered = output.render_template(
+            "{{ package.expression_links|safe }}", {"package": data}
+        )
+        self.assertEqual("mit AND &lt;script&gt;alert(1)", rendered)
 
 
 class ScanPipeXLSXOutputPipesTest(TestCase):

@@ -1,8 +1,8 @@
 {
   "headers": [
     {
-      "tool_name": "scanpipe",
-      "notice": "Generated with ScanCode.io and provided on an \"AS IS\" BASIS, WITHOUT WARRANTIES\nOR CONDITIONS OF ANY KIND, either express or implied.\nNo content created from ScanCode.io should be considered or used as legal advice.\nConsult an Attorney for any legal advice.\nScanCode.io is a free software code scanning tool from nexB Inc. and others\nlicensed under the Apache License version 2.0.\nScanCode is a trademark of nexB Inc.\nVisit https://github.com/nexB/scancode.io for support and download.\n",
+      "tool_name": "ScanCode.io",
+      "notice": "Generated with ScanCode.io and provided on an \"AS IS\" BASIS, WITHOUT WARRANTIES\nOR CONDITIONS OF ANY KIND, either express or implied.\nNo content created from ScanCode.io should be considered or used as legal advice.\nConsult an Attorney for any legal advice.\nScanCode.io is a free software code scanning tool from nexB Inc. and others\nlicensed under the Apache License version 2.0.\nScanCode is a trademark of nexB Inc.\nVisit https://github.com/aboutcode-org/scancode.io for support and download.\n",
       "input_sources": [
         {
           "filename": "alpine_3_15_4.tar.gz",
@@ -4550,7 +4550,7 @@
       "for_packages": [],
       "tag": "img-06c7c4-layer-01-40e48c",
       "extension": "",
-      "programming_language": "Haxe",
+      "programming_language": "",
       "detected_license_expression": "",
       "detected_license_expression_spdx": "",
       "license_detections": [],

@@ -57,10 +57,13 @@ from scanpipe.filters import ResourceFilterSet
 from scanpipe.models import Project
 from scanpipe.models import Run
 from scanpipe.models import RunInProgressError
+from scanpipe.models import RunNotStoppable
 from scanpipe.pipes import filename_now
 from scanpipe.pipes import output
 from scanpipe.pipes.compliance import get_project_compliance_alerts
+from scanpipe.views import is_file_in_directory
 from scanpipe.views import project_results_json_response
+from scanpipe.views import sandboxed_file_response
 
 logger = logging.getLogger(__name__)
 scanpipe_app = apps.get_app_config("scanpipe")
@@ -351,6 +354,12 @@ class ProjectViewSet(
             pipeline_name, groups = scanpipe_app.extract_group_from_pipeline(pipeline)
             pipeline_name = scanpipe_app.get_new_pipeline_name(pipeline_name)
             if pipeline_name in scanpipe_app.pipelines:
+                unavailable_message = scanpipe_app.get_pipeline_unavailable_message(
+                    pipeline_name
+                )
+                if unavailable_message:
+                    return ErrorResponse(unavailable_message)
+
                 execute_now = request.data.get("execute_now")
                 project.add_pipeline(pipeline_name, execute_now, selected_groups=groups)
                 return Response(
@@ -480,9 +489,9 @@ class ProjectViewSet(
         project = self.get_object()
 
         if filename := request.query_params.get("filename"):
-            file_path = project.output_path / filename
-            if file_path.exists():
-                return FileResponse(file_path.open("rb"))
+            if is_file_in_directory(project.output_path, filename):
+                file_path = project.output_path / filename
+                return sandboxed_file_response(file_path.open("rb"))
 
             return ErrorResponse(f"Output file {filename} not found")
 
@@ -576,7 +585,11 @@ class RunViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
         if run.status != run.Status.RUNNING:
             return ErrorResponse("Pipeline is not running.")
 
-        run.stop_task()
+        try:
+            run.stop_task()
+        except RunNotStoppable as error:
+            return ErrorResponse(str(error))
+
         return Response({"status": f"Pipeline {run.pipeline_name} stopped."})
 
     @action(detail=True, methods=["post"])

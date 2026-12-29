@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from typing import NamedTuple
 
@@ -273,3 +273,10 @@ class ScanPipePathmapPipesTest(TestCase):
         match = pathmap.find_paths(lookup_path, index)
         expected = Match(matched_path_length=1, resource_ids=[5])
         self.assertEqual(expected, match)
+
+    def test_scanpipe_pipes_pathmap_find_paths_empty_index(self):
+        index = pathmap.build_index([], with_subpaths=True)
+        self.assertIsNone(pathmap.find_paths("samples/file.class", index))
+
+        index = pathmap.build_index([], with_subpaths=False)
+        self.assertIsNone(pathmap.find_paths("samples/file.class", index))

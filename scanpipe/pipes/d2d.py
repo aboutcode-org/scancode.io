@@ -20,13 +20,13 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import fnmatch
 import re
 from collections import Counter
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from re import match as regex_match
 
 from django.contrib.postgres.aggregates.general import ArrayAgg
 from django.core.exceptions import MultipleObjectsReturned
@@ -40,7 +40,7 @@ from django.template.defaultfilters import pluralize
 
 from binary_inspector.binary import collect_and_parse_macho_symbols
 from binary_inspector.binary import collect_and_parse_winpe_symbols
-from commoncode.paths import common_prefix
+from commoncode.paths import common_path_prefix
 from elf_inspector.binary import collect_and_parse_elf_symbols
 from elf_inspector.dwarf import get_dwarf_paths
 from extractcode import EXTRACT_SUFFIX
@@ -53,7 +53,6 @@ from aboutcode.pipeline import LoopProgress
 from scanpipe import pipes
 from scanpipe.models import CodebaseRelation
 from scanpipe.models import CodebaseResource
-from scanpipe.models import convert_glob_to_django_regex
 from scanpipe.pipes import d2d_config
 from scanpipe.pipes import flag
 from scanpipe.pipes import get_resource_diff_ratio
@@ -169,7 +168,11 @@ def _map_jvm_to_class_resource(
     """
     Map the ``to_resource`` .class file Resource with a Resource in
     ``from_resources`` source files, using the ``from_classes_index`` index of
-    from/ fully qualified binary files.
+    from/ fully qualified source paths.
+
+    Try the filename-based derivation first. If no filename match is found,
+    fall back to the JVM ``SourceFile`` class-file attribute, which records
+    the source filename the compiler used to produce this class file.
     """
     for extension in jvm_lang.source_extensions:
         # Perform basic conversion from .class to source file path
@@ -185,22 +188,56 @@ def _map_jvm_to_class_resource(
                 path=to_resource.path, extension=extension
             )
             match = pathmap.find_paths(path=normalized_path, index=from_classes_index)
-            if not match:
-                return
 
-        for resource_id in match.resource_ids:
-            from_resource = from_resources.get(id=resource_id)
-            # compute the root of the packages on the source side
-            from_source_root_parts = from_resource.path.strip("/").split("/")
-            from_source_root = "/".join(
-                from_source_root_parts[: -match.matched_path_length]
-            )
-            pipes.make_relation(
-                from_resource=from_resource,
+        if match:
+            _create_jvm_binary_relations(
                 to_resource=to_resource,
-                map_type=jvm_lang.binary_map_type,
-                extra_data={"from_source_root": f"{from_source_root}/"},
+                from_resources=from_resources,
+                match=match,
+                jvm_lang=jvm_lang,
             )
+            return
+
+    # Use the JVM ``SourceFile`` class-file attribute where a single source
+    # file can produce several class files whose basenames differ from the
+    # source. See https://github.com/aboutcode-org/scancode.io/issues/1875
+    # and https://github.com/aboutcode-org/scancode.io/issues/1993
+    source_file = to_resource.extra_data.get("source_file")
+    if source_file is None:
+        return
+
+    source_path = _source_path_from_source_file(to_resource, source_file)
+    match = pathmap.find_paths(path=source_path, index=from_classes_index)
+    if match:
+        _create_jvm_binary_relations(
+            to_resource=to_resource,
+            from_resources=from_resources,
+            match=match,
+            jvm_lang=jvm_lang,
+        )
+
+
+def _source_path_from_source_file(to_resource, source_file):
+    """Return the derived source path from a ``SourceFile`` attribute value."""
+    class_path = Path(to_resource.path)
+    return str(class_path.parent / source_file)
+
+
+def _create_jvm_binary_relations(to_resource, from_resources, match, jvm_lang):
+    """Create the relations between each matched source resource and ``to_resource``."""
+    for resource_id in match.resource_ids:
+        from_resource = from_resources.get(id=resource_id)
+        # compute the root of the packages on the source side
+        from_source_root_parts = from_resource.path.strip("/").split("/")
+        from_source_root = "/".join(
+            from_source_root_parts[: -match.matched_path_length]
+        )
+        pipes.make_relation(
+            from_resource=from_resource,
+            to_resource=to_resource,
+            map_type=jvm_lang.binary_map_type,
+            extra_data={"from_source_root": f"{from_source_root}/"},
+        )
 
 
 def map_jvm_to_class(project, jvm_lang: jvm.JvmLanguage, logger=None):
@@ -236,7 +273,8 @@ def map_jvm_to_class(project, jvm_lang: jvm.JvmLanguage, logger=None):
     from_resource_count = from_resources_source_extension.count()
 
     if not from_resource_count:
-        logger(f"No {jvm_lang.source_extensions} resources to map.")
+        if logger:
+            logger(f"No {jvm_lang.source_extensions} resources to map.")
         return
 
     if logger:
@@ -262,6 +300,44 @@ def map_jvm_to_class(project, jvm_lang: jvm.JvmLanguage, logger=None):
             from_classes_index=from_classes_index,
             jvm_lang=jvm_lang,
         )
+
+
+def collect_jvm_sourcefiles_attribute(project, logger=None):
+    """
+    Collect the JVM ``SourceFile`` attribute of every ``.class`` file once
+    and store it in ``extra_data``.
+    """
+    to_classes = (
+        project.codebaseresources.files()
+        .to_codebase()
+        .no_status()
+        .has_no_relation()
+        .filter(extension=".class")
+    )
+    resource_count = to_classes.count()
+
+    if logger:
+        logger(f"Collecting SourceFile attribute for {resource_count:,d} .class files.")
+
+    chunk_size = 2000
+    resource_iterator = to_classes.iterator(chunk_size=chunk_size)
+    progress = LoopProgress(resource_count, logger)
+    resources_to_update = []
+
+    for resource in progress.iter(resource_iterator):
+        source_file = jvm.read_class_file_source_file(resource.location_path)
+        if source_file:
+            resource.extra_data["source_file"] = source_file
+            resources_to_update.append(resource)
+
+        if len(resources_to_update) >= chunk_size:
+            CodebaseResource.objects.bulk_update(
+                resources_to_update, fields=["extra_data"]
+            )
+            resources_to_update.clear()
+
+    if resources_to_update:
+        CodebaseResource.objects.bulk_update(resources_to_update, fields=["extra_data"])
 
 
 def find_jvm_packages(project, jvm_lang: jvm.JvmLanguage, logger=None):
@@ -537,7 +613,8 @@ def map_path(project, logger=None):
         )
 
     if not from_resources.exists():
-        logger("No from/ resources to map.")
+        if logger:
+            logger("No from/ resources to map.")
         return
 
     from_resources_index = pathmap.build_index(
@@ -567,7 +644,8 @@ def get_project_resources_qs(project, resources):
             # This is done to capture the extracted contents of the archive we
             # matched to. Generally, the archive contents are in a directory
             # that is the archive path with `-extract` at the end.
-            lookups |= Q(path__startswith=resource.path)
+            extract_path = f"{resource.path}{EXTRACT_SUFFIX}"
+            lookups |= Q(path=extract_path) | Q(path__startswith=f"{extract_path}/")
         elif resource.is_dir:
             # We add a trailing slash to avoid matching on directories we do not
             # intend to. For example, if we have matched on the directory with
@@ -671,7 +749,7 @@ def match_purldb_resource(
             package_instance_url = result["package"]
             if package_instance_url not in package_data_by_purldb_urls:
                 # Get and cache package data if we do not have it
-                if package_data := purldb.request_get(url=package_instance_url):
+                if package_data := purldb.get_package_data(package_instance_url):
                     package_data_by_purldb_urls[package_instance_url] = package_data
             else:
                 # Use cached package data
@@ -696,7 +774,7 @@ def match_purldb_directory(project, resource):
 
     if results := purldb.match_directory(fingerprint=fingerprint):
         package_url = results[0]["package"]
-        if package_data := purldb.request_get(url=package_url):
+        if package_data := purldb.get_package_data(package_url):
             return create_package_from_purldb_data(
                 project, [resource], package_data, flag.MATCHED_TO_PURLDB_DIRECTORY
             )
@@ -805,10 +883,11 @@ def _match_purldb_resources(
         total_matched_count += matched_count
         total_sha1_count += sha1_count
 
-    logger(
-        f"{total_matched_count:,d} resources matched in PurlDB "
-        f"using {total_sha1_count:,d} SHA1s"
-    )
+    if logger:
+        logger(
+            f"{total_matched_count:,d} resources matched in PurlDB "
+            f"using {total_sha1_count:,d} SHA1s"
+        )
 
 
 def match_purldb_directories(project, logger=None):
@@ -848,10 +927,11 @@ def match_purldb_directories(project, logger=None):
         .filter(status=flag.MATCHED_TO_PURLDB_DIRECTORY)
         .count()
     )
-    logger(
-        f"{matched_count:,d} director{pluralize(matched_count, 'y,ies')} "
-        f"matched in PurlDB"
-    )
+    if logger:
+        logger(
+            f"{matched_count:,d} director{pluralize(matched_count, 'y,ies')} "
+            f"matched in PurlDB"
+        )
 
 
 def map_javascript(project, logger=None):
@@ -910,6 +990,17 @@ def _map_javascript_resource(
             resource.update(status=flag.MAPPED)
 
 
+def convert_glob_to_regex(glob_pattern):
+    """
+    Return the compiled regex matching the paths of ``glob_pattern``, where ``*``
+    and ``?`` are the only wildcards.
+    """
+    # The fnmatch translation does not backtrack on consecutive wildcards, unlike a
+    # ".*" per wildcard. A "[" is escaped to stay a literal character.
+    literal_bracket_pattern = glob_pattern.replace("[", "[[]")
+    return re.compile(fnmatch.translate(literal_bracket_pattern))
+
+
 @dataclass
 class AboutFileIndexes:
     """
@@ -919,11 +1010,11 @@ class AboutFileIndexes:
     patterns and other About file data.
     """
 
-    # Mapping of About file paths and the regex pattern
-    # string for the files documented
+    # Mapping of About file paths and the compiled regex
+    # for the files documented
     regex_by_about_path: dict
-    # Mapping of About file paths and a list of path pattern
-    # strings, for the files to be ignored
+    # Mapping of About file paths and a list of compiled
+    # regexes, for the files to be ignored
     ignore_regex_by_about_path: dict
     # Resource objects for About files present in the codebase,
     # by their path
@@ -950,7 +1041,8 @@ class AboutFileIndexes:
 
         for about_file_resource in from_about_files:
             package_data = resolve.resolve_about_package(
-                input_location=str(about_file_resource.location_path)
+                input_location=str(about_file_resource.location_path),
+                allowed_root=project.codebase_path,
             )
             error_message_details = {"package_data": package_data}
             if not package_data:
@@ -975,13 +1067,13 @@ class AboutFileIndexes:
                 continue
             else:
                 count_indexed_about_files += 1
-                regex = convert_glob_to_django_regex(files_pattern)
+                regex = convert_glob_to_regex(files_pattern)
                 regex_by_about_path[about_file_resource.path] = regex
 
             if extra_data := package_data.get("extra_data"):
                 ignore_regex = []
                 for pattern in extra_data.get("ignored_resources", []):
-                    ignore_regex.append(convert_glob_to_django_regex(pattern))
+                    ignore_regex.append(convert_glob_to_regex(pattern))
                 if ignore_regex:
                     ignore_regex_by_about_path[about_file_resource.path] = ignore_regex
 
@@ -1010,8 +1102,8 @@ class AboutFileIndexes:
         None.
         """
         resource_mapped = False
-        for about_path, regex_pattern in self.regex_by_about_path.items():
-            if regex_match(pattern=regex_pattern, string=to_resource.path):
+        for about_path, regex in self.regex_by_about_path.items():
+            if regex.match(to_resource.path):
                 resource_mapped = True
                 break
 
@@ -1020,8 +1112,8 @@ class AboutFileIndexes:
 
         ignore_regex_patterns = self.ignore_regex_by_about_path.get(about_path, [])
         ignore_resource = False
-        for ignore_regex_pattern in ignore_regex_patterns:
-            if regex_match(pattern=ignore_regex_pattern, string=to_resource.path):
+        for ignore_regex in ignore_regex_patterns:
+            if ignore_regex.match(to_resource.path):
                 ignore_resource = True
                 break
 
@@ -1185,7 +1277,8 @@ def map_javascript_post_purldb_match(project, logger=None):
     to_resources_minified_count = to_resources_minified.count()
 
     if not to_resources_dot_map:
-        logger("No PurlDB matched .map file is available. Skipping.")
+        if logger:
+            logger("No PurlDB matched .map file is available. Skipping.")
         return
 
     if logger:
@@ -1270,7 +1363,8 @@ def map_javascript_path(project, logger=None):
             to_resource, to_resources, from_resources_index, from_resources
         )
 
-    logger(f"{map_count:,d} resources mapped")
+    if logger:
+        logger(f"{map_count:,d} resources mapped")
 
 
 def _map_javascript_path_resource(
@@ -1367,7 +1461,7 @@ def _map_javascript_colocation_resource(
     coloaction_path, _ = path.rsplit("-extract/", 1)
 
     neighboring_relations = project.codebaserelations.filter(
-        to_resource__path__startswith=coloaction_path,
+        to_resource__path__startswith=f"{coloaction_path}-extract/",
         map_type__in=["java_to_class", "js_compiled"],
     )
 
@@ -1377,13 +1471,16 @@ def _map_javascript_colocation_resource(
     common_parent = neighboring_relations[0].from_resource.path
     for relation in neighboring_relations:
         s2 = relation.from_resource.path
-        common_parent, _ = common_prefix(common_parent, s2)
+        common_parent, _ = common_path_prefix(common_parent, s2)
 
     # No colocation mapping if the common parent is the root directory.
     if not common_parent or len(Path(common_parent).parts) < 2:
         return 0
 
-    from_neighboring_resources = from_resources.filter(path__startswith=common_parent)
+    # The common parent is a file when all the relations have the same source.
+    from_neighboring_resources = from_resources.filter(
+        Q(path=common_parent) | Q(path__startswith=f"{common_parent}/")
+    )
 
     if sources := js.get_map_sources(to_resource):
         with suppress(MultipleObjectsReturned, ObjectDoesNotExist):
@@ -1432,8 +1529,14 @@ def flag_generated_file(project):
             try:
                 data = Path(resource.location).read_bytes()
                 reason = is_generated_code(data)
-            except Exception as e:
-                print(f"Could not process {resource}: {e}")
+            except Exception as exception:
+                project.add_warning(
+                    exception=exception,
+                    object_instance=resource,
+                    description=f"Cannot detect generated code in {resource.path}",
+                    model="flag_generated_file",
+                    details={"path": resource.path},
+                )
         if reason:
             resource.update(status=flag.GENERATED)
             resource.update_extra_data({"Generated code": reason})
@@ -1459,17 +1562,20 @@ def flag_processed_archives(project):
 
     for archive_resource in to_resources.archives():
         extract_path = archive_resource.path + EXTRACT_SUFFIX
+        in_extract_directory = Q(
+            path=extract_path, type=CodebaseResource.Type.DIRECTORY
+        ) | Q(path__startswith=f"{extract_path}/")
 
         # Skip archives that were not actually extracted to prevent getting
         # flagged as "processed" (archives that's not supported by
         # extractcode).
         extracted_exists = project.codebaseresources.filter(
-            path__startswith=extract_path
+            in_extract_directory
         ).exists()
         if not extracted_exists:
             continue
 
-        archive_unmapped_resources = to_resources.filter(path__startswith=extract_path)
+        archive_unmapped_resources = to_resources.filter(in_extract_directory)
         # Check if all resources in the archive "-extract" directory have been mapped.
         # Flag the archive resource as processed only when all resources are mapped.
         if not archive_unmapped_resources.exists():
@@ -1502,7 +1608,8 @@ def map_thirdparty_npm_packages(project, logger=None):
     for package_json in progress.iter(resource_iterator):
         map_count += _map_thirdparty_npm_packages(package_json, to_resources, project)
 
-    logger(f"{map_count:,d} resources mapped")
+    if logger:
+        logger(f"{map_count:,d} resources mapped")
 
 
 def _map_thirdparty_npm_packages(package_json, to_resources, project):
@@ -1512,7 +1619,7 @@ def _map_thirdparty_npm_packages(package_json, to_resources, project):
 
     package = next(NpmPackageJsonHandler.parse(package_json.location))
 
-    package_resources = to_resources.filter(path__startswith=path_parent)
+    package_resources = to_resources.filter(path__startswith=f"{path_parent}/")
 
     purl_in_package = all([package, package.type, package.name, package.version])
 
@@ -1634,7 +1741,7 @@ def match_unmapped_resources(project, matched_extensions=None, logger=None):
     to_unmapped = project_files.to_codebase().no_status().exclude(is_media=True)
 
     if matched_extensions:
-        to_unmapped.exclude(extension__in=matched_extensions)
+        to_unmapped = to_unmapped.exclude(extension__in=matched_extensions)
 
     if to_unmapped:
         resource_count = to_unmapped.count()
@@ -1668,25 +1775,24 @@ def flag_undeployed_resources(project):
     from_unmapped.update(status=flag.NOT_DEPLOYED)
 
 
+def scan_files_keeping_status(project, resource_qs, status, logger=None):
+    """
+    Scan the ``resource_qs`` files with the ``status`` for copyrights, licenses,
+    emails, and urls, keeping their ``status`` instead of the "scanned" one.
+    """
+    scan_files = resource_qs.files().filter(status=status)
+    scancode.scan_for_files(
+        project, scan_files, progress_logger=logger, scan_status=status
+    )
+
+
 def scan_ignored_to_files(project, logger=None):
     """
     Scan status="ignored-from-config" ``to/`` files for copyrights, licenses,
     emails, and urls.
     """
-    scan_files = (
-        project.codebaseresources.files()
-        .to_codebase()
-        .filter(status=flag.IGNORED_FROM_CONFIG)
-    )
-    scan_file_ids = list(scan_files.values_list("id", flat=True))
-
-    if not scan_file_ids:
-        return
-
-    scancode.scan_for_files(project, scan_files, progress_logger=logger)
-    project.codebaseresources.filter(id__in=scan_file_ids, status=flag.SCANNED).update(
-        status=flag.IGNORED_FROM_CONFIG
-    )
+    to_resources = project.codebaseresources.to_codebase()
+    scan_files_keeping_status(project, to_resources, flag.IGNORED_FROM_CONFIG, logger)
 
 
 def scan_unmapped_to_files(project, logger=None):
@@ -1694,20 +1800,8 @@ def scan_unmapped_to_files(project, logger=None):
     Scan unmapped/matched ``to/`` files for copyrights, licenses,
     emails, and urls and update the status to `requires-review`.
     """
-    scan_files = (
-        project.codebaseresources.files()
-        .to_codebase()
-        .filter(status=flag.REQUIRES_REVIEW)
-    )
-    scan_file_ids = list(scan_files.values_list("id", flat=True))
-
-    if not scan_file_ids:
-        return
-
-    scancode.scan_for_files(project, scan_files, progress_logger=logger)
-    project.codebaseresources.filter(id__in=scan_file_ids, status=flag.SCANNED).update(
-        status=flag.REQUIRES_REVIEW
-    )
+    to_resources = project.codebaseresources.to_codebase()
+    scan_files_keeping_status(project, to_resources, flag.REQUIRES_REVIEW, logger)
 
 
 def flag_deployed_from_resources_with_missing_license(project, doc_extensions=None):
@@ -1822,7 +1916,8 @@ def match_purldb_resources_post_process(project, logger=None):
     for directory in progress.iter(resource_iterator):
         map_count += _match_purldb_resources_post_process(directory, to_resources)
 
-    logger(f"{map_count:,d} resource processed")
+    if logger:
+        logger(f"{map_count:,d} resource processed")
 
 
 def _match_purldb_resources_post_process(directory, to_resources):
@@ -1831,7 +1926,7 @@ def _match_purldb_resources_post_process(directory, to_resources):
 
     # Exclude the content of nested archive.
     interesting_codebase_resources = (
-        to_resources.filter(path__startswith=directory.path)
+        to_resources.filter(path__startswith=f"{directory.path}/")
         .filter(status=flag.MATCHED_TO_PURLDB_RESOURCE)
         .exclude(path__regex=rf"^{escaped_directory_path}.*-extract\/.*$")
     )
@@ -1899,8 +1994,8 @@ def map_paths_resource(
             to_resource.status = flag.REQUIRES_REVIEW
             if logger:
                 logger(
-                    f"WARNING: #{len(paths_not_mapped)} {map_type} paths NOT "
-                    f"mapped for: {to_resource.path!r}"
+                    f"WARNING: #{len(paths_not_mapped)} {map_type} paths NOT mapped "
+                    f"for: {to_resource.path!r}"
                 )
         to_resource.save()
 
@@ -1911,11 +2006,8 @@ def map_paths_resource(
                 f"Created {len(rels)} mappings using "
                 f"{', '.join(map_types)} for: {to_resource.path!r}"
             )
-    else:
-        if logger:
-            logger(
-                f"No mappings using {', '.join(map_types)} for: {to_resource.path!r}"
-            )
+    elif logger:
+        logger(f"No mappings using {', '.join(map_types)} for: {to_resource.path!r}")
 
 
 def process_paths_in_binary(
@@ -2079,8 +2171,9 @@ def map_elfs_with_dwarf_paths(project, logger=None):
             f"with {from_resources.count():,d} from/ resources."
         )
 
+    resource_id_and_paths = from_resources.values_list("id", "path")
     from_resources_index = pathmap.build_index(
-        from_resources.values_list("id", "path"), with_subpaths=True
+        get_paths_with_template_targets(resource_id_and_paths), with_subpaths=True
     )
 
     if logger:
@@ -2096,6 +2189,16 @@ def map_elfs_with_dwarf_paths(project, logger=None):
             map_types=["dwarf_compiled_paths", "dwarf_included_paths"],
             logger=logger,
         )
+
+
+def get_paths_with_template_targets(resource_id_and_paths):
+    """Yield ``resource_id_and_paths`` plus the target paths of ``.in`` templates."""
+    existing_paths = {path for _, path in resource_id_and_paths}
+    for resource_id, path in resource_id_and_paths:
+        yield resource_id, path
+        target_path = path.removesuffix(".in")
+        if target_path not in existing_paths:
+            yield resource_id, target_path
 
 
 def get_elf_file_dwarf_paths(location):
@@ -2462,7 +2565,7 @@ def map_binaries_with_symbols(
             continue
 
         if logger:
-            logger(f"Mapping source files to binary at {to_resource.path}")
+            logger(f"Mapping source files to binary at {to_resource.path!r}")
 
         symbolmap.map_resources_with_symbols(
             project=project,
@@ -2484,7 +2587,10 @@ def extract_binary_symbols_from_resources(resources, binary_symbols_func, logger
             binary_symbols = binary_symbols_func(resource.location)
             resource.update_extra_data(binary_symbols)
         except Exception as e:
-            logger(f"Error parsing binary symbols at: {resource.location_path!r} {e!r}")
+            if logger:
+                logger(
+                    f"Error parsing binary symbols at: {resource.location_path!r} {e!r}"
+                )
 
 
 def map_javascript_symbols(project, logger=None):

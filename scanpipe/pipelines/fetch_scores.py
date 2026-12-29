@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,13 +18,13 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 
 from scorecode import ossf_scorecard
 
-from scanpipe.models import DiscoveredPackageScore
 from scanpipe.pipelines import Pipeline
+from scanpipe.pipes import scorecard
 from scanpipe.pipes import scorecard_compliance
 
 
@@ -34,6 +34,7 @@ class FetchScores(Pipeline):
 
     This pipeline retrieves ScoreCode data for each package in the project
     and stores it in the corresponding package instances.
+    The packages are scored from their GitHub or GitLab VCS URL.
 
     ScoreCode data refers to metadata retrieved from the OpenSSF Scorecard tool,
     which evaluates open source packages based on security and quality checks.
@@ -60,12 +61,7 @@ class FetchScores(Pipeline):
 
     def fetch_packages_scorecode_info(self):
         """Fetch ScoreCode information for each of the project's discovered packages."""
-        for package in self.project.discoveredpackages.all():
-            if scorecard_data := ossf_scorecard.fetch_scorecard_info(package=package):
-                DiscoveredPackageScore.create_from_package_and_scorecard(
-                    scorecard_data=scorecard_data,
-                    package=package,
-                )
+        scorecard.fetch_packages_scores(self.project)
 
     def evaluate_compliance_alerts(self):
         """Evaluate scorecard compliance alerts for the project."""

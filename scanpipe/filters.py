@@ -30,6 +30,7 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.fields import BLANK_CHOICE_DASH
 from django.utils.functional import cached_property
+from django.utils.html import format_html
 from django.utils.http import urlencode
 from django.utils.translation import gettext as _
 
@@ -138,7 +139,9 @@ class BulmaLinkWidget(LinkWidget):
         except AttributeError:
             url = urlencode(data, doseq=True)
 
-        return self.option_string().format(
+        # The label can be a value from an imported inventory: it must be escaped.
+        return format_html(
+            self.option_string(),
             css_class=css_class,
             query_string=url,
             label=str(option_label),
@@ -278,7 +281,8 @@ class FilterSetUtilsMixin:
 
 def parse_query_string_to_lookups(query_string, default_lookup_expr, search_fields):
     """Parse a query string and convert it into queryset lookups using Q objects."""
-    lookups = Q()
+    search_lookups = Q()
+    field_lookups = Q()
     terms = shlex.split(query_string)
 
     lookup_types = {
@@ -305,16 +309,16 @@ def parse_query_string_to_lookups(query_string, default_lookup_expr, search_fiel
                 field_name = field_name[1:]
                 negated = True
 
-            lookups &= Q(
+            field_lookups &= Q(
                 **{f"{field_name}__{lookup_expr}": search_value}, _negated=negated
             )
 
         else:
             search_value = term
             for field_name in search_fields:
-                lookups |= Q(**{f"{field_name}__{lookup_expr}": search_value})
+                search_lookups |= Q(**{f"{field_name}__{lookup_expr}": search_value})
 
-    return lookups
+    return search_lookups & field_lookups
 
 
 class QuerySearchField(forms.CharField):
@@ -438,10 +442,18 @@ class ProjectFilterSet(FilterSetUtilsMixin, django_filters.FilterSet):
 
         self.filters["is_archived"].extra["widget"] = BulmaLinkWidget(
             choices=[
-                ("", f'<i class="fa-solid fa-seedling"></i> {active_count} Active'),
+                (
+                    "",
+                    format_html(
+                        '<i class="fa-solid fa-seedling"></i> {} Active', active_count
+                    ),
+                ),
                 (
                     "true",
-                    f'<i class="fa-solid fa-dice-d6"></i> {archived_count} Archived',
+                    format_html(
+                        '<i class="fa-solid fa-dice-d6"></i> {} Archived',
+                        archived_count,
+                    ),
                 ),
             ]
         )

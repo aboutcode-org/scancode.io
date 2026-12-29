@@ -28,6 +28,7 @@ from functools import cache
 from django.db.models import Q
 
 from aboutcode.pipeline import LoopProgress
+from scanpipe.pipes import scancode
 
 
 class UniversalCtagsNotFound(Exception):
@@ -57,7 +58,9 @@ def collect_and_store_resource_symbols_ctags(project, logger=None):
 
     resources_count = resources.count()
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):
@@ -91,7 +94,9 @@ def collect_and_store_pygments_symbols_and_strings(project, logger=None):
 
     resources_count = resources.count()
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):
@@ -147,7 +152,9 @@ def collect_and_store_tree_sitter_symbols_and_strings(
             " resources using tree-sitter."
         )
 
-    resource_iterator = resources.iterator(chunk_size=2000)
+    resource_iterator = scancode.get_resources_in_codebase(
+        resources.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resources_count, logger)
 
     for resource in progress.iter(resource_iterator):
@@ -240,8 +247,10 @@ class LanguageQuery(ABC):
         ), symbols_tree_sitter.TS_LANGUAGE_WHEELS[self.language_name]
 
     def run_query(self, kind, root_node):
+        from tree_sitter import QueryCursor
+
         query = self._compiled_queries.get(kind)
-        return query.matches(root_node) if query else []
+        return QueryCursor(query).matches(root_node) if query else []
 
     def get_functions(self, root_node):
         for _, captures in self.run_query("functions", root_node):

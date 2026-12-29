@@ -5,7 +5,7 @@ ScanCode.io Overview
 
 **ScanCode.io** is a server to script and automate the process of
 **Software Composition Analysis (SCA)** to identify any open source components
-and their license compliance data in an application’s codebase. ScanCode.io can be
+and their license compliance data in an application's codebase. ScanCode.io can be
 used for various use cases, such as Docker container and VM composition
 analyses, among other applications.
 

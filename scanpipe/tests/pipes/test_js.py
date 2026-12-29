@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from pathlib import Path
 
@@ -140,6 +140,10 @@ class ScanPipeJsTest(TestCase):
 
         result = js.get_map_sources_content(to_resource)
         self.assertEqual([expected], result)
+
+    def test_scanpipe_pipes_js_load_json_from_file_binary(self):
+        binary_location = self.data / "d2d-javascript" / "to" / "binary.map"
+        self.assertIsNone(js.load_json_from_file(binary_location))
 
     def test_scanpipe_pipes_js_get_minified_resource(self):
         to_dir = (

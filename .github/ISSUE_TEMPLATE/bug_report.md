@@ -1,31 +1,24 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Report a problem in ScanCode.io
 title: ''
 labels: bug
 assignees: ''
 
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+<!-- Read the issue guidelines first: https://github.com/aboutcode-org/scancode.io/blob/main/CONTRIBUTING.md#issues-first -->
 
-**System configuration**
-- Which version of ScanCode.io are you running?
-- Are you running the app using Docker?
-- On which OS?
-- What inputs are you using?
-- Which pipeline are you running?
+**Problem**
+<!-- What you were trying to do, what happened, and why it matters. -->
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+**To reproduce**
+- ScanCode.io version:
+- Installation (Docker or local) and OS:
+- Pipeline:
+- Minimal input file:
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+**Expected result**
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+**Actual result**
+<!-- Include the full error message, and screenshots if relevant. -->

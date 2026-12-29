@@ -25,7 +25,9 @@ import io
 import json
 import operator
 from collections import Counter
+from collections import deque
 from contextlib import suppress
+from pathlib import Path
 
 from django.apps import apps
 from django.contrib import messages
@@ -40,6 +42,7 @@ from django.db.models.manager import Manager
 from django.http import FileResponse
 from django.http import Http404
 from django.http import HttpResponse
+from django.http import HttpResponseBadRequest
 from django.http import HttpResponseRedirect
 from django.http import JsonResponse
 from django.http import QueryDict
@@ -63,8 +66,8 @@ from aboutcode.api_auth.views import BaseGenerateAPIKeyView
 from aboutcode.api_auth.views import BaseRevokeAPIKeyView
 from django_filters.views import FilterView
 from django_htmx.http import HttpResponseClientRedirect
-from licensedcode.spans import Span
 from packageurl.contrib.django.models import PACKAGE_URL_FIELDS
+from textcode.analysis import unicode_text_lines
 
 from scancodeio.auth import ConditionalLoginRequired
 from scancodeio.auth import conditional_login_required
@@ -100,9 +103,14 @@ from scanpipe.models import Project
 from scanpipe.models import ProjectMessage
 from scanpipe.models import Run
 from scanpipe.models import RunInProgressError
+from scanpipe.models import RunNotStoppable
+from scanpipe.pipes import RESOURCE_DIFF_MAX_FILE_SIZE
+from scanpipe.pipes import RESOURCE_DIFF_MAX_REPLACED_LINE_PAIRS
 from scanpipe.pipes import compliance
 from scanpipe.pipes import count_group_by
 from scanpipe.pipes import filename_now
+from scanpipe.pipes import get_replaced_line_pairs_count
+from scanpipe.pipes import matchcode
 from scanpipe.pipes import output
 from scanpipe.pipes import purldb
 from scanpipe.settings import scanpipe_settings
@@ -708,15 +716,24 @@ class ProjectCreateView(ConditionalLoginRequired, generic.CreateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        pipelines = {
+        base_pipelines = scanpipe_app.get_pipelines(include_addon=False)
+        pipelines_info = {
             key: pipeline_class.get_info()
-            for key, pipeline_class in scanpipe_app.pipelines.items()
-            if not pipeline_class.is_addon
+            for key, pipeline_class in base_pipelines.items()
+        }
+        pipelines = {
+            name: info for name, info in pipelines_info.items() if info["is_available"]
+        }
+        unavailable_pipelines = {
+            name: info
+            for name, info in pipelines_info.items()
+            if not info["is_available"]
         }
         pipelines_available_groups = {
             name: info["available_groups"] for name, info in pipelines.items()
         }
         context["pipelines"] = pipelines
+        context["unavailable_pipelines"] = unavailable_pipelines
         context["pipelines_available_groups"] = pipelines_available_groups
         return context
 
@@ -850,7 +867,7 @@ class ProjectDetailView(ConditionalLoginRequired, generic.DetailView):
 
         license_policies_enabled = False
         try:
-            license_policies_enabled = project.license_policies_enabled
+            license_policies_enabled = bool(project.get_license_policy_index())
         except ValidationError as e:
             messages.error(self.request, str(e))
 
@@ -1453,6 +1470,7 @@ class ProjectCloneView(ConditionalLoginRequired, HTMXFormMixin, UpdateView):
     template_name = "scanpipe/forms/project_clone_form.html"
 
 
+@require_POST
 @conditional_login_required
 def execute_pipelines_view(request, slug):
     project = get_object_or_404(Project, slug=slug)
@@ -1467,6 +1485,7 @@ def execute_pipelines_view(request, slug):
     return redirect(project)
 
 
+@require_POST
 @conditional_login_required
 def stop_pipeline_view(request, slug, run_uuid):
     project = get_object_or_404(Project, slug=slug)
@@ -1475,11 +1494,17 @@ def stop_pipeline_view(request, slug, run_uuid):
     if run.status != run.Status.RUNNING:
         raise Http404("Pipeline is not running.")
 
-    run.stop_task()
+    try:
+        run.stop_task()
+    except RunNotStoppable as error:
+        messages.error(request, str(error))
+        return redirect(project)
+
     messages.success(request, f"Pipeline {run.pipeline_name} stopped.")
     return redirect(project)
 
 
+@require_POST
 @conditional_login_required
 def delete_pipeline_view(request, slug, run_uuid):
     project = get_object_or_404(Project, slug=slug)
@@ -1521,21 +1546,44 @@ def delete_webhook_view(request, slug, webhook_uuid):
     return redirect(success_url)
 
 
+def sandboxed_file_response(file, **kwargs):
+    """
+    Return a ``FileResponse`` for a project file, such as an input or a codebase
+    resource. The ``sandbox`` policy prevents an HTML file from running scripts in
+    the ScanCode.io origin, with the session of the user viewing it.
+    """
+    response = FileResponse(file, **kwargs)
+    response["Content-Security-Policy"] = "sandbox"
+    return response
+
+
+def is_file_in_directory(directory, filename):
+    """
+    Return True if the ``filename`` is a file directly in the ``directory``. A
+    filename provided by a user could be an absolute path, a "../" path, or a
+    directory, such as a fetched repository.
+    """
+    is_name_only = Path(filename).name == filename
+    return is_name_only and (directory / filename).is_file()
+
+
 def download_project_file(request, slug, filename, path_type):
     project = get_object_or_404(Project, slug=slug)
 
     if path_type == "input":
-        file_path = project.input_path / filename
+        directory = project.input_path
     elif path_type == "output":
-        file_path = project.output_path / filename
+        directory = project.output_path
     else:
         raise Http404("Invalid path_type")
 
-    if not file_path.exists():
-        raise Http404(f"{file_path} not found")
+    if not is_file_in_directory(directory, filename):
+        raise Http404(f"{filename} not found")
+
+    file_path = directory / filename
 
     is_too_large = file_path.stat().st_size > scanpipe_settings.INLINE_DOWNLOAD_MAX_SIZE
-    return FileResponse(file_path.open("rb"), as_attachment=is_too_large)
+    return sandboxed_file_response(file_path.open("rb"), as_attachment=is_too_large)
 
 
 @conditional_login_required
@@ -2158,8 +2206,11 @@ class CodebaseResourceDetailsView(
     def get_matched_snippet_annotations(resource):
         matched_snippets = resource.extra_data.get("matched_snippets")
         line_by_pos = resource.extra_data.get("line_by_pos")
-        if not matched_snippets:
+        if not (matched_snippets and line_by_pos):
             return []
+
+        # line_by_pos is stored as JSON and keys in JSON are always strings
+        line_by_pos = {int(position): line for position, line in line_by_pos.items()}
 
         snippet_annotations = []
         for snippet in matched_snippets:
@@ -2170,14 +2221,14 @@ class CodebaseResourceDetailsView(
                 f"package: {package}\nresource: {resource}\nsimilarity: {similarity}\n"
             )
 
-            # convert qspan from list of ints to Spans
-            qspan = Span(snippet["match_detections"])
-            for span in qspan.subspans():
-                # line_by_pos is stored as JSON and keys in JSON are always strings
+            line_ranges = matchcode.get_snippet_line_ranges(
+                snippet["match_detections"], line_by_pos
+            )
+            for start_line, end_line in line_ranges:
                 snippet_annotations.append(
                     {
-                        "start_line": line_by_pos[str(span.start)],
-                        "end_line": line_by_pos[str(span.end)],
+                        "start_line": start_line,
+                        "end_line": end_line,
                         "text": text,
                     }
                 )
@@ -2233,11 +2284,29 @@ def codebase_resource_diff_view(request, slug):
     from_resource = get_object_or_404(project_files, path=from_path)
     to_resource = get_object_or_404(project_files, path=to_path)
 
+    if not (from_resource.is_in_codebase and to_resource.is_in_codebase):
+        raise Http404("Resource not found")
+
     if not (from_resource.is_text and to_resource.is_text):
         raise Http404("Cannot diff on binary files")
 
-    from_lines = from_resource.location_path.read_text().splitlines()
-    to_lines = to_resource.location_path.read_text().splitlines()
+    has_too_large_file = any(
+        resource.location_path.stat().st_size > RESOURCE_DIFF_MAX_FILE_SIZE
+        for resource in (from_resource, to_resource)
+    )
+    if has_too_large_file:
+        return HttpResponseBadRequest(
+            f"Cannot diff files larger than {RESOURCE_DIFF_MAX_FILE_SIZE:,} bytes"
+        )
+
+    from_lines, to_lines = (
+        [line.rstrip("\r\n") for line in unicode_text_lines(resource.location)]
+        for resource in (from_resource, to_resource)
+    )
+    replaced_line_pairs_count = get_replaced_line_pairs_count(from_lines, to_lines)
+    if replaced_line_pairs_count > RESOURCE_DIFF_MAX_REPLACED_LINE_PAIRS:
+        return HttpResponseBadRequest("Cannot diff files with that many changed lines")
+
     html = difflib.HtmlDiff().make_file(from_lines, to_lines)
 
     return HttpResponse(html)
@@ -2616,8 +2685,8 @@ class CodebaseResourceRawView(
         resource = self.get_object()
         resource_location_path = resource.location_path
 
-        if resource_location_path.is_file():
-            return FileResponse(
+        if resource.is_in_codebase and resource_location_path.is_file():
+            return sandboxed_file_response(
                 resource_location_path.open("rb"),
                 as_attachment=request.GET.get("as_attachment", False),
             )
@@ -2728,17 +2797,20 @@ class LicenseDetailsView(
 class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
     model = Project
     template_name = "scanpipe/dependency_tree.html"
+    # The template includes itself once per level: Python raises a RecursionError after
+    # about 90 levels.
+    max_depth = 25
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        try:
-            context["dependency_tree"] = self.get_dependency_tree(project=self.object)
-        except RecursionError:
-            context["recursion_error"] = True
-
+        context["dependency_tree"] = self.get_dependency_tree(project=self.object)
+        context["deeper_nodes"] = self.get_deeper_nodes()
         return context
 
     def get_dependency_tree(self, project):
+        self.expanded_package_ids = set()
+        self.deeper_packages = deque()
+
         root_packages = (
             project.discoveredpackages.root_packages()
             .order_by("name")
@@ -2749,9 +2821,16 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
         project_children = [self.get_node(package) for package in root_packages]
 
         # Dependencies with no assigned `for_packages`.
-        project_dependencies = project.discovereddependencies.project_dependencies()
+        project_dependencies = (
+            project.discovereddependencies.project_dependencies()
+            .select_related("resolved_to_package")
+            .order_by("name")
+        )
         for dependency in project_dependencies:
-            project_children.append({"name": dependency.package_url})
+            if dependency.resolved_to_package:
+                project_children.append(self.get_node(dependency.resolved_to_package))
+            else:
+                project_children.append({"name": dependency.package_url})
 
         dependency_tree = {
             "name": project.name,
@@ -2759,10 +2838,42 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
         }
         return dependency_tree
 
-    def get_node(self, package):
+    def get_deeper_nodes(self):
+        """Return the nodes of the packages that were cut at ``max_depth``."""
+        deeper_nodes = []
+        while self.deeper_packages:
+            package = self.deeper_packages.popleft()
+            self.expanded_package_ids.remove(package.id)
+            deeper_nodes.append(self.get_node(package))
+
+        return deeper_nodes
+
+    def get_node(self, package, depth=1):
+        node = {
+            "name": str(package),
+            "url": package.get_absolute_url(),
+            "compliance_alert": package.compliance_alert,
+            "has_compliance_issue": package.has_compliance_issue,
+            "is_vulnerable": package.is_vulnerable,
+            "children": [],
+        }
+
+        # A package is expanded once: expanding it on each path grows exponentially
+        # with the depth of the shared dependencies, and never ends on a cycle.
+        if package.id in self.expanded_package_ids:
+            node["is_repeated"] = True
+            return node
+
+        self.expanded_package_ids.add(package.id)
+
+        if depth == self.max_depth and package.declared_dependencies.exists():
+            self.deeper_packages.append(package)
+            node["is_continued"] = True
+            return node
+
         # Resolved dependencies
         children = [
-            self.get_node(child_package)
+            self.get_node(child_package, depth + 1)
             for child_package in package.children_packages.all().order_by("name")
         ]
 
@@ -2776,14 +2887,7 @@ class ProjectDependencyTreeView(ConditionalLoginRequired, generic.DetailView):
                 }
             )
 
-        node = {
-            "name": str(package),
-            "url": package.get_absolute_url(),
-            "compliance_alert": package.compliance_alert,
-            "has_compliance_issue": package.has_compliance_issue,
-            "is_vulnerable": package.is_vulnerable,
-            "children": children,
-        }
+        node["children"] = children
         return node
 
 

@@ -23,9 +23,11 @@
 import importlib.util
 import inspect
 import logging
+import multiprocessing
 import os
 import sys
 import warnings
+from importlib import metadata as importlib_metadata
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -36,17 +38,11 @@ from django.db.models import BLANK_CHOICE_DASH
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 
-from licensedcode.models import load_licenses
-
-from scanpipe.policies import load_policies_file
-from scanpipe.settings import scanpipe_settings
-
-try:
-    from importlib import metadata as importlib_metadata
-except ImportError:
-    import importlib_metadata
+from licensedcode.cache import get_licenses_db
 
 from scanpipe.pipelines import is_pipeline
+from scanpipe.policies import load_policies_file
+from scanpipe.settings import scanpipe_settings
 
 logger = logging.getLogger(__name__)
 style = color_style()
@@ -67,8 +63,10 @@ class ScanPipeConfig(AppConfig):
         self.workspace_path = Path(workspace_location).expanduser().resolve()
 
     def ready(self):
+        self.set_multiprocessing_start_method()
         self.load_pipelines()
         self.set_policies()
+        self.check_allowed_private_hosts()
 
         if netrc_location := scanpipe_settings.NETRC_LOCATION:
             # Propagate the location to the environ for `requests.utils.get_netrc_auth`
@@ -88,6 +86,16 @@ class ScanPipeConfig(AppConfig):
                 module="django",
             )
             self.sync_runs_and_jobs()
+
+    @staticmethod
+    def set_multiprocessing_start_method():
+        """Restore "fork" where Python 3.14 made "forkserver" the default, on Linux."""
+        # The first supported start method is the platform default.
+        default_start_method = multiprocessing.get_all_start_methods()[0]
+        # Forked workers inherit the Django apps and the license index loaded in the
+        # parent process, while "forkserver" workers start without them.
+        if default_start_method == "forkserver":
+            multiprocessing.set_start_method("fork", force=True)
 
     def load_pipelines(self):
         """
@@ -170,15 +178,29 @@ class ScanPipeConfig(AppConfig):
     def pipelines(self):
         return dict(self._pipelines)
 
-    def get_pipeline_choices(self, include_blank=True, include_addon=True):
+    def get_pipelines(self, include_addon=True, include_unavailable=True):
+        """Return the pipelines, optionally excluding add-on and unavailable ones."""
+        return {
+            name: pipeline_class
+            for name, pipeline_class in self.pipelines.items()
+            if (include_addon or not pipeline_class.is_addon)
+            and (include_unavailable or pipeline_class.get_availability() is None)
+        }
+
+    def get_pipeline_unavailable_message(self, pipeline_name):
+        """Return why the `pipeline_name` is not available, or an empty string."""
+        unavailable_reason = self.pipelines[pipeline_name].get_availability()
+        if not unavailable_reason:
+            return ""
+        return f"{pipeline_name} is not available: {unavailable_reason}"
+
+    def get_pipeline_choices(
+        self, include_blank=True, include_addon=True, include_unavailable=True
+    ):
         """Return a `choices` list of tuple suitable for a Django ChoiceField."""
-        pipeline_names = (
-            name
-            for name, cls in self.pipelines.items()
-            if include_addon or not cls.is_addon
-        )
+        pipelines = self.get_pipelines(include_addon, include_unavailable)
         choices = list(BLANK_CHOICE_DASH) if include_blank else []
-        choices.extend([(name, name) for name in pipeline_names])
+        choices.extend([(name, name) for name in pipelines])
         return choices
 
     @staticmethod
@@ -223,7 +245,7 @@ class ScanPipeConfig(AppConfig):
         Load licenses-related information from the ScanCode-toolkit ``licensedcode``
         data and return a mapping of ``key`` to ``license`` objects.
         """
-        return load_licenses()
+        return get_licenses_db()
 
     scancode_licenses = cached_property(get_scancode_licenses)
 
@@ -246,6 +268,16 @@ class ScanPipeConfig(AppConfig):
             self.policies = policies
         else:
             logger.debug(style.WARNING("Policies file not found."))
+
+    def check_allowed_private_hosts(self):
+        """
+        Raise an exception while the app is loading if an ``ALLOWED_PRIVATE_HOSTS``
+        entry is invalid, to warn system admins about the issue.
+        """
+        # The pipes import the models, which are not loaded when this module is.
+        from scanpipe.pipes.fetch import get_allowed_private_addresses
+
+        get_allowed_private_addresses()
 
     def sync_runs_and_jobs(self):
         """Synchronize ``QUEUED`` and ``RUNNING`` Run with their related Jobs."""

@@ -24,12 +24,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Analyze Docker image with ScanCode.io
-        uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+        uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "analyze_docker_image"
           input-urls:
             "${{ env.SCIO_IMAGE_INPUT }}"
-          scancodeio-repo-branch: "main"
           output-formats: "ort-package-list"
 
       - name: Copy package-list.yml to workspace root

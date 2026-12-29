@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 """
 Test suite for validating ScanCode.io integrations with third-party SCA SBOM tools.
@@ -44,7 +44,7 @@ Example:
         "resources": 1,
         "packages": 16,
         "vulnerable_packages": 7,
-        "dependencies": 25,
+        "dependencies": 26,
         "vulnerabilities": 10,
         "purls": [
             "pkg:unknown/alpine@3.17.0",
@@ -217,7 +217,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 33,
         "vulnerable_packages": 3,
-        "dependencies": 20,
+        "dependencies": 39,
         "vulnerabilities": 35,
         "purls": [
             "pkg:apk/alpine/alpine-baselayout-data@3.4.0-r0?arch=x86_64&distro=alpine-3.17.0&distro_name=alpine-3.17",
@@ -282,7 +282,7 @@ TEST_DATA = {
             "pkg:apk/alpine/scanelf@1.3.5-r1?arch=x86_64&distro=3.17.0&origin=pax-utils",
             "pkg:apk/alpine/ssl_client@1.35.0-r29?arch=x86_64&distro=3.17.0&origin=busybox",
             "pkg:apk/alpine/zlib@1.2.13-r0?arch=x86_64&distro=3.17.0&origin=zlib",
-            "pkg:unknown/main@0",
+            "pkg:generic/main@0",
         ],
     },
     # Example file from osv-scanner documentation:
@@ -309,22 +309,22 @@ TEST_DATA = {
         "dependencies": 15,
         "vulnerabilities": 0,
         "purls": [
+            "pkg:generic/alpine-baselayout-data@3.4.0-r0",
+            "pkg:generic/alpine-baselayout@3.4.0-r0",
+            "pkg:generic/alpine-keys@2.4-r1",
+            "pkg:generic/apk-tools@2.12.10-r1",
+            "pkg:generic/busybox-binsh@1.35.0-r29",
+            "pkg:generic/busybox@1.35.0-r29",
+            "pkg:generic/ca-certificates-bundle@20220614-r2",
+            "pkg:generic/libc-utils@0.7.2-r3",
+            "pkg:generic/libcrypto3@3.0.7-r0",
+            "pkg:generic/libssl3@3.0.7-r0",
+            "pkg:generic/musl-utils@1.2.3-r4",
+            "pkg:generic/musl@1.2.3-r4",
+            "pkg:generic/scanelf@1.3.5-r1",
+            "pkg:generic/ssl_client@1.35.0-r29",
+            "pkg:generic/zlib@1.2.13-r0",
             "pkg:swid/Company/sbom.company.com/DockerImage@1.0.0?tag_id=60e3f440-f9a8-449e-b516-da3049700fff",
-            "pkg:unknown/alpine-baselayout-data@3.4.0-r0",
-            "pkg:unknown/alpine-baselayout@3.4.0-r0",
-            "pkg:unknown/alpine-keys@2.4-r1",
-            "pkg:unknown/apk-tools@2.12.10-r1",
-            "pkg:unknown/busybox-binsh@1.35.0-r29",
-            "pkg:unknown/busybox@1.35.0-r29",
-            "pkg:unknown/ca-certificates-bundle@20220614-r2",
-            "pkg:unknown/libc-utils@0.7.2-r3",
-            "pkg:unknown/libcrypto3@3.0.7-r0",
-            "pkg:unknown/libssl3@3.0.7-r0",
-            "pkg:unknown/musl-utils@1.2.3-r4",
-            "pkg:unknown/musl@1.2.3-r4",
-            "pkg:unknown/scanelf@1.3.5-r1",
-            "pkg:unknown/ssl_client@1.35.0-r29",
-            "pkg:unknown/zlib@1.2.13-r0",
         ],
     },
     ### Trivy
@@ -334,7 +334,7 @@ TEST_DATA = {
         "resources": 1,
         "packages": 16,
         "vulnerable_packages": 7,
-        "dependencies": 25,
+        "dependencies": 26,
         "vulnerabilities": 33,
         "purls": [
             "pkg:apk/alpine/alpine-baselayout-data@3.4.0-r0?arch=x86_64&distro=3.17.0",

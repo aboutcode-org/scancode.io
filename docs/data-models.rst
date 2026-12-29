@@ -50,6 +50,27 @@ CodebaseRelation
     :undoc-members:
     :member-order: groupwise
 
+.. _data_models_origin_match:
+
+OriginMatch
+-----------
+.. autoclass:: scanpipe.models.OriginMatch()
+    :members:
+    :undoc-members:
+    :member-order: groupwise
+
+.. _data_models_origin_determination:
+
+OriginDetermination
+-------------------
+.. seealso::
+    :ref:`origin_determination` for the statuses and the values of ``rule``.
+
+.. autoclass:: scanpipe.models.OriginDetermination()
+    :members:
+    :undoc-members:
+    :member-order: groupwise
+
 .. _data_models_project_message:
 
 ProjectMessage

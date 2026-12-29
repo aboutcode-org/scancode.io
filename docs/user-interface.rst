@@ -4,7 +4,7 @@ User Interface
 ==============
 
 As mentioned in the installation guide, ScanCode.io offers a web application to
-create and manage your projects from a browser. You’ll get access to this
+create and manage your projects from a browser. You'll get access to this
 visual interface when you successfully install ScanCode.io locally.
 
 To access the web application, open your web browser and visit http://localhost/ or
@@ -136,7 +136,7 @@ configurable options:
 
 - **Target URL**: The destination where the webhook payload will be sent when triggered.
 - **Trigger on Each Run**: Choose whether to send notifications after each pipeline run
-  or only after all runs are completed.
+  or only after all runs are completed, or after a failed run.
 - **Include Summary**: Decide whether to include summary data in the webhook payload.
 - **Include Results**: Optionally include detailed scan results in the webhook payload.
 - **Active Status**: Enable or disable the webhook without deleting it.

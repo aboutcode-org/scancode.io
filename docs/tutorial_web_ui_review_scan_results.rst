@@ -19,7 +19,7 @@ On the homepage, you can click on the project name in the summary table to
 access a detailed project output page. You can also click any of the numbers
 underneath the **Packages**, **Resources**, or **Messages** fields to be directed
 to the field's corresponding information. Further, clicking on the pipeline's
-execution status —**Success** in this case— expands some extra pipeline details,
+execution status (**Success** in this case) expands some extra pipeline details,
 Resources status, and Run log.
 
 .. note::
@@ -39,7 +39,7 @@ found by their **Type** and **License Expression**:
 .. image:: images/tutorial-web-ui-packages-charts.png
 
 The two circular charts are interactive and can be filtered further by clicking
-any of the categories—**Type** and **License Expression**—on the right of each
+any of the categories (**Type** and **License Expression**) on the right of each
 graph. Also, you can expand more details about any category separately,
 in tabular format, when you click its corresponding slice colour.
 
@@ -88,7 +88,7 @@ with severity set to ERROR.
 
 Other Information
 -----------------
-Clicking on the pipeline's execution status —**Success** in this case— opens a
+Clicking on the pipeline's execution status (**Success** in this case) opens a
 new window with some extra pipeline-specific details, such start and end date,
 launch, execution time and status, run log, etc.
 

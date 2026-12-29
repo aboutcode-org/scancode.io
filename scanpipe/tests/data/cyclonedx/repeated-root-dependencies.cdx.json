@@ -1,0 +1,52 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "demo",
+      "bom-ref": "pkg:npm/demo@1.0.0"
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "name": "demo",
+      "version": "1.0.0",
+      "purl": "pkg:npm/demo@1.0.0",
+      "bom-ref": "pkg:npm/demo@1.0.0"
+    },
+    {
+      "type": "library",
+      "name": "framework",
+      "version": "2.0.0",
+      "purl": "pkg:npm/framework@2.0.0",
+      "bom-ref": "pkg:npm/framework@2.0.0"
+    },
+    {
+      "type": "library",
+      "name": "utils",
+      "version": "3.0.0",
+      "purl": "pkg:npm/utils@3.0.0",
+      "bom-ref": "pkg:npm/utils@3.0.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/demo@1.0.0",
+      "dependsOn": [
+        "pkg:npm/framework@2.0.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/framework@2.0.0",
+      "dependsOn": [
+        "pkg:npm/utils@3.0.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/utils@3.0.0"
+    }
+  ]
+}

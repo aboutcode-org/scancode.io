@@ -6,8 +6,9 @@
 - Update the version in:
   - `pyproject.toml`
   - `scancodeio/__init__.py`
+  - `docker-compose.yml` (the `vx.x.x-full` image tag of the `web` and `worker` services)
   - `CHANGELOG.rst` (set date)
-- Run `$ uv lock` to update the version in the `uv.lock` file
+- Run `$ make lock` to update the version in the `uv.lock` file
 - Commit and push this branch: "chore: bump version to vx.x.x for release"
 - Create a PR and merge once approved
 - Tag and push that tag. This will trigger the `pypi-release.yml` GitHub workflow that
@@ -19,8 +20,12 @@
   git push origin $VERSION
   ```
 
-- Review the GitHub release created by the workflow at 
-  https://github.com/aboutcode-org/scancode.io/releases
+- Review the [GitHub release](https://github.com/aboutcode-org/scancode.io/releases)
+  created by the workflow
+- Once the `publish-docker-image.yml` workflow is completed, update
+  [scancode-action](https://github.com/aboutcode-org/scancode-action) to the new image,
+  following its
+  [release instructions](https://github.com/aboutcode-org/scancode-action/blob/main/RELEASE.md)
 
 ## Manual build
 

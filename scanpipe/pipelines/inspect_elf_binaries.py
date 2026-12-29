@@ -22,6 +22,7 @@
 
 from scanpipe.pipelines import Pipeline
 from scanpipe.pipes.elf import collect_dwarf_source_path_references
+from scanpipe.pipes.scancode import get_resources_in_codebase
 
 
 class InspectELFBinaries(Pipeline):
@@ -37,6 +38,7 @@ class InspectELFBinaries(Pipeline):
 
     def collect_dwarf_source_path_references(self):
         """Collect DWARF paths from ELF files and set values on the extra_data field."""
-        for elf_resource in self.project.codebaseresources.elfs():
+        elf_resources = self.project.codebaseresources.elfs()
+        for elf_resource in get_resources_in_codebase(elf_resources):
             with self.save_errors(Exception, resource=elf_resource):
                 collect_dwarf_source_path_references(elf_resource)

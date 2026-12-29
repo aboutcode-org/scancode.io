@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,12 +18,13 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import io
 import json
 import shutil
 import uuid
+from itertools import pairwise
 from pathlib import Path
 from unittest import mock
 
@@ -44,6 +45,7 @@ from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredPackage
 from scanpipe.models import Project
+from scanpipe.models import WebhookDelivery
 from scanpipe.pipes import make_relation
 from scanpipe.pipes import update_or_create_dependency
 from scanpipe.pipes.input import copy_input
@@ -60,7 +62,9 @@ from scanpipe.tests import package_data2
 from scanpipe.views import CodebaseResourceDetailsView
 from scanpipe.views import ProjectActionView
 from scanpipe.views import ProjectCodebasePanelView
+from scanpipe.views import ProjectDependencyTreeView
 from scanpipe.views import ProjectDetailView
+from scanpipe.views import is_file_in_directory
 
 scanpipe_app = apps.get_app_config("scanpipe")
 
@@ -376,6 +380,51 @@ class ScanPipeViewsTest(TestCase):
             response.headers["Content-Disposition"],
         )
 
+    def test_scanpipe_views_is_file_in_directory(self):
+        directory = self.project1.output_path
+        (directory / "file.txt").write_text("content")
+        (directory / "subdir").mkdir()
+
+        self.assertTrue(is_file_in_directory(directory, "file.txt"))
+        unsafe_filenames = [
+            "subdir",
+            "..",
+            "missing.txt",
+            "../output/file.txt",
+            str(directory / "file.txt"),
+            "/etc/hostname",
+        ]
+        for filename in unsafe_filenames:
+            self.assertFalse(is_file_in_directory(directory, filename))
+
+    def test_scanpipe_views_project_details_download_views_directory(self):
+        (self.project1.input_path / "repository").mkdir()
+        directory_names = {"input": ["..", "repository"], "output": [".."]}
+
+        for path_type, names in directory_names.items():
+            for name in names:
+                url_name = f"project_download_{path_type}"
+                url = reverse(url_name, args=[self.project1.slug, name])
+                response = self.client.get(url)
+                self.assertEqual(404, response.status_code)
+
+    def test_scanpipe_views_project_file_views_sandboxed(self):
+        html_content = "<script>alert(1)</script>"
+        (self.project1.input_path / "page.html").write_text(html_content)
+        (self.project1.output_path / "page.html").write_text(html_content)
+        (self.project1.codebase_path / "page.html").write_text(html_content)
+        resource = make_resource_file(self.project1, path="page.html")
+
+        urls = [
+            reverse("project_download_input", args=[self.project1.slug, "page.html"]),
+            reverse("project_download_output", args=[self.project1.slug, "page.html"]),
+            resource.get_raw_url(),
+        ]
+        for url in urls:
+            response = self.client.get(url)
+            self.assertEqual("text/html", response.headers["Content-Type"])
+            self.assertEqual("sandbox", response.headers["Content-Security-Policy"])
+
     def test_scanpipe_views_project_details_download_output_view(self):
         url = reverse("project_download_output", args=[self.project1.slug, "file.zip"])
         response = self.client.get(url)
@@ -456,6 +505,52 @@ class ScanPipeViewsTest(TestCase):
         )
         self.assertContains(response, expected, html=True)
 
+    def test_scanpipe_views_project_details_project_inputs_panel(self):
+        input1 = self.project1.add_input_source(
+            filename="archive.zip",
+            is_uploaded=True,
+            tag="v1.0",
+        )
+        input2 = self.project1.add_input_source(
+            download_url="https://example.com/package.tar.gz",
+        )
+        url = self.project1.get_absolute_url()
+        response = self.client.get(url)
+
+        self.assertContains(
+            response,
+            'aria-controls="dropdown-input-archivezip"',
+        )
+        self.assertContains(
+            response,
+            'id="dropdown-input-archivezip"',
+        )
+        self.assertContains(
+            response,
+            '<span class="tag is-info is-light">v1.0</span>',
+        )
+        self.assertContains(
+            response,
+            f'data-label="{input1.filename}"',
+        )
+
+        input2_uuid = str(input2.uuid)
+        self.assertContains(
+            response,
+            f'aria-controls="dropdown-input-{input2_uuid}"',
+        )
+        self.assertContains(
+            response,
+            f'id="dropdown-input-{input2_uuid}"',
+        )
+        self.assertContains(
+            response,
+            f'data-label="{input2.download_url}"',
+        )
+
+        self.assertNotContains(response, 'aria-controls="dropdown-input-"')
+        self.assertNotContains(response, 'id="dropdown-input-"')
+
     def test_scanpipe_views_project_details_add_pipelines(self):
         url = self.project1.get_absolute_url()
         data = {
@@ -470,6 +565,21 @@ class ScanPipeViewsTest(TestCase):
         run = self.project1.runs.get()
         self.assertEqual("analyze_docker_image", run.pipeline_name)
         self.assertIsNone(run.task_start_date)
+
+    @mock.patch("scanpipe.pipes.nix.get_missing_commands")
+    def test_scanpipe_views_project_details_add_pipeline_modal_unavailable_pipelines(
+        self, mock_missing_commands
+    ):
+        url = self.project1.get_absolute_url()
+        heading = "Unavailable pipelines:"
+        unavailable_reason = (
+            "Missing commands: nix-build. Use the full ScanCode.io image."
+        )
+
+        mock_missing_commands.return_value = ["nix-build"]
+        response = self.client.get(url)
+        self.assertContains(response, heading, count=1)
+        self.assertContains(response, unavailable_reason)
 
     def test_scanpipe_views_project_details_get_pipeline_choices(self):
         main_pipeline1 = "scan_codebase"
@@ -539,6 +649,10 @@ class ScanPipeViewsTest(TestCase):
         }
         response = self.client.post(url, data, follow=True)
         self.assertContains(response, "Tag updated.")
+        self.assertContains(
+            response,
+            '<span class="tag is-info is-light">new value</span>',
+        )
         input_source.refresh_from_db()
         self.assertEqual(data["tag"], input_source.tag)
 
@@ -692,11 +806,9 @@ class ScanPipeViewsTest(TestCase):
         expected = ["Dir", "Zdir", "a", "z", "a.txt", "z.txt"]
         self.assertEqual(expected, [path.name for path in codebase_root])
 
-    @mock.patch.object(
-        Project, "license_policies_enabled", new_callable=mock.PropertyMock
-    )
+    @mock.patch.object(Project, "get_license_policy_index")
     def test_scanpipe_views_project_details_compliance_panel_availability(
-        self, mock_license_policies_enabled
+        self, mock_get_license_policy_index
     ):
         url = self.project1.get_absolute_url()
         make_package(
@@ -706,11 +818,11 @@ class ScanPipeViewsTest(TestCase):
         )
 
         expected_url = reverse("project_compliance_panel", args=[self.project1.slug])
-        mock_license_policies_enabled.return_value = False
+        mock_get_license_policy_index.return_value = {}
         response = self.client.get(url)
         self.assertNotContains(response, expected_url)
 
-        mock_license_policies_enabled.return_value = True
+        mock_get_license_policy_index.return_value = {"mit": {}}
         response = self.client.get(url)
         self.assertContains(response, expected_url)
 
@@ -719,6 +831,30 @@ class ScanPipeViewsTest(TestCase):
         response = self.client.get(url)
         self.assertContains(response, "scan_codebase")
         self.assertNotContains(response, "find_vulnerabilities")
+
+    @mock.patch("scanpipe.pipes.nix.get_missing_commands")
+    def test_scanpipe_views_project_create_view_unavailable_pipeline(
+        self, mock_missing_commands
+    ):
+        url = reverse("project_add")
+        nix_option = '<option value="scan_nix_package">'
+        unavailable_reason = (
+            "Missing commands: nix-build. Use the full ScanCode.io image."
+        )
+
+        mock_missing_commands.return_value = ["nix-build"]
+        response = self.client.get(url)
+        self.assertNotIn("scan_nix_package", response.context["pipelines"])
+        self.assertIn("scan_nix_package", response.context["unavailable_pipelines"])
+        self.assertNotContains(response, nix_option)
+        self.assertContains(response, unavailable_reason)
+
+        mock_missing_commands.return_value = []
+        response = self.client.get(url)
+        self.assertIn("scan_nix_package", response.context["pipelines"])
+        self.assertNotIn("scan_nix_package", response.context["unavailable_pipelines"])
+        self.assertContains(response, nix_option)
+        self.assertNotContains(response, unavailable_reason)
 
     def test_scanpipe_views_project_codebase_view(self):
         url = reverse("project_codebase", args=[self.project1.slug])
@@ -772,7 +908,8 @@ class ScanPipeViewsTest(TestCase):
 
         shutil.rmtree(self.project1.work_directory, ignore_errors=True)
         self.assertFalse(self.project1.codebase_path.exists())
-        with self.assertRaises(Exception):
+        expected = "codebase/ work directory not found"
+        with self.assertRaisesMessage(ValueError, expected):
             get_root_tree(self.project1)
 
     def test_scanpipe_views_project_archive_view(self):
@@ -882,22 +1019,26 @@ class ScanPipeViewsTest(TestCase):
         run = self.project1.add_pipeline("analyze_docker_image")
         url = reverse("project_execute_pipelines", args=[self.project1.slug])
 
-        response = self.client.get(url, follow=True)
+        response = self.client.get(url)
+        self.assertEqual(405, response.status_code)
+        mock_execute_task.assert_not_called()
+
+        response = self.client.post(url, follow=True)
         expected = "Pipelines run started."
         self.assertContains(response, expected)
         mock_execute_task.assert_called_once()
         self.assertRedirects(response, self.project1.get_absolute_url())
 
         run.set_task_queued()
-        response = self.client.get(url)
+        response = self.client.post(url)
         self.assertEqual(404, response.status_code)
 
         run.set_task_started(run.pk)
-        response = self.client.get(url)
+        response = self.client.post(url)
         self.assertEqual(404, response.status_code)
 
         run.set_task_stopped()
-        response = self.client.get(url)
+        response = self.client.post(url)
         self.assertEqual(404, response.status_code)
 
     @mock.patch("scanpipe.models.Run.stop_task")
@@ -905,28 +1046,78 @@ class ScanPipeViewsTest(TestCase):
         run = self.project1.add_pipeline("analyze_docker_image")
         url = reverse("project_stop_pipeline", args=[self.project1.slug, run.uuid])
 
-        response = self.client.get(url)
+        response = self.client.post(url)
         self.assertEqual(404, response.status_code)
 
         run.set_task_started(run.pk)
-        response = self.client.get(url, follow=True)
+        response = self.client.get(url)
+        self.assertEqual(405, response.status_code)
+        mock_stop_task.assert_not_called()
+
+        response = self.client.post(url, follow=True)
         expected = f"Pipeline {run.pipeline_name} stopped."
         self.assertContains(response, expected)
         mock_stop_task.assert_called_once()
+
+    @override_settings(SCANPIPE={"ASYNC": False})
+    def test_scanpipe_views_stop_pipeline_view_synchronous(self):
+        run = self.project1.add_pipeline("analyze_docker_image")
+        run.set_task_started(run.pk)
+        url = reverse("project_stop_pipeline", args=[self.project1.slug, run.uuid])
+
+        response = self.client.post(url, follow=True)
+        expected = "A pipeline cannot be stopped when SCANCODEIO_ASYNC is disabled."
+        self.assertContains(response, expected)
+        run.refresh_from_db()
+        self.assertEqual(run.Status.RUNNING, run.status)
 
     @mock.patch("scanpipe.models.Run.delete_task")
     def test_scanpipe_views_delete_pipeline_view(self, mock_delete_task):
         run = self.project1.add_pipeline("analyze_docker_image")
         url = reverse("project_delete_pipeline", args=[self.project1.slug, run.uuid])
 
-        response = self.client.get(url, follow=True)
+        response = self.client.get(url)
+        self.assertEqual(405, response.status_code)
+        mock_delete_task.assert_not_called()
+
+        response = self.client.post(url, follow=True)
         expected = f"Pipeline {run.pipeline_name} deleted."
         self.assertContains(response, expected)
         mock_delete_task.assert_called_once()
 
         run.set_task_stopped()
-        response = self.client.get(url)
+        response = self.client.post(url)
         self.assertEqual(404, response.status_code)
+
+    def test_scanpipe_views_pipeline_actions_are_post_forms(self):
+        run = self.project1.add_pipeline("do_nothing")
+
+        response = self.client.get(self.project1.get_absolute_url())
+        execute_url = reverse("project_execute_pipelines", args=[self.project1.slug])
+        expected = f'id="execute-pipelines-form" method="post" action="{execute_url}"'
+        self.assertContains(response, expected)
+        self.assertNotContains(response, f'href="{execute_url}"')
+
+        run_detail_url = reverse("run_detail", args=[run.uuid])
+        delete_url = reverse(
+            "project_delete_pipeline", args=[self.project1.slug, run.uuid]
+        )
+        response = self.client.get(run_detail_url)
+        self.assertContains(response, f'<form method="post" action="{delete_url}"')
+        self.assertContains(response, "csrfmiddlewaretoken")
+        self.assertNotContains(response, f'href="{delete_url}"')
+
+        run.set_task_started(run.pk)
+        stop_url = reverse("project_stop_pipeline", args=[self.project1.slug, run.uuid])
+        with override_settings(SCANPIPE={"ASYNC": True}):
+            response = self.client.get(run_detail_url)
+        self.assertContains(response, f'<form method="post" action="{stop_url}"')
+        self.assertContains(response, "csrfmiddlewaretoken")
+        self.assertNotContains(response, f'href="{stop_url}"')
+
+        with override_settings(SCANPIPE={"ASYNC": False}):
+            response = self.client.get(run_detail_url)
+        self.assertNotContains(response, stop_url)
 
     def test_scanpipe_views_delete_webhook_view(self):
         webhook = self.project1.add_webhook_subscription(target_url="https://localhost")
@@ -1003,6 +1194,30 @@ class ScanPipeViewsTest(TestCase):
         response = self.client.get(url)
         self.assertContains(response, "View pipeline results")
         self.assertContains(response, run.results_url)
+
+    def test_scanpipe_views_webhook_target_url_redacted(self):
+        # Short enough for the credentials and query to fit in the truncated URL.
+        target_urls = [
+            "https://user:PASSWORD@h.io/hook",
+            "https://h.io/?t=QUERYSECRET",
+        ]
+        run = self.project1.add_pipeline("do_nothing")
+        for target_url in target_urls:
+            webhook = self.project1.add_webhook_subscription(target_url=target_url)
+            WebhookDelivery.objects.create(
+                project=self.project1,
+                webhook_subscription=webhook,
+                run=run,
+                target_url=target_url,
+            )
+
+        settings_url = reverse("project_settings", args=[self.project1.slug])
+        run_detail_url = reverse("run_detail", args=[run.uuid])
+        for url in [settings_url, run_detail_url]:
+            response = self.client.get(url)
+            self.assertContains(response, "https://h.io", count=len(target_urls))
+            self.assertNotContains(response, "PASSWORD")
+            self.assertNotContains(response, "QUERYSECRET")
 
     def test_scanpipe_views_project_run_step_selection_view(self):
         run = self.project1.add_pipeline("do_nothing")
@@ -1103,6 +1318,24 @@ class ScanPipeViewsTest(TestCase):
         self.assertContains(response, "?programming_language=C%23")
         self.assertNotContains(response, "?programming_language=C#")
 
+    def test_scanpipe_views_codebase_resource_raw_view_symlink(self):
+        codebase_path = self.project1.codebase_path
+        (codebase_path / "file.txt").write_text("content")
+        (codebase_path / "inside_link").symlink_to(codebase_path / "file.txt")
+        (codebase_path / "outside_link").symlink_to(Path(__file__))
+        inside_link = self.project1.codebaseresources.create(
+            path="inside_link", type=CodebaseResource.Type.SYMLINK
+        )
+        outside_link = self.project1.codebaseresources.create(
+            path="outside_link", type=CodebaseResource.Type.SYMLINK
+        )
+
+        response = self.client.get(inside_link.get_raw_url())
+        self.assertEqual(b"content", b"".join(response.streaming_content))
+
+        response = self.client.get(outside_link.get_raw_url())
+        self.assertEqual(404, response.status_code)
+
     def test_scanpipe_views_codebase_resource_details_view_tab_image(self):
         resource1 = make_resource_file(self.project1, "file1.ext")
         response = self.client.get(resource1.get_absolute_url())
@@ -1194,6 +1427,58 @@ class ScanPipeViewsTest(TestCase):
         }
         response = self.client.get(url, data=data)
         self.assertContains(response, '<table class="diff"')
+
+    def test_scanpipe_views_codebase_relation_diff_view_bounded_work(self):
+        url = reverse("resource_diff", args=[self.project1.slug])
+        from_lines = [f"from line {index}" for index in range(600)]
+        to_lines = [f"to line {index}" for index in range(600)]
+        (self.project1.codebase_path / "from.txt").write_text("\n".join(from_lines))
+        (self.project1.codebase_path / "to.txt").write_text("\n".join(to_lines))
+        from_resource = make_resource_file(self.project1, path="from.txt")
+        to_resource = make_resource_file(self.project1, path="to.txt")
+        data = {"from_path": from_resource.path, "to_path": to_resource.path}
+
+        response = self.client.get(url, data=data)
+        expected = "Cannot diff files with that many changed lines"
+        self.assertContains(response, expected, status_code=400)
+
+        with mock.patch("scanpipe.views.RESOURCE_DIFF_MAX_FILE_SIZE", 100):
+            response = self.client.get(url, data=data)
+        expected = "Cannot diff files larger than 100 bytes"
+        self.assertContains(response, expected, status_code=400)
+
+    def test_scanpipe_views_codebase_relation_diff_view_non_utf8_files(self):
+        url = reverse("resource_diff", args=[self.project1.slug])
+        # Latin-1 "\x85" decodes to U+0085, a line break for str.splitlines().
+        header = "Copyright (c) 2009 Jürgen\x85Müller\n"
+        codebase_path = self.project1.codebase_path
+        (codebase_path / "from.txt").write_text(
+            f"{header}version 1\n", encoding="latin-1"
+        )
+        (codebase_path / "to.txt").write_text(
+            f"{header}version 2\n", encoding="latin-1"
+        )
+        make_resource_file(self.project1, path="from.txt")
+        make_resource_file(self.project1, path="to.txt")
+        data = {"from_path": "from.txt", "to_path": "to.txt"}
+
+        response = self.client.get(url, data=data)
+        self.assertContains(
+            response, "Copyright&nbsp;(c)&nbsp;2009&nbsp;Jürgen\x85Müller"
+        )
+        self.assertContains(response, '<span class="diff_chg">1</span>')
+        self.assertContains(response, '<span class="diff_chg">2</span>')
+
+    def test_scanpipe_views_codebase_relation_diff_view_path_traversal(self):
+        url = reverse("resource_diff", args=[self.project1.slug])
+        (self.project1.codebase_path / "a.txt").write_text("content")
+        resource = make_resource_file(self.project1, path="a.txt")
+        outside_path = f"../../../../../../../..{Path(__file__)}"
+        outside_resource = make_resource_file(self.project1, path=outside_path)
+
+        data = {"from_path": resource.path, "to_path": outside_resource.path}
+        response = self.client.get(url, data=data)
+        self.assertEqual(404, response.status_code)
 
     def test_scanpipe_views_codebase_resource_views(self):
         resource1 = make_resource_file(self.project1, "file1.ext")
@@ -1474,11 +1759,154 @@ class ScanPipeViewsTest(TestCase):
         }
         self.assertEqual(expected_tree, response.context["dependency_tree"])
 
-        # Adding a circular reference such as: Project -> A -> B -> C -> B -> C -> ...
+        # A circular reference such as: Project -> A -> B -> C -> B is cut on the
+        # second visit of B.
         make_dependency(project, for_package=c, resolved_to_package=b)
         response = self.client.get(url)
-        self.assertTrue(response.context["recursion_error"])
-        self.assertContains(response, "The dependency tree cannot be rendered")
+        a_node = response.context["dependency_tree"]["children"][0]
+        c_node = a_node["children"][0]["children"][0]
+        self.assertEqual("pkg:type/c", c_node["name"])
+        self.assertEqual(["pkg:type/b"], [node["name"] for node in c_node["children"]])
+        self.assertTrue(c_node["children"][0]["is_repeated"])
+
+    def test_scanpipe_views_project_dependency_tree_isolated_cycle(self):
+        project = make_project(name="project")
+        a = make_package(project, "pkg:type/a")
+        b = make_package(project, "pkg:type/b")
+        # A <-> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=a)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        children = response.context["dependency_tree"]["children"]
+        self.assertEqual(["pkg:type/a"], [node["name"] for node in children])
+        node_b = children[0]["children"][0]
+        self.assertEqual("pkg:type/b", node_b["name"])
+
+    @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
+    def test_scanpipe_views_project_dependency_tree_project_dependencies(
+        self, mock_get_url
+    ):
+        mock_get_url.return_value = "mocked-url"
+        project = Project.objects.create(name="project")
+        package_a = make_package(project, "pkg:type/a")
+        package_b = make_package(project, "pkg:type/b")
+        # Project -> B
+        # Project -> A -> B
+        make_dependency(project, resolved_to_package=package_b, type="type", name="b")
+        make_dependency(project, resolved_to_package=package_a, type="type", name="a")
+        make_dependency(project, for_package=package_a, resolved_to_package=package_b)
+        # Project -> C, unresolved
+        make_dependency(project, type="type", name="c")
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        node_a, node_b, node_c = response.context["dependency_tree"]["children"]
+        self.assertEqual({"name": "pkg:type/c"}, node_c)
+        self.assertEqual("pkg:type/a", node_a["name"])
+        self.assertEqual("mocked-url", node_a["url"])
+        self.assertEqual(["pkg:type/b"], [node["name"] for node in node_a["children"]])
+        self.assertEqual("pkg:type/b", node_b["name"])
+        self.assertTrue(node_b["is_repeated"])
+
+    @mock.patch("scanpipe.models.DiscoveredPackage.get_absolute_url")
+    def test_scanpipe_views_project_dependency_tree_shared_dependencies(
+        self, mock_get_url
+    ):
+        mock_get_url.return_value = "mocked-url"
+        project = Project.objects.create(name="project")
+        # Each package depends on both packages of the next level.
+        level_count = 10
+        levels = [
+            [
+                make_package(project, f"pkg:type/level{level}-{name}")
+                for name in ("a", "b")
+            ]
+            for level in range(level_count)
+        ]
+        for packages, next_level_packages in zip(levels, levels[1:]):
+            for package in packages:
+                for next_level_package in next_level_packages:
+                    make_dependency(
+                        project,
+                        for_package=package,
+                        resolved_to_package=next_level_package,
+                    )
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        dependency_tree = response.context["dependency_tree"]
+
+        def get_nodes(node):
+            for child in node["children"]:
+                yield child
+                yield from get_nodes(child)
+
+        nodes = list(get_nodes(dependency_tree))
+        # Each package is expanded once, instead of once per path to it (2,046 nodes).
+        self.assertEqual(2 + 4 * (level_count - 1), len(nodes))
+        repeated_names = [node["name"] for node in nodes if node.get("is_repeated")]
+        self.assertEqual(2 * (level_count - 1), len(repeated_names))
+
+        level0_a = dependency_tree["children"][0]
+        level0_b = dependency_tree["children"][1]
+        self.assertEqual("pkg:type/level0-a", level0_a["name"])
+        self.assertEqual(2, len(level0_a["children"][0]["children"]))
+        expected_repeated_node = {
+            "name": "pkg:type/level1-a",
+            "url": "mocked-url",
+            "compliance_alert": "",
+            "has_compliance_issue": False,
+            "is_vulnerable": False,
+            "children": [],
+            "is_repeated": True,
+        }
+        self.assertEqual(expected_repeated_node, level0_b["children"][0])
+        self.assertContains(response, "listed above")
+
+    def test_scanpipe_views_project_dependency_tree_deep_dependencies(self):
+        project = make_project()
+        packages = [make_package(project, f"pkg:type/{index}") for index in range(1100)]
+        for package, child in pairwise(packages):
+            make_dependency(project, for_package=package, resolved_to_package=child)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        self.assertContains(self.client.get(url), "pkg:type/1099")
+
+        # Turn the chain into an isolated cycle
+        make_dependency(
+            project, for_package=packages[-1], resolved_to_package=packages[0]
+        )
+        self.assertContains(self.client.get(url), "pkg:type/1099")
+
+    @mock.patch.object(ProjectDependencyTreeView, "max_depth", 2)
+    def test_scanpipe_views_project_dependency_tree_max_depth(self):
+        project = make_project()
+        a, b, c, d, e = (make_package(project, f"pkg:type/{name}") for name in "abcde")
+        # Project -> A -> B -> C
+        # Project -> A -> D
+        # Project -> E -> B
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        make_dependency(project, for_package=b, resolved_to_package=c)
+        make_dependency(project, for_package=a, resolved_to_package=d)
+        make_dependency(project, for_package=e, resolved_to_package=b)
+
+        url = reverse("project_dependency_tree", args=[project.slug])
+        response = self.client.get(url)
+        node_a, node_e = response.context["dependency_tree"]["children"]
+        node_b, node_d = node_a["children"]
+        self.assertTrue(node_b["is_continued"])
+        # No dependencies to continue with
+        self.assertNotIn("is_continued", node_d)
+        # B is cut once, on its first visit
+        self.assertTrue(node_e["children"][0]["is_repeated"])
+        self.assertNotIn("is_continued", node_e["children"][0])
+        (deeper_node,) = response.context["deeper_nodes"]
+        self.assertEqual("pkg:type/b", deeper_node["name"])
+        self.assertEqual("pkg:type/c", deeper_node["children"][0]["name"])
+        self.assertContains(response, "Deeper dependencies")
+        self.assertContains(response, "continued below")
 
     def test_scanpipe_policies_broken_policies_project_details(self):
         broken_policies = self.data / "policies" / "broken_policies.yml"
@@ -1489,6 +1917,23 @@ class ScanPipeViewsTest(TestCase):
         response = self.client.get(url)
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Policies file format error")
+
+    def test_scanpipe_views_invalid_compliance_alert_in_settings(self):
+        policies = (
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error"
+        )
+        project1 = make_project(settings={"policies": policies})
+
+        response = self.client.get(project1.get_absolute_url())
+        self.assertContains(response, "Invalid compliance_alert")
+        self.assertEqual(0, project1.projectmessages.count())
+
+        # The settings page stays available to fix the value.
+        response = self.client.get(reverse("project_settings", args=[project1.slug]))
+        self.assertContains(response, "compliance_alert: Error")
+
+        response = self.client.get(reverse("project_licenses", args=[project1.slug]))
+        self.assertEqual(200, response.status_code)
 
     def test_scanpipe_views_codebase_resource_details_get_matched_snippet_annotations(
         self,
@@ -1513,6 +1958,18 @@ class ScanPipeViewsTest(TestCase):
             }
         ]
         self.assertEqual(expected_results, results)
+
+        # No line_by_pos for a resource outside the codebase.
+        resource2 = make_resource_file(
+            self.project1,
+            "outside.js",
+            extra_data={"matched_snippets": extra_data["matched_snippets"]},
+        )
+        results = CodebaseResourceDetailsView.get_matched_snippet_annotations(resource2)
+        self.assertEqual([], results)
+        resource2.update_extra_data({"line_by_pos": {}})
+        results = CodebaseResourceDetailsView.get_matched_snippet_annotations(resource2)
+        self.assertEqual([], results)
 
     def test_project_packages_export_json(self):
         make_package(self.project1, package_url="pkg:type/a")

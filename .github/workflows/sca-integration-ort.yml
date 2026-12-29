@@ -46,7 +46,7 @@ jobs:
           EOF
 
       - name: Run GitHub Action for ORT
-        uses: oss-review-toolkit/ort-ci-github-action@1805edcf1f4f55f35ae6e4d2d9795ccfb29b6021  # v1.1.0
+        uses: oss-review-toolkit/ort-ci-github-action@086d928d24ef1653dc0777296b312fda5faaaf52  # v1.2.0
         with:
           ort-cli-report-args: "-O CycloneDX=output.file.formats=json -O CycloneDX=schema.version=1.5"
           report-formats: "CycloneDx"
@@ -56,12 +56,15 @@ jobs:
             advisor,
             reporter
 
+      # The action only reads inputs from the workspace, ORT writes its results in $HOME
+      - name: Copy the SBOM to the workspace
+        run: cp "$ORT_RESULTS_PATH/bom.cyclonedx.json" bom.cyclonedx.json
+
       - name: Import SBOM into ScanCode.io
-        uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+        uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
-          inputs-path: "${{ env.ORT_RESULTS_PATH }}/bom.cyclonedx.json"
-          scancodeio-repo-branch: "main"
+          inputs-path: "bom.cyclonedx.json"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash
@@ -85,7 +88,7 @@ jobs:
           EOF
 
       - name: Run GitHub Action for ORT
-        uses: oss-review-toolkit/ort-ci-github-action@1805edcf1f4f55f35ae6e4d2d9795ccfb29b6021  # v1.1.0
+        uses: oss-review-toolkit/ort-ci-github-action@086d928d24ef1653dc0777296b312fda5faaaf52  # v1.2.0
         with:
           ort-cli-report-args: "-O CycloneDX=output.file.formats=json -O CycloneDX=schema.version=1.6"
           report-formats: "CycloneDx"
@@ -95,12 +98,15 @@ jobs:
             advisor,
             reporter
 
+      # The action only reads inputs from the workspace, ORT writes its results in $HOME
+      - name: Copy the SBOM to the workspace
+        run: cp "$ORT_RESULTS_PATH/bom.cyclonedx.json" bom.cyclonedx.json
+
       - name: Import SBOM into ScanCode.io
-        uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+        uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
-          inputs-path: "${{ env.ORT_RESULTS_PATH }}/bom.cyclonedx.json"
-          scancodeio-repo-branch: "main"
+          inputs-path: "bom.cyclonedx.json"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash
@@ -128,7 +134,7 @@ jobs:
           cat $HOME/.ort/ort-results/current-result.json
 
       - name: Run GitHub Action for ORT
-        uses: oss-review-toolkit/ort-ci-github-action@1805edcf1f4f55f35ae6e4d2d9795ccfb29b6021  # v1.1.0
+        uses: oss-review-toolkit/ort-ci-github-action@086d928d24ef1653dc0777296b312fda5faaaf52  # v1.2.0
         with:
           report-formats: "CycloneDx,SpdxDocument"
           run: >
@@ -158,12 +164,11 @@ jobs:
           name: npm-mime-types-2.1.26-ort-sboms
 
       - name: Import SBOM into ScanCode.io
-        uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+        uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
           inputs-path: "bom.cyclonedx.json"
           output-formats: "cyclonedx"
-          scancodeio-repo-branch: "main"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash
@@ -184,12 +189,11 @@ jobs:
          name: npm-mime-types-2.1.26-ort-sboms
 
      - name: Import SBOM into ScanCode.io
-       uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+       uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
        with:
          pipelines: "load_sbom"
          inputs-path: "bom.cyclonedx.xml"
          output-formats: "cyclonedx"
-         scancodeio-repo-branch: "main"
 
      - name: Verify SBOM analysis results in ScanCode.io
        shell: bash
@@ -210,12 +214,11 @@ jobs:
           name: npm-mime-types-2.1.26-ort-sboms
 
       - name: Import SBOM into ScanCode.io
-        uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+        uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
           inputs-path: "bom.spdx.json"
           output-formats: "spdx"
-          scancodeio-repo-branch: "main"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash
@@ -236,12 +239,11 @@ jobs:
           name: npm-mime-types-2.1.26-ort-sboms
 
       - name: Import SBOM into ScanCode.io
-        uses: aboutcode-org/scancode-action@76777db8400d719de67ba3e465c5881037b45cb9  # v0.1
+        uses: aboutcode-org/scancode-action@e834673d293dfe30d5f1d37898d1ae4b9e52af1a  # v1.0.0
         with:
           pipelines: "load_sbom"
           inputs-path: "bom.spdx.yml"
           output-formats: "spdx"
-          scancodeio-repo-branch: "main"
 
       - name: Verify SBOM analysis results in ScanCode.io
         shell: bash

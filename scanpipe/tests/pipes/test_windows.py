@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from pathlib import Path
 
@@ -27,6 +27,9 @@ from django.test import TestCase
 from scanpipe.models import CodebaseResource
 from scanpipe.models import Project
 from scanpipe.pipes import windows
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_directory
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeWindowsPipesTest(TestCase):
@@ -67,6 +70,37 @@ class ScanPipeWindowsPipesTest(TestCase):
         self.assertEqual("ignored-not-interesting", resource2.status)
         self.assertEqual("ignored-not-interesting", resource3.status)
         self.assertEqual("", resource4.status)
+
+    def test_scanpipe_pipes_windows_flag_uninteresting_exact_names(self):
+        project = make_project()
+        uninteresting_paths = [
+            "/Files/Windows/System32/config/SYSTEM",
+            "/Files/Windows/System32/config/SYSTEM.LOG1",
+            "/Files/Users/Default/NTUSER.DAT.LOG2",
+            "/Files/Windows/INF/usb.INF",
+        ]
+        kept_paths = [
+            "/Files/app/filesystem",
+            "/Files/app/module.info",
+            "/Files/app/storage.sqlite",
+        ]
+        for path in uninteresting_paths + kept_paths:
+            make_resource_file(project, path.lstrip("/"), rootfs_path=path)
+
+        windows.flag_uninteresting_windows_codebase_resources(project)
+        resources = project.codebaseresources
+        self.assertQuerySetEqual(
+            uninteresting_paths,
+            resources.status("ignored-not-interesting").values_list(
+                "rootfs_path", flat=True
+            ),
+            ordered=False,
+        )
+        self.assertQuerySetEqual(
+            kept_paths,
+            resources.no_status().values_list("rootfs_path", flat=True),
+            ordered=False,
+        )
 
     def test_scanpipe_pipes_windows_flag_known_software(self):
         p1 = Project.objects.create(name="Analysis")
@@ -259,3 +293,28 @@ class ScanPipeWindowsPipesTest(TestCase):
         self.assertEqual("installed-package", resource4.status)
         self.assertEqual("", resource5.status)
         self.assertEqual("", resource6.status)
+
+    def test_scanpipe_pipes_windows_flag_program_files_common_name_prefix(self):
+        project = make_project()
+        git_directory = make_resource_directory(
+            project, "Program Files/Git", rootfs_path="/Program Files/Git"
+        )
+        git_file = make_resource_file(
+            project,
+            "Program Files/Git/git.exe",
+            rootfs_path="/Program Files/Git/git.exe",
+        )
+        github_file = make_resource_file(
+            project,
+            "Program Files/GitHub CLI/gh.exe",
+            rootfs_path="/Program Files/GitHub CLI/gh.exe",
+        )
+
+        windows.flag_program_files(project)
+        self.assertEqual(2, project.discoveredpackages.count())
+        git_package = project.discoveredpackages.get(name="Git")
+        self.assertQuerySetEqual(
+            [git_directory, git_file], git_package.codebase_resources.all()
+        )
+        github_package = project.discoveredpackages.get(name="GitHub CLI")
+        self.assertQuerySetEqual([github_file], github_package.codebase_resources.all())

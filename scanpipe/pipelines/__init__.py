@@ -126,12 +126,15 @@ class CommonStepsMixin:
         # Reload the project env post-extraction as the scancode-config.yml file
         # may be located in one of the extracted archives.
         self.env = self.project.get_env()
+        self.project.add_ignored_codebase_config_warning()
 
     def download_missing_inputs(self):
         """
         Download any InputSource missing on disk.
         Raise an error if any of the uploaded files is not available or not reachable.
         """
+        from scanpipe.pipes.fetch import remove_url_secrets
+
         error_tracebacks = []
 
         for input_source in self.project.inputsources.all():
@@ -144,13 +147,14 @@ class CommonStepsMixin:
                 error_tracebacks.append((msg, "No traceback available."))
                 continue
 
-            self.log(f"Fetching input from {input_source.download_url}")
+            url_without_secrets = remove_url_secrets(input_source.download_url)
+            self.log(f"Fetching input from {url_without_secrets}")
             try:
                 input_source.fetch()
             except Exception as error:
                 traceback_str = traceback.format_exc()
                 logger.error(traceback_str)
-                self.log(f"{input_source.download_url} could not be fetched.")
+                self.log(f"{url_without_secrets} could not be fetched.")
                 error_tracebacks.append((str(error), traceback_str))
 
         if error_tracebacks:
@@ -189,6 +193,7 @@ class ProjectPipeline(CommonStepsMixin, BasePipeline):
         """Add the ``download_inputs`` step as an initial step if enabled."""
         if cls.download_inputs:
             return (cls.download_missing_inputs,)
+        return ()
 
     @classmethod
     def get_availability(cls):
@@ -198,12 +203,12 @@ class ProjectPipeline(CommonStepsMixin, BasePipeline):
         Override in subclasses to implement dynamic availability checks,
         such as verifying that a required external service is configured.
         """
-        return None
 
     @classmethod
     def get_info(cls, as_html=False):
         """Add the option to render the values as HTML."""
         info = super().get_info()
+        info["is_addon"] = cls.is_addon
 
         unavailable_reason = cls.get_availability()
         info["is_available"] = unavailable_reason is None

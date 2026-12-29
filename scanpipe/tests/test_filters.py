@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import uuid
 
@@ -168,6 +168,17 @@ class ScanPipeFilterTest(TestCase):
         filterset = ResourceFilterSet(data=data)
         self.assertEqual([resource2], list(filterset.qs))
 
+    def test_scanpipe_filters_resource_filterset_dropdown_escapes_labels(self):
+        script_tag = "<script>alert(1)</script>"
+        CodebaseResource.objects.create(
+            project=self.project1, path="file.txt", tag=script_tag
+        )
+
+        filterset = ResourceFilterSet(queryset=self.project1.codebaseresources.all())
+        rendered_widget = str(filterset.form["tag"])
+        self.assertNotIn(script_tag, rendered_widget)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", rendered_widget)
+
     def test_scanpipe_filters_params_for_search(self):
         data = {
             "status": "succeed",
@@ -296,6 +307,18 @@ class ScanPipeFilterTest(TestCase):
                 "(AND: ('name__icontains', 'default_value'), "
                 "('name__icontains', 'LICENSE'))"
             ),
+            "name:LICENSE default_value": (
+                "(AND: ('name__icontains', 'default_value'), "
+                "('name__icontains', 'LICENSE'))"
+            ),
+            "-name:LICENSE default_value": (
+                "(AND: ('name__icontains', 'default_value'), "
+                "(NOT (AND: ('name__icontains', 'LICENSE'))))"
+            ),
+            "one name:LICENSE two": (
+                "(AND: (OR: ('name__icontains', 'one'), ('name__icontains', 'two')), "
+                "('name__icontains', 'LICENSE'))"
+            ),
             'name:"name with spaces"': "(AND: ('name__icontains', 'name with spaces'))",
             "name:'name with spaces'": "(AND: ('name__icontains', 'name with spaces'))",
             "-name:LICENSE -name:NOTICE": (
@@ -353,6 +376,14 @@ class ScanPipeFilterTest(TestCase):
         data = {"search": "path^:dir"}
         filterset = ResourceFilterSet(data=data)
         self.assertEqual(2, len(filterset.qs))
+
+        data = {"search": "path^:dir readme"}
+        filterset = ResourceFilterSet(data=data)
+        self.assertEqual([resource1], list(filterset.qs))
+
+        data = {"search": "-extension:.zip dir"}
+        filterset = ResourceFilterSet(data=data)
+        self.assertEqual([resource1], list(filterset.qs))
 
         data = {"search": "'"}  # No closing quotation
         filterset = ResourceFilterSet(data=data)

@@ -176,7 +176,9 @@ class ProjectForm(InputsBaseForm, PipelineBaseForm, forms.ModelForm):
         name_field.help_text = "The unique name of your project."
 
         # Do not include "add-on" pipelines in the context of the create Project form
-        pipeline_choices = scanpipe_app.get_pipeline_choices(include_addon=False)
+        pipeline_choices = scanpipe_app.get_pipeline_choices(
+            include_addon=False, include_unavailable=False
+        )
         self.fields["pipeline"].choices = pipeline_choices
 
     def clean_name(self):
@@ -201,6 +203,11 @@ class AddPipelineForm(PipelineBaseForm):
         widget=forms.RadioSelect(),
         required=True,
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        pipeline_choices = scanpipe_app.get_pipeline_choices(include_unavailable=False)
+        self.fields["pipeline"].choices = pipeline_choices
 
     def save(self, project):
         self.handle_pipeline(project)
@@ -545,7 +552,7 @@ class ProjectSettingsForm(forms.ModelForm):
             "Customize the attribution template to personalize the generated "
             "attribution for your needs."
             "\nThe default template can be found at "
-            "https://raw.githubusercontent.com/nexB/scancode.io/main/scanpipe/"
+            "https://raw.githubusercontent.com/aboutcode-org/scancode.io/main/scanpipe/"
             "templates/scanpipe/attribution.html"
             "\nFeel free to modify its content according to your preferences and paste "
             "the entire HTML code into this field."
@@ -731,6 +738,11 @@ class WebhookSubscriptionForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         target_url_field = self.fields["target_url"]
         target_url_field.widget.attrs["class"] = "input"
+
+    def clean_target_url(self):
+        target_url = self.cleaned_data["target_url"]
+        fetch.validate_safe_url(target_url)
+        return target_url
 
     def save(self, project):
         return project.add_webhook_subscription(**self.cleaned_data)

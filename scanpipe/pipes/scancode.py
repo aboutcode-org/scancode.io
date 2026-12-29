@@ -38,6 +38,7 @@ from django.db.models import Q
 from commoncode import fileutils
 from commoncode.resource import VirtualCodebase
 from extractcode import api as extractcode_api
+from licensedcode.cache import populate_cache
 from licensedcode.detection import DetectionCategory
 from licensedcode.detection import FileRegion
 from licensedcode.detection import LicenseDetectionFromResult
@@ -206,6 +207,29 @@ def get_resource_info(location):
     return file_info
 
 
+def get_resource_info_or_empty(location):
+    """Return the resource info of the `location`, empty when it cannot be read."""
+    try:
+        return get_resource_info(location)
+    except OSError:
+        return {}
+
+
+def get_resources_info(locations):
+    """
+    Yield the resource info of each of the `locations`, in the same order.
+
+    Multiprocessing is controlled through the SCANCODEIO_PROCESSES setting.
+    """
+    max_workers = get_max_workers(keep_available=1)
+    if max_workers <= 1:
+        yield from map(get_resource_info_or_empty, locations)
+        return
+
+    with futures.ProcessPoolExecutor(max_workers) as executor:
+        yield from executor.map(get_resource_info_or_empty, locations, chunksize=64)
+
+
 def _scan_resource(
     location,
     scanners,
@@ -273,12 +297,17 @@ def scan_for_package_data(
     return _scan_resource(location, scanners, with_threading=with_threading)
 
 
-def save_scan_file_results(codebase_resource, scan_results, scan_errors):
+def save_scan_file_results(
+    codebase_resource, scan_results, scan_errors, scan_status=None
+):
     """
     Save the resource scan file results in the database.
     Create project errors if any occurred during the scan.
+
+    If `scan_status` flag is set, then the scanned `codebase_resource` will have
+    a status of `scan_status`, rather than the default flag.SCANNED.
     """
-    status = flag.SCANNED
+    status = scan_status or flag.SCANNED
 
     if scan_errors:
         codebase_resource.add_errors(scan_errors)
@@ -301,6 +330,19 @@ def save_scan_package_results(codebase_resource, scan_results, scan_errors):
     if scan_errors:
         codebase_resource.add_errors(scan_errors)
         codebase_resource.update(status=flag.SCANNED_WITH_ERROR)
+
+
+def get_resources_in_codebase(resources):
+    """
+    Yield the ``resources`` located in the codebase, with their symlinks resolved,
+    and flag the others as ignored: a ".." path or a codebase symlink, from an
+    imported inventory or a cloned Git repository, can target any file of the server.
+    """
+    for resource in resources:
+        if not resource.is_in_codebase:
+            resource.update(status=flag.IGNORED_OUTSIDE_CODEBASE)
+            continue
+        yield resource
 
 
 def scan_resources(
@@ -343,7 +385,13 @@ def scan_resources(
 
     resource_count = scan_resource_qs.count()
     logger.info(f"Scan {resource_count} codebase resources with {scan_func.__name__}")
-    resource_iterator = scan_resource_qs.iterator(chunk_size=2000)
+
+    if not resource_count:
+        return
+
+    resource_iterator = get_resources_in_codebase(
+        scan_resource_qs.iterator(chunk_size=2000)
+    )
     progress = LoopProgress(resource_count, logger=progress_logger)
     max_workers = get_max_workers(keep_available=1)
 
@@ -358,7 +406,14 @@ def scan_resources(
             save_func(resource, scan_results, scan_errors)
         return
 
-    logger.info(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
+    logger.debug(f"Starting ProcessPoolExecutor with {max_workers} max_workers")
+
+    package_only = scan_func_kwargs.get("package_only", False)
+    uses_license_index = scan_func in [scan_file, scan_for_package_data]
+    if uses_license_index and not package_only:
+        # Loaded once before forking, the workers share it instead of each loading
+        # its own copy.
+        populate_cache()
 
     with futures.ProcessPoolExecutor(max_workers) as executor:
         future_to_resource = {
@@ -386,13 +441,16 @@ def scan_resources(
             save_func(resource, scan_results, scan_errors)
 
 
-def scan_for_files(project, resource_qs=None, progress_logger=None):
+def scan_for_files(project, resource_qs=None, progress_logger=None, scan_status=None):
     """
     Run a license, copyright, email, and url scan on files without a status for
     a `project`.
 
     Multiprocessing is enabled by default on this pipe, the number of processes can be
     controlled through the SCANCODEIO_PROCESSES setting.
+
+    If `scan_status` flag is set, then the codebase resources of `resource_qs`
+    will have a status of `scan_status` rather than flag.SCANNED.
     """
     # Checking for None to make the distinction with an empty resource_qs queryset
     if resource_qs is None:
@@ -407,7 +465,7 @@ def scan_for_files(project, resource_qs=None, progress_logger=None):
     scan_resources(
         resource_qs=resource_qs,
         scan_func=scan_file,
-        save_func=save_scan_file_results,
+        save_func=partial(save_scan_file_results, scan_status=scan_status),
         progress_logger=progress_logger,
         file_size_limit=file_size_limit,
     )
@@ -465,18 +523,18 @@ def add_resource_to_package(package_uid, resource, project):
     """
     Relate a DiscoveredPackage to `resource` from `project` using `package_uid`.
 
+    Skip resources flagged as ``ignored-pattern``.
     Add a ProjectMessage when the DiscoveredPackage could not be fetched using the
     provided `package_uid`.
     """
     if not package_uid:
         return
 
-    resource_package = resource.discovered_packages.filter(package_uid=package_uid)
-    if resource_package.exists():
+    if resource.status == flag.IGNORED_PATTERN:
         return
 
     try:
-        package = project.discoveredpackages.get(package_uid=package_uid)
+        package = project.discoveredpackages.only("pk").get(package_uid=package_uid)
     except ObjectDoesNotExist as error:
         details = {"package_uid": str(package_uid)}
         project.add_error(
@@ -493,10 +551,10 @@ def collect_and_create_license_detections(project):
     license detections present in the CodebaseResources and
     DiscoveredPackages of `project`.
     """
-    logger.info(f"Project {project} collect_license_detections:")
+    logger.debug(f"Project {project} collect_license_detections:")
 
     for resource in project.codebaseresources.has_license_detections():
-        logger.info(f"  Processing: {resource.path} for licenses")
+        logger.debug(f"  Processing: {resource.path} for licenses")
 
         for detection_data in resource.license_detections:
             pipes.update_or_create_license_detection(
@@ -583,7 +641,7 @@ def assemble_packages(project, progress_logger):
     from the parsed package data present in the CodebaseResources of `project`,
     using the respective package handlers for each package manifest type.
     """
-    logger.info(f"Project {project} assemble_packages:")
+    logger.debug(f"Project {project} assemble_packages:")
     processed_paths = set()
 
     resources_with_package = project.codebaseresources.has_package_data()
@@ -603,14 +661,14 @@ def assemble_package(resource, project, processed_paths):
     Process a single resource to assemble packages, dependencies, and related codebase
     resources.
     """
-    logger.info(f"  Processing: {resource.path}")
+    logger.debug(f"  Processing: {resource.path}")
 
     for mapping in resource.package_data:
         package_data = packagedcode_models.PackageData.from_dict(mapping=mapping)
-        logger.info(f"  Package data: {package_data.purl}")
+        logger.debug(f"  Package data: {package_data.purl}")
 
         handler = get_package_handler(package_data)
-        logger.info(f"  Selected package handler: {handler.__name__}")
+        logger.debug(f"  Selected package handler: {handler.__name__}")
 
         extracted_items = handler.assemble(
             package_data=package_data,
@@ -620,7 +678,7 @@ def assemble_package(resource, project, processed_paths):
         )
 
         for item in extracted_items:
-            logger.info(f"    Processing item: {item}")
+            logger.debug(f"    Processing item: {item}")
             if isinstance(item, packagedcode_models.Package):
                 pipes.update_or_create_package(project, item.to_dict())
             elif isinstance(item, packagedcode_models.Dependency):
@@ -639,10 +697,10 @@ def process_package_data(project, static_resolve=False):
     Here package assembly though package handlers are not performed, instead
     package/dependency objects are created directly from package data.
     """
-    logger.info(f"Project {project} process_package_data:")
+    logger.debug(f"Project {project} process_package_data:")
 
     for resource in project.codebaseresources.has_package_data():
-        logger.info(f"  Processing: {resource.path}")
+        logger.debug(f"  Processing: {resource.path}")
         for package_mapping in resource.package_data:
             create_packages_and_dependencies_from_mapping(
                 project=project,
@@ -676,7 +734,7 @@ def create_packages_and_dependencies_from_mapping(
     if not pd.can_assemble:
         return
 
-    logger.info(f"  Package data: {pd.purl}")
+    logger.debug(f"  Package data: {pd.purl}")
 
     package_data = pd.to_dict()
     dependencies = package_data.pop("dependencies")
@@ -715,7 +773,7 @@ def resolve_dependencies(project):
     Match and merge resolved dependencies to create a dependency graph of
     direct dependency relations between resolved packages.
     """
-    logger.info(f"Project {project} resolve_dependencies:")
+    logger.debug(f"Project {project} resolve_dependencies:")
     for resource in project.codebaseresources.has_package_data():
         for package_mapping in resource.package_data:
             create_packages_and_dependencies_from_mapping(
@@ -1002,6 +1060,24 @@ def create_codebase_resources(project, scanned_codebase):
         create_codebase_resource(project, scanned_resource)
 
 
+def get_parent_segment_path(scanned_codebase):
+    """
+    Return the longest resource path of the ``scanned_codebase`` with a ".."
+    segment, or an empty string. The original scan entry is not kept: its path is
+    split in a tree of ".." directories, and the longest path is the closest to it.
+    """
+    resource_paths = (
+        scanned_resource.get_path(strip_root=True)
+        for scanned_resource in scanned_codebase.walk(skip_root=True)
+    )
+    parent_segment_paths = [
+        resource_path
+        for resource_path in resource_paths
+        if CodebaseResource.has_parent_segment(resource_path)
+    ]
+    return max(parent_segment_paths, key=len, default="")
+
+
 def create_discovered_packages(project, scanned_codebase):
     """
     Save the packages of a ScanCode `scanned_codebase` scancode.resource.Codebase
@@ -1107,10 +1183,17 @@ def check_license_detection_for_issues(discovered_license):
 def set_codebase_resource_for_package(codebase_resource, discovered_package):
     """
     Assign the `discovered_package` to the `codebase_resource` and set its
-    status to "application-package".
+    status to "application-package", unless an earlier step, such as the
+    deploy-to-develop mapping, already set a status.
+
+    Skip resources flagged as ``ignored-pattern``.
     """
+    if codebase_resource.status == flag.IGNORED_PATTERN:
+        return
+
     codebase_resource.add_package(discovered_package)
-    codebase_resource.update(status=flag.APPLICATION_PACKAGE)
+    if not codebase_resource.status:
+        codebase_resource.update(status=flag.APPLICATION_PACKAGE)
 
 
 def get_detection_data(detection_entry):
@@ -1182,7 +1265,10 @@ def make_results_summary(project, scan_results_location):
 
     for resource in key_files_qs:
         resource_data = CodebaseResourceSerializer(resource).data
-        resource_data["content"] = resource.file_content
+        try:
+            resource_data["content"] = resource.file_content
+        except OSError:
+            continue
         key_files.append(resource_data)
 
     summary["key_files"] = key_files

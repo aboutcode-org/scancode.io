@@ -20,11 +20,13 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
-# ===================================================================
-# Stage 1: Build stage
-# ===================================================================
+# ======================================================================================
+# Stage app-core: app code and Python dependencies
+# ======================================================================================
 
-FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
+# uv image, pinned by digest, with the uv version of pyproject.toml
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.14.0-python3.14-trixie-slim@sha256:e77ac878fd4efce2e1def4c187ce5c96b81ad57ef7a744adb29e668650479e02
+FROM ${UV_IMAGE} AS app-core
 
 # Compile bytecode for faster startup
 ENV UV_COMPILE_BYTECODE=1
@@ -52,20 +54,35 @@ COPY . $APP_DIR
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen
 
-# ===================================================================
-# Stage 1.5: Build stage for full image
-# ===================================================================
+# ======================================================================================
+# Stage app-full: app-core with the android_analysis extra
+# ======================================================================================
 
-FROM builder AS builder-full
+FROM app-core AS app-full
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --extra android_analysis
 
-# ===================================================================
-# Stage 2: Production stage (core)
-# ===================================================================
+# ======================================================================================
+# Stage jadx: jadx, independent of the app code to stay cached
+# ======================================================================================
 
-FROM python:3.13-slim-bookworm AS core
+FROM python:3.14-slim-trixie AS jadx
+
+ARG JADX_VERSION=1.5.6
+ARG JADX_SHA256=545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974
+ADD --checksum=sha256:${JADX_SHA256} \
+    https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip \
+    /tmp/jadx.zip
+# zipfile does not keep the executable permission
+RUN python3 -m zipfile --extract /tmp/jadx.zip /opt/jadx \
+ && chmod +x /opt/jadx/bin/jadx
+
+# ======================================================================================
+# Stage base: runtime system packages and app user, shared by core and full
+# ======================================================================================
+
+FROM python:3.14-slim-trixie AS base
 
 LABEL org.opencontainers.image.source="https://github.com/aboutcode-org/scancode.io"
 LABEL org.opencontainers.image.description="ScanCode.io"
@@ -85,6 +102,10 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 # Add the app dir in the Python path for entry points availability
 ENV PYTHONPATH=$APP_DIR
+# Use the libmagic bundled with typecode: two libmagic providers are installed, and
+# the one used otherwise depends on the order the packages are discovered in.
+ENV TYPECODE_LIBMAGIC_PATH=$APP_DIR/.venv/lib/python3.14/site-packages/typecode_libmagic/lib/libmagic.so
+ENV TYPECODE_LIBMAGIC_DB_PATH=$APP_DIR/.venv/lib/python3.14/site-packages/typecode_libmagic/data/magic.mgc
 
 # OS requirements as per
 # https://scancode-toolkit.readthedocs.io/en/stable/getting-started/installation/index.html#installation-prerequisites
@@ -101,9 +122,9 @@ RUN apt-get update \
        libgcrypt20 \
        libpopt0 \
        libzstd1 \
-       libgpgme11 \
+       libgpgme11t64 \
        libdevmapper1.02.1 \
-       libmagic1 \
+       libmagic1t64 \
        docker.io \
        git \
        wait-for-it \
@@ -114,13 +135,10 @@ RUN apt-get update \
 
 # Create the APP_USER group, user, and directory with specific UID and GID
 RUN groupadd --gid $APP_GID --system $APP_USER \
- && useradd --uid $APP_UID --gid $APP_GID --home-dir $APP_DIR --system --create-home $APP_USER \
+ && useradd --uid $APP_UID --gid $APP_GID --home-dir $APP_DIR --system --create-home --key HOME_MODE=0755 $APP_USER \
  && chown $APP_USER:$APP_USER $APP_DIR \
  && mkdir -p /var/$APP_NAME \
  && chown $APP_USER:$APP_USER /var/$APP_NAME
-
-# Copy the application from the builder
-COPY --from=builder --chown=$APP_USER:$APP_USER $APP_DIR $APP_DIR
 
 # Place executables in the environment at the front of the path
 ENV PATH="$APP_DIR/.venv/bin:$PATH"
@@ -132,27 +150,44 @@ USER $APP_USER
 # Create static/ and workspace/ directories
 RUN mkdir -p /var/$APP_NAME/static/ /var/$APP_NAME/workspace/
 
-# ===================================================================
-# Stage 3: Full image (with VM inspection and Android inspector)
-# ===================================================================
+# ======================================================================================
+# Stage core: runtime image
+# ======================================================================================
 
-FROM core AS full
+FROM base AS core
 
-COPY --from=builder-full --chown=$APP_USER:$APP_USER $APP_DIR $APP_DIR
+# Copy the application from app-core
+COPY --from=app-core --chown=$APP_USER:$APP_USER $APP_DIR $APP_DIR
+
+# ======================================================================================
+# Stage full: core with VM inspection, Nix, and Android analysis tools
+# ======================================================================================
+
+FROM base AS full
 
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
        libguestfs-tools \
        linux-image-amd64 \
-       openjdk-17-jre-headless \
+       openjdk-21-jre-headless \
+       nix-bin \
+       zstd \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-RUN python3 -c "import urllib.request, zipfile, io; \
-    zipfile.ZipFile(io.BytesIO(urllib.request.urlopen( \
-    'https://github.com/skylot/jadx/releases/download/v1.5.0/jadx-1.5.0.zip' \
-    ).read())).extractall('/usr/')" \
- && chmod +x /usr/bin/jadx
+# Single-user Nix for the "scan_nix_package" pipeline: the store is owned by the
+# app user, and the build sandbox is not available in an unprivileged container.
+RUN mkdir --parents /nix/store /nix/var/nix /etc/nix \
+ && chown --recursive $APP_USER:$APP_USER /nix \
+ && printf 'sandbox = false\nbuild-users-group =\n' > /etc/nix/nix.conf
+
+# jadx (runs on the OpenJDK above) decompiles the Android .dex files into Java
+# sources for the "android_d2d" pipeline provided by android-inspector.
+COPY --from=jadx /opt/jadx/ /usr/
 
 USER $APP_USER
+
+# Copied last, so a code change does not invalidate the system packages layers above.
+# Starting from base instead of core keeps a single copy of the application.
+COPY --from=app-full --chown=$APP_USER:$APP_USER $APP_DIR $APP_DIR

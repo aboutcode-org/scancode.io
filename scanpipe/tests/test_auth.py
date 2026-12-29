@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import uuid
 
@@ -31,6 +31,8 @@ from django.test import override_settings
 from django.urls import reverse
 
 from scancodeio.auth import is_authenticated_when_required
+from scanpipe.templatetags.scanpipe_tags import scancode_toolkit_version_tag
+from scanpipe.templatetags.scanpipe_tags import scancodeio_version_tag
 
 User = get_user_model()
 
@@ -100,6 +102,23 @@ class ScanCodeIOAuthTest(TestCase):
         self.assertContains(response, profile_url)
         self.assertContains(response, "Profile settings")
 
+    def test_scancodeio_auth_navbar_header_versions_hidden_from_anonymous(self):
+        versions = [scancodeio_version_tag(), scancode_toolkit_version_tag()]
+
+        response = self.client.get(login_url)
+        for version in versions:
+            self.assertNotContains(response, version)
+
+        with override_settings(SCANCODEIO_REQUIRE_AUTHENTICATION=False):
+            response = self.client.get(login_url)
+        for version in versions:
+            self.assertContains(response, version)
+
+        self.client.login(username=self.basic_user.username, password=TEST_PASSWORD)
+        response = self.client.get(project_list_url)
+        for version in versions:
+            self.assertContains(response, version)
+
     def test_scancodeio_auth_logout_view(self):
         response = self.client.get(logout_url)
         self.assertEqual(405, response.status_code)
@@ -149,9 +168,6 @@ class ScanCodeIOAuthTest(TestCase):
             ("project_results", [a_uuid, a_string]),
             ("resource_raw", [a_uuid, a_int]),
             ("resource_detail", [a_uuid, a_int]),
-            ("project_execute_pipelines", [a_uuid]),
-            ("project_stop_pipeline", [a_uuid, a_uuid]),
-            ("project_delete_pipeline", [a_uuid, a_uuid]),
             ("run_detail", [a_uuid]),
             ("run_status", [a_uuid]),
             ("license_list", None),
@@ -161,6 +177,17 @@ class ScanCodeIOAuthTest(TestCase):
         for viewname, args in views:
             url = reverse(viewname, args=args)
             response = self.client.get(url)
+            self.assertEqual(302, response.status_code, msg=viewname)
+
+        post_only_views = [
+            ("project_execute_pipelines", [a_uuid]),
+            ("project_stop_pipeline", [a_uuid, a_uuid]),
+            ("project_delete_pipeline", [a_uuid, a_uuid]),
+        ]
+
+        for viewname, args in post_only_views:
+            url = reverse(viewname, args=args)
+            response = self.client.post(url)
             self.assertEqual(302, response.status_code, msg=viewname)
 
     def test_scancodeio_auth_api_required_authentication(self):

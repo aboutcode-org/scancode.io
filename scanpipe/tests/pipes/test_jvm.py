@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,7 +18,7 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 from pathlib import Path
 from unittest import TestCase
@@ -78,6 +78,11 @@ class ScanPipeJvmTest(TestCase):
         input_location = self.data / "jvm" / "common.java"
         package = jvm.JavaLanguage.get_source_package(str(input_location))
         self.assertEqual({"java_package": "org.apache.logging.log4j.core"}, package)
+
+    def test_scanpipe_pipes_jvm_get_java_package_not_utf8(self):
+        input_location = self.data / "jvm" / "latin1-header.java"
+        package = jvm.JavaLanguage.get_source_package(input_location)
+        self.assertEqual({"java_package": "org.example.latin1"}, package)
 
     def test_scanpipe_pipes_jvm_get_java_package_too_far_down(self):
         input_location = self.data / "jvm" / "no-package.java"
@@ -208,3 +213,42 @@ class ScanPipeJvmKotlinTest(TestCase):
     def test_scanpipe_pipes_jvm_get_fully_qualified_kotlin_path(self):
         fqjp = jvm.get_fully_qualified_path("org.common", "Bar.kt")
         self.assertEqual("org/common/Bar.kt", fqjp)
+
+
+class ScanPipeJvmSourceFileAttributeTest(TestCase):
+    data = Path(__file__).parent.parent / "data"
+
+    def test_scanpipe_pipes_jvm_read_class_file_source_file_returns_value(self):
+        input_location = self.data / "jvm" / "ClusterShardingQuery.class"
+        self.assertEqual(
+            "ClusterShardingQuery.scala",
+            jvm.read_class_file_source_file(input_location),
+        )
+
+    def test_scanpipe_pipes_jvm_read_class_file_source_file_non_class_file(
+        self,
+    ):
+        input_location = self.data / "jvm" / "common.java"
+        self.assertIsNone(jvm.read_class_file_source_file(input_location))
+
+    def test_scanpipe_pipes_jvm_read_class_file_source_file_no_attribute(self):
+        path = self.data / "jvm" / "NoSourceFile.class"
+        self.assertIsNone(jvm.read_class_file_source_file(path))
+
+    def test_scanpipe_pipes_jvm_read_class_file_source_file_truncated(self):
+        # The Truncated.class is created by
+        # `head -c 20 ClusterShardingQuery.class > Truncated.class`
+        path = self.data / "jvm" / "Truncated.class"
+        self.assertIsNone(jvm.read_class_file_source_file(path))
+
+    def test_scanpipe_pipes_jvm_read_class_file_source_file_with_long_constant(self):
+        # The LongConstant.class is created by the following source
+        # public class LongConstant {static final long VALUE = 1234567890123456789L;}
+        path = self.data / "jvm" / "LongConstant.class"
+        self.assertEqual("LongConstant.java", jvm.read_class_file_source_file(path))
+
+    def test_scanpipe_pipes_jvm_read_class_file_source_file_index_not_utf8(self):
+        # The SourceFileNotUtf8.class is LongConstant.class with its SourceFile
+        # index pointing to the constant pool entry 1, a Methodref.
+        path = self.data / "jvm" / "SourceFileNotUtf8.class"
+        self.assertIsNone(jvm.read_class_file_source_file(path))

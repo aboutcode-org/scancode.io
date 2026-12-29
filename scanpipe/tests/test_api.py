@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,10 +18,11 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
 import io
 import json
+import socket
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -306,6 +307,7 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertEqual(status.HTTP_201_CREATED, response.status_code)
         self.assertEqual(1, len(response.data["runs"]))
         self.assertEqual(data["pipeline"], response.data["runs"][0]["pipeline_name"])
+        self.assertNotIn("can_start", response.data["runs"][0])
         mock_execute_pipeline_task.assert_not_called()
 
         data = {
@@ -577,7 +579,13 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertEqual(["Java", "JavaScript"], runs[0].selected_groups)
         self.assertEqual(["StaticResolver"], runs[1].selected_groups)
 
-    def test_scanpipe_api_project_create_webhooks(self):
+    @staticmethod
+    def make_addrinfo(ip_address):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip_address, 0))]
+
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_api_project_create_webhooks(self, mock_getaddrinfo):
+        mock_getaddrinfo.return_value = self.make_addrinfo("93.184.216.34")
         data = {
             "name": "Project1",
             "webhooks": [
@@ -618,6 +626,35 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertFalse(webhook_subscriptions[1].include_summary)
         self.assertFalse(webhook_subscriptions[1].include_results)
         self.assertFalse(webhook_subscriptions[1].is_active)
+
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_api_project_create_rejects_private_webhooks(
+        self, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("127.0.0.1")
+        data = {
+            "name": "Project1",
+            "webhook_url": "http://localhost:8000/",
+            "webhooks": [{"target_url": "http://localhost:8001/"}],
+        }
+
+        response = self.csrf_client.post(self.project_list_url, data, format="json")
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        expected = (
+            "Enter an http:// or https:// URL whose host resolves to public "
+            "addresses only. Private hosts must be listed in the "
+            "SCANCODEIO_ALLOWED_PRIVATE_HOSTS setting."
+        )
+        self.assertEqual([expected], response.data["webhook_url"])
+        self.assertEqual({0: {"target_url": [expected]}}, response.data["webhooks"])
+        self.assertFalse(Project.objects.filter(name="Project1").exists())
+
+        allowed_hosts = ["localhost:8000", "localhost:8001"]
+        with override_settings(SCANPIPE={"ALLOWED_PRIVATE_HOSTS": allowed_hosts}):
+            response = self.csrf_client.post(self.project_list_url, data, format="json")
+        self.assertEqual(status.HTTP_201_CREATED, response.status_code)
+        project = Project.objects.get(name="Project1")
+        self.assertEqual(2, project.webhooksubscriptions.count())
 
     def test_scanpipe_api_project_results_generator(self):
         results_generator = JSONResultsGenerator(self.project1)
@@ -731,10 +768,15 @@ class ScanPipeAPITest(TransactionTestCase):
             "description",
             "steps",
             "available_groups",
+            "is_addon",
             "is_available",
             "unavailable_reason",
         ]
         self.assertEqual(expected, list(response.data[0].keys()))
+
+        pipelines = {pipeline["name"]: pipeline for pipeline in response.data}
+        self.assertFalse(pipelines["scan_codebase"]["is_addon"])
+        self.assertTrue(pipelines["find_vulnerabilities"]["is_addon"])
 
     def test_scanpipe_api_project_action_report(self):
         url = reverse("project-report")
@@ -1057,6 +1099,39 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertEqual({"status": "Pipeline added."}, response.data)
         mock_execute_pipeline_task.assert_called_once()
 
+    @mock.patch("scanpipe.pipes.nix.get_missing_commands")
+    def test_scanpipe_api_project_create_unavailable_pipeline(
+        self, mock_missing_commands
+    ):
+        mock_missing_commands.return_value = ["nix-build"]
+        data = {"name": "Name", "pipeline": "scan_nix_package"}
+        response = self.csrf_client.post(self.project_list_url, data)
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        expected = {
+            "pipeline": [
+                "scan_nix_package is not available: "
+                "Missing commands: nix-build. Use the full ScanCode.io image."
+            ]
+        }
+        self.assertEqual(expected, response.data)
+        self.assertFalse(Project.objects.filter(name="Name").exists())
+
+    @mock.patch("scanpipe.pipes.nix.get_missing_commands")
+    def test_scanpipe_api_project_action_add_pipeline_unavailable_pipeline(
+        self, mock_missing_commands
+    ):
+        mock_missing_commands.return_value = ["nix-build"]
+        url = reverse("project-add-pipeline", args=[self.project1.uuid])
+        data = {"pipeline": "scan_nix_package"}
+        response = self.csrf_client.post(url, data=data)
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        expected = {
+            "status": "scan_nix_package is not available: "
+            "Missing commands: nix-build. Use the full ScanCode.io image."
+        }
+        self.assertEqual(expected, response.data)
+        self.assertEqual(0, self.project1.runs.count())
+
     @filter_warnings("ignore", category=DeprecationWarning, module="scanpipe")
     def test_scanpipe_api_project_action_add_pipeline_old_name_compatibility(self):
         url = reverse("project-add-pipeline", args=[self.project1.uuid])
@@ -1126,7 +1201,9 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertEqual(expected, response.data.get("status"))
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
 
-    def test_scanpipe_api_project_action_add_webhook(self):
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_api_project_action_add_webhook(self, mock_getaddrinfo):
+        mock_getaddrinfo.return_value = self.make_addrinfo("93.184.216.34")
         url = reverse("project-add-webhook", args=[self.project1.uuid])
 
         # Test missing target_url
@@ -1142,6 +1219,17 @@ class ScanPipeAPITest(TransactionTestCase):
         response = self.csrf_client.post(url, data=data)
         self.assertIn("target_url", response.data)
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+
+        # Test private URL
+        mock_getaddrinfo.return_value = self.make_addrinfo("169.254.169.254")
+        data = {"target_url": "http://169.254.169.254/latest/meta-data/"}
+        response = self.csrf_client.post(url, data=data)
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        self.assertIn(
+            "resolves to public addresses only", str(response.data["target_url"])
+        )
+        self.assertFalse(self.project1.webhooksubscriptions.exists())
+        mock_getaddrinfo.return_value = self.make_addrinfo("93.184.216.34")
 
         # Test valid webhook creation
         data = {
@@ -1178,6 +1266,15 @@ class ScanPipeAPITest(TransactionTestCase):
         self.assertEqual("", response.data["task_output"])
         self.assertIsNone(response.data["execution_time"])
         self.assertEqual(Run.Status.NOT_STARTED, response.data["status"])
+        self.assertEqual("", response.data["current_step"])
+        self.assertTrue(response.data["can_start"])
+
+        run1.set_task_started(run1.pk)
+        run1.set_current_step("extract_archives")
+        response = self.csrf_client.get(url)
+        self.assertEqual(Run.Status.RUNNING, response.data["status"])
+        self.assertEqual("extract_archives", response.data["current_step"])
+        self.assertFalse(response.data["can_start"])
 
     @mock.patch("scanpipe.models.Run.execute_task_async")
     def test_scanpipe_api_run_action_start_pipeline(self, mock_execute_task):
@@ -1220,12 +1317,21 @@ class ScanPipeAPITest(TransactionTestCase):
 
         run1.set_task_started(run1.pk)
         response = self.csrf_client.post(url)
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        expected = {
+            "status": "A pipeline cannot be stopped when SCANCODEIO_ASYNC is disabled."
+        }
+        self.assertEqual(expected, response.data)
+        run1.refresh_from_db()
+        self.assertEqual(Run.Status.RUNNING, run1.status)
+
+        with override_settings(SCANPIPE={"ASYNC": True}):
+            with mock.patch("scanpipe.models.Run.stop_task") as mock_stop_task:
+                response = self.csrf_client.post(url)
         self.assertEqual(status.HTTP_200_OK, response.status_code)
         expected = {"status": "Pipeline analyze_docker_image stopped."}
         self.assertEqual(expected, response.data)
-
-        run1.refresh_from_db()
-        self.assertTrue(run1.task_stopped)
+        mock_stop_task.assert_called_once()
 
     @override_settings(SCANPIPE={"ASYNC": False})
     def test_scanpipe_api_run_action_delete_pipeline(self):
@@ -1288,11 +1394,28 @@ class ScanPipeAPITest(TransactionTestCase):
 
         response = self.csrf_client.get(download_url)
         self.assertEqual(b"content", response.getvalue())
+        self.assertEqual("sandbox", response.headers["Content-Security-Policy"])
 
         response = self.csrf_client.get(f"http://testserver{url}?filename=NOT_FOUND")
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
         expected = {"status": "Output file NOT_FOUND not found"}
         self.assertEqual(expected, response.data)
+
+    def test_scanpipe_api_project_action_outputs_path_traversal(self):
+        url = reverse("project-outputs", args=[self.project1.uuid])
+        output_file = self.project1.get_output_file_path("scan", "txt")
+        output_file.write_text("content")
+        traversal_filenames = [
+            str(output_file),
+            f"../output/{output_file.name}",
+            "/etc/hostname",
+        ]
+
+        for filename in traversal_filenames:
+            response = self.csrf_client.get(url, {"filename": filename})
+            self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+            expected = {"status": f"Output file {filename} not found"}
+            self.assertEqual(expected, response.data)
 
     def test_scanpipe_api_project_action_compliance(self):
         project = make_project()

@@ -26,13 +26,13 @@ from scanpipe.pipes import d2d_config
 from scanpipe.pipes.maven import check_input_and_return_purl
 from scanpipe.pipes.maven import fetch_and_scan_remote_pom
 from scanpipe.pipes.maven import fetch_inputs
+from scanpipe.pipes.maven import map_shaded_classes_to_maven_packages
 from scanpipe.pipes.maven import update_package_license_from_resource_if_missing
 
 
 class ScanMavenPackage(ScanSinglePackage, DeployToDevelop):
     """
-    Scan a single Maven package and perform a deployment to development
-    relation scan.
+    Scan a single Maven package and perform a deployment to development relation scan.
 
     This pipeline takes a Maven PURL as input, fetches the binary and
     source archives (if they exist), and then performs scans for package
@@ -58,6 +58,7 @@ class ScanMavenPackage(ScanSinglePackage, DeployToDevelop):
             cls.run_scan,
             cls.fetch_and_scan_remote_pom,
             cls.load_inventory_from_toolkit_scan,
+            cls.map_shaded_classes_to_maven_packages,
             cls.update_package_license_from_resource_if_missing,
             cls.make_summary_from_scan_results,
         )
@@ -68,7 +69,7 @@ class ScanMavenPackage(ScanSinglePackage, DeployToDevelop):
 
     def fetch_inputs(self):
         """Fetch the binary and source of the given PURL."""
-        from_file, to_file = fetch_inputs(self.purl)
+        from_file, to_file = fetch_inputs(self.purl, self.project.tmp_path)
         # The pipeline will call self.extract_inputs_to_codebase_directory()
         # from deploy_to_develop.py, which expects both self.from_files and
         # self.to_files to be of list type.
@@ -165,7 +166,7 @@ class ScanMavenPackage(ScanSinglePackage, DeployToDevelop):
     def fetch_and_scan_remote_pom(self):
         """Fetch and scan remote POM files."""
         scanning_errors = fetch_and_scan_remote_pom(
-            self.purl, self.scan_output_location
+            self.purl, self.scan_output_location, self.project.tmp_path
         )
         for scanning_error in scanning_errors:
             for resource_reference, errors in scanning_error.items():
@@ -176,6 +177,15 @@ class ScanMavenPackage(ScanSinglePackage, DeployToDevelop):
                         "resource_path": resource_reference.removeprefix("codebase/")
                     },
                 )
+
+    def map_shaded_classes_to_maven_packages(self):
+        """Attribute shaded Maven classes to their dependency packages."""
+        if self.d2d_enabled:
+            map_shaded_classes_to_maven_packages(
+                project=self.project,
+                purl=self.purl,
+                logger=self.log,
+            )
 
     def update_package_license_from_resource_if_missing(self):
         """

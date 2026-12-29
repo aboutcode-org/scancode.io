@@ -50,10 +50,15 @@ def report_failure(job, connection, type, value, traceback):
         return
 
     run.set_task_ended(exitcode=1, output=f"value={value} trace={traceback}")
+    run.deliver_project_subscriptions()
 
 
-def execute_pipeline_task(run_pk):
-    info(f"Enter `execute_pipeline_task` Run.pk={run_pk}", run_pk)
+def execute_pipeline_task(run_pk, start_next_run=True):
+    """
+    Execute the pipeline of the ``run_pk`` Run, then start the next Run of the
+    project on success, unless ``start_next_run`` is False.
+    """
+    logger.debug(f"Run[{run_pk}] Enter `execute_pipeline_task`")
 
     run = get_run_instance(run_pk)
     project = run.project
@@ -67,14 +72,15 @@ def execute_pipeline_task(run_pk):
     pipeline = run.make_pipeline_instance()
     exitcode, output = pipeline.execute()
 
-    info("Update Run instance with exitcode, output, and end_date", run_pk)
+    logger.debug(f"Run[{run_pk}] Update with exitcode, output, and end_date")
     run.set_task_ended(exitcode, output)
 
     next_run = project.get_next_run()
-    run.deliver_project_subscriptions(has_next_run=bool(next_run))
+    next_run_starts = bool(next_run) and run.task_succeeded
+    run.deliver_project_subscriptions(has_next_run=next_run_starts)
 
     if run.task_succeeded:
         # We keep the temporary files available for debugging in case of error
         project.clear_tmp_directory()
-        if next_run:
+        if next_run and start_next_run:
             next_run.start()

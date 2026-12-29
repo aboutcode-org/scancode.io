@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,11 +18,13 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import importlib
 import io
 import json
 import shutil
+import socket
 import sys
 import tempfile
 import uuid
@@ -57,22 +59,28 @@ from rq.job import JobStatus
 from scorecode.models import PackageScore
 
 from scancodeio import __version__ as scancodeio_version
+from scanpipe.models import WEBHOOK_RESPONSE_TEXT_MAX_LENGTH
 from scanpipe.models import CodebaseRelation
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredPackage
 from scanpipe.models import DiscoveredPackageScore
+from scanpipe.models import OriginDetermination
+from scanpipe.models import OriginMatch
 from scanpipe.models import Project
 from scanpipe.models import ProjectMessage
 from scanpipe.models import Run
 from scanpipe.models import RunInProgressError
 from scanpipe.models import RunNotAllowedToStart
+from scanpipe.models import RunNotStoppable
 from scanpipe.models import ScorecardCheck
+from scanpipe.models import WebhookDelivery
 from scanpipe.models import WebhookSubscription
 from scanpipe.models import convert_glob_to_django_regex
 from scanpipe.models import get_project_work_directory
 from scanpipe.models import normalize_package_url_data
 from scanpipe.pipes.fetch import Download
+from scanpipe.pipes.fetch import NoCredentialsAuth
 from scanpipe.pipes.input import copy_input
 from scanpipe.settings import scanpipe_settings
 from scanpipe.tests import dependency_data1
@@ -176,6 +184,20 @@ class ScanPipeModelsTest(TestCase):
         resource = CodebaseResource.objects.create(project=self.project1, path="path")
         package = DiscoveredPackage.objects.create(project=self.project1)
         resource.discovered_packages.add(package)
+        OriginMatch.objects.create(
+            project=self.project1,
+            resource=resource,
+            purl="pkg:pypi/six@1.17.0",
+            match_type=OriginMatch.MatchType.FILE,
+            tool="matchcode",
+        )
+        OriginDetermination.objects.create(
+            project=self.project1,
+            resource=resource,
+            purl="pkg:pypi/six@1.17.0",
+            status=OriginDetermination.Status.NEEDS_REVIEW,
+            rule="single-tool",
+        )
 
         delete_log = self.project1.delete_related_objects()
         expected = {
@@ -186,6 +208,8 @@ class ScanPipeModelsTest(TestCase):
             "scanpipe.DiscoveredPackage": 1,
             "scanpipe.DiscoveredPackage_codebase_resources": 1,
             "scanpipe.InputSource": 0,
+            "scanpipe.OriginDetermination": 1,
+            "scanpipe.OriginMatch": 1,
             "scanpipe.ProjectMessage": 0,
             "scanpipe.Run": 1,
             "scanpipe.WebhookDelivery": 0,
@@ -459,7 +483,7 @@ class ScanPipeModelsTest(TestCase):
                 "filename": "notice.NOTICE",
                 "is_uploaded": False,
                 "is_file": True,
-                "size": 1178,
+                "size": 1196,
                 "exists": True,
             },
         ]
@@ -566,7 +590,7 @@ class ScanPipeModelsTest(TestCase):
                 "download_url": "https://example.com/filename.zip",
                 "is_uploaded": False,
                 "tag": "",
-                "size": 1178,
+                "size": 1196,
                 "is_file": True,
                 "exists": True,
             }
@@ -687,12 +711,66 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual(expected, project.vulnerabilities)
         self.assertEqual(4, project.vulnerability_count)
 
+    @override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True})
     def test_scanpipe_project_get_codebase_config_directory(self):
         self.assertIsNone(self.project1.get_codebase_config_directory())
         (self.project1.codebase_path / scanpipe_settings.CONFIG_DIR).mkdir()
         config_directory = str(self.project1.get_codebase_config_directory())
         self.assertTrue(config_directory.endswith("codebase/.scancode"))
 
+    def test_scanpipe_project_codebase_config_not_trusted_by_default(self):
+        (self.project1.codebase_path / scanpipe_settings.CONFIG_DIR).mkdir()
+        dir1_path = self.project1.codebase_path / "dir1"
+        dir1_path.mkdir()
+        (dir1_path / scanpipe_settings.CONFIG_FILE).write_text(
+            "ignored_vulnerabilities:\n  - VCID-1\n"
+        )
+        (dir1_path / "policies.yml").touch()
+
+        self.assertIsNone(self.project1.get_codebase_config_directory())
+        self.assertIsNone(self.project1.get_input_config_file())
+        self.assertIsNone(self.project1.get_input_policies_file())
+        self.assertEqual({}, self.project1.get_env())
+        # The lookups have no side effects.
+        self.assertEqual(0, self.project1.projectmessages.count())
+
+        with override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True}):
+            expected = {"ignored_vulnerabilities": ["VCID-1"]}
+            self.assertEqual(expected, self.project1.get_env())
+
+        config_file = self.project1.input_path / scanpipe_settings.CONFIG_FILE
+        config_file.write_text("product_name: from-input\n")
+        self.assertEqual({"product_name": "from-input"}, self.project1.get_env())
+
+    def test_scanpipe_project_add_ignored_codebase_config_warning(self):
+        self.project1.add_ignored_codebase_config_warning()
+        self.assertEqual(0, self.project1.projectmessages.count())
+
+        (self.project1.codebase_path / scanpipe_settings.CONFIG_DIR).mkdir()
+        dir1_path = self.project1.codebase_path / "dir1"
+        dir1_path.mkdir()
+        (dir1_path / scanpipe_settings.CONFIG_FILE).touch()
+        (dir1_path / "policies.yml").touch()
+
+        with override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True}):
+            self.project1.add_ignored_codebase_config_warning()
+        self.assertEqual(0, self.project1.projectmessages.count())
+
+        self.project1.add_ignored_codebase_config_warning()
+        warning = self.project1.projectmessages.get()
+        self.assertEqual("warning", warning.severity)
+        self.assertIn("SCANCODEIO_TRUST_CODEBASE_CONFIG", warning.description)
+        expected_resources = [
+            "codebase/dir1/scancode-config.yml",
+            "codebase/dir1/policies.yml",
+            "codebase/.scancode",
+        ]
+        self.assertEqual(expected_resources, warning.details["resources"])
+
+        self.project1.add_ignored_codebase_config_warning()
+        self.assertEqual(1, self.project1.projectmessages.count())
+
+    @override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True})
     def test_scanpipe_project_get_input_config_file(self):
         self.assertIsNone(self.project1.get_input_config_file())
 
@@ -732,6 +810,29 @@ class ScanPipeModelsTest(TestCase):
         sub_dir1_config_file.touch()
         # Search for config files *ONLY* in immediate codebase/ subdirectories.
         self.assertIsNone(self.project1.get_input_config_file())
+
+    def test_scanpipe_project_is_in_codebase(self):
+        codebase_path = self.project1.codebase_path
+        (codebase_path / "file.txt").write_text("content")
+        (codebase_path / "outside_link").symlink_to(Path(__file__))
+
+        self.assertTrue(self.project1.is_in_codebase(codebase_path / "file.txt"))
+        self.assertTrue(self.project1.is_in_codebase(codebase_path / "missing.txt"))
+        self.assertFalse(self.project1.is_in_codebase(codebase_path / "outside_link"))
+        self.assertFalse(self.project1.is_in_codebase(codebase_path / ".." / "input"))
+
+    @override_settings(SCANPIPE={"TRUST_CODEBASE_CONFIG": True})
+    def test_scanpipe_project_get_input_config_file_outside_symlink(self):
+        outside_dir = Path(tempfile.mkdtemp())
+        (outside_dir / scanpipe_settings.CONFIG_FILE).touch()
+        (self.project1.codebase_path / "dir_link").symlink_to(outside_dir)
+        file_link_dir = self.project1.codebase_path / "dir1"
+        file_link_dir.mkdir()
+        file_link = file_link_dir / scanpipe_settings.CONFIG_FILE
+        file_link.symlink_to(outside_dir / scanpipe_settings.CONFIG_FILE)
+
+        self.assertIsNone(self.project1.get_input_config_file())
+        self.assertEqual(0, self.project1.projectmessages.count())
 
     def test_scanpipe_project_get_input_policies_file(self):
         self.assertIsNone(self.project1.get_input_policies_file())
@@ -792,6 +893,26 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual(
             expected_index_from_env, self.project1.get_license_policy_index()
         )
+
+    def test_scanpipe_models_license_policies_enabled_invalid_policies(self):
+        policies_file = self.project1.input_path / "policies.yml"
+        policies_file.write_text(
+            "license_policies:\n- license_key: gpl-3.0\n  compliance_alert: Error\n"
+        )
+
+        # The scan results are saved, without a compliance alert.
+        resource = make_resource_file(self.project1, path="file")
+        resource.set_scan_results({"detected_license_expression": "gpl-3.0 AND mit"})
+        resource.refresh_from_db()
+        self.assertEqual("gpl-3.0 AND mit", resource.detected_license_expression)
+        self.assertEqual("", resource.compliance_alert)
+
+        # The error is reported once, also for another instance of the project.
+        project = Project.objects.get(uuid=self.project1.uuid)
+        self.assertFalse(project.license_policies_enabled)
+        message = project.projectmessages.get()
+        self.assertEqual("error", message.severity)
+        self.assertIn("Invalid compliance_alert", message.description)
 
     def test_scanpipe_models_license_policies_enabled(self):
         resource1 = make_resource_file(self.project1, path="example")
@@ -858,7 +979,8 @@ class ScanPipeModelsTest(TestCase):
                 "GHSA-vm8q-m57g-pff3",
             ],
         }
-        self.assertEqual(expected, self.project1.get_env())
+        with self.assertNoLogs("scanpipe.models", level="INFO"):
+            self.assertEqual(expected, self.project1.get_env())
 
         config = {"ignored_patterns": None}
         self.project1.settings = config
@@ -1191,6 +1313,10 @@ class ScanPipeModelsTest(TestCase):
         run1.save()
         self.assertEqual("3745 seconds (1.0 hours)", run1.execution_time_for_display)
 
+        run1.task_end_date = datetime(1984, 10, 11, 22, 10, 10, tzinfo=tz.utc)
+        run1.save()
+        self.assertEqual("129600 seconds (1.5 days)", run1.execution_time_for_display)
+
     def test_scanpipe_run_model_reset_task_values_method(self):
         run1 = self.create_run(
             task_id=uuid.uuid4(),
@@ -1275,12 +1401,44 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual(Run.Status.STOPPED, run1.status)
         self.assertTrue(run1.task_stopped)
 
+    def test_scanpipe_run_model_can_stop_property(self):
+        run1 = self.create_run()
+        with override_settings(SCANPIPE={"ASYNC": True}):
+            self.assertFalse(run1.can_stop)
+            run1.set_task_started(run1.pk)
+            self.assertTrue(run1.can_stop)
+        with override_settings(SCANPIPE={"ASYNC": False}):
+            self.assertFalse(run1.can_stop)
+
     @override_settings(SCANPIPE={"ASYNC": False})
     def test_scanpipe_run_model_stop_task_method(self):
-        run1 = self.create_run()
+        run1 = self.create_run(task_start_date=timezone.now())
+        expected = "A pipeline cannot be stopped when SCANCODEIO_ASYNC is disabled."
+        with self.assertRaisesMessage(RunNotStoppable, expected):
+            run1.stop_task()
+        run1.refresh_from_db()
+        self.assertEqual(Run.Status.RUNNING, run1.status)
+        self.assertEqual("", run1.log)
+
+    @override_settings(SCANPIPE={"ASYNC": False})
+    def test_scanpipe_run_model_delete_running_synchronous_run(self):
+        run1 = self.create_run(task_start_date=timezone.now())
+        expected = "A pipeline cannot be stopped when SCANCODEIO_ASYNC is disabled."
+        with self.assertRaisesMessage(RunNotStoppable, expected):
+            run1.delete()
+        self.assertTrue(Run.objects.filter(pk=run1.pk).exists())
+
+    @override_settings(SCANPIPE={"ASYNC": True})
+    @mock.patch("scanpipe.models.send_stop_job_command")
+    @mock.patch("scanpipe.models.Run.job_status", new_callable=mock.PropertyMock)
+    def test_scanpipe_run_model_stop_task_method_async(
+        self, mock_job_status, mock_send_stop_job_command
+    ):
+        run1 = self.create_run(task_start_date=timezone.now())
+        mock_job_status.return_value = JobStatus.STARTED
         run1.stop_task()
+        mock_send_stop_job_command.assert_called_once()
         self.assertEqual(Run.Status.STOPPED, run1.status)
-        self.assertTrue(run1.task_stopped)
         self.assertIn("Stop task requested", run1.log)
 
     @override_settings(SCANPIPE={"ASYNC": False})
@@ -1662,6 +1820,57 @@ class ScanPipeModelsTest(TestCase):
         resource.update(path="decompose_l_u_8hpp_source.html")
         line_count = len(resource.file_content.split("\n"))
         self.assertEqual(101, line_count)
+
+    def test_scanpipe_codebase_resource_model_long_file_type(self):
+        file_type = "ELF 64-bit LSB shared object, " * 50
+        resource = self.project1.codebaseresources.create(
+            path="lib.so", file_type=file_type
+        )
+        resource.refresh_from_db()
+        self.assertEqual(file_type, resource.file_type)
+
+    def test_scanpipe_codebase_resource_model_has_parent_segment(self):
+        self.assertFalse(CodebaseResource.has_parent_segment("dir/file..txt"))
+        self.assertFalse(CodebaseResource.has_parent_segment("..dir/file"))
+        self.assertTrue(CodebaseResource.has_parent_segment(".."))
+        self.assertTrue(CodebaseResource.has_parent_segment("dir/../../etc/passwd"))
+
+    def test_scanpipe_codebase_resource_model_create_from_data_path_traversal(self):
+        resource_data = {"path": "dir/../../etc/passwd", "type": "file"}
+        resource = CodebaseResource.create_from_data(self.project1, resource_data)
+        self.assertIsNone(resource)
+        self.assertEqual(0, self.project1.codebaseresources.count())
+
+        error = self.project1.projectmessages.get()
+        self.assertEqual("error", error.severity)
+        expected = 'Resource path "dir/../../etc/passwd" contains "..": not imported.'
+        self.assertEqual(expected, error.description)
+        self.assertEqual({"path": "dir/../../etc/passwd"}, error.details)
+
+    def test_scanpipe_codebase_resource_model_is_in_codebase(self):
+        codebase_path = self.project1.codebase_path
+        (codebase_path / "file.txt").write_text("content")
+        (codebase_path / "inside_link").symlink_to(codebase_path / "file.txt")
+        (codebase_path / "outside_link").symlink_to(Path(__file__))
+        (codebase_path / "outside_dir_link").symlink_to(Path(__file__).parent)
+
+        file_resource = make_resource_file(self.project1, path="file.txt")
+        inside_link = self.project1.codebaseresources.create(
+            path="inside_link", type=CodebaseResource.Type.SYMLINK
+        )
+        outside_link = self.project1.codebaseresources.create(
+            path="outside_link", type=CodebaseResource.Type.SYMLINK
+        )
+        file_in_outside_dir_link = make_resource_file(
+            self.project1, path=f"outside_dir_link/{Path(__file__).name}"
+        )
+
+        self.assertTrue(file_resource.is_in_codebase)
+        self.assertTrue(inside_link.is_in_codebase)
+        self.assertFalse(outside_link.is_in_codebase)
+        self.assertFalse(file_in_outside_dir_link.is_in_codebase)
+        self.assertEqual("content\n", file_resource.file_content)
+        self.assertRaises(OSError, getattr, file_in_outside_dir_link, "file_content")
 
     def test_scanpipe_codebase_resource_model_file_content_for_map(self):
         map_file_path = self.data / "d2d-javascript/to/main.js.map"
@@ -2100,6 +2309,16 @@ class ScanPipeModelsTest(TestCase):
         ]
         self.assertEqual(expected, [resource.path for resource in children])
 
+    def test_scanpipe_codebase_resource_children_of_file(self):
+        file = make_resource_file(self.project1, path="file.txt")
+        symlink = make_resource_file(self.project1, path="link")
+        symlink.update(type=CodebaseResource.Type.SYMLINK)
+
+        with self.assertNumQueries(0):
+            self.assertEqual([], list(file.children()))
+            self.assertEqual([], list(file.walk()))
+            self.assertEqual([], list(symlink.children()))
+
     def test_scanpipe_codebase_resource_add_package(self):
         resource = CodebaseResource.objects.create(project=self.project1, path="file")
         package = DiscoveredPackage.create_from_data(self.project1, package_data1)
@@ -2216,6 +2435,44 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual([a_to_b, b_to_c], list(dependency_qs.resolved()))
         self.assertEqual([unresolved_dependency], list(dependency_qs.unresolved()))
 
+        # Project -> C, a project dependency also reached through B
+        make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c")
+        make_dependency(project, resolved_to_package=c, dependency_uid="project_to_c2")
+        direct_packages = project_packages_qs.direct_packages()
+        self.assertEqual([a, c, z], list(direct_packages))
+
+    def test_scanpipe_discovered_package_queryset_root_packages_cycles(self):
+        project = make_project("project")
+        a, b, c, d, e, f, g, h, z = (
+            make_package(project, f"pkg:type/{name}") for name in "abcdefghz"
+        )
+        dependencies = [
+            # B <-> C -> A, A does not lead to the cycle
+            (b, c),
+            (c, b),
+            (c, a),
+            # D -> D
+            (d, d),
+            # Project -> F <-> E, reached from the Project
+            (None, f),
+            (f, e),
+            (e, f),
+            # Z -> G <-> H, reached from a root package
+            (z, g),
+            (g, h),
+            (h, g),
+        ]
+        for parent, child in dependencies:
+            make_dependency(project, for_package=parent, resolved_to_package=child)
+
+        packages_qs = project.discoveredpackages.order_by("name")
+        self.assertEqual([b, d, z], list(packages_qs.root_packages()))
+        self.assertEqual([b, d, f, z], list(packages_qs.direct_packages()))
+
+        # A -> B, A is now part of the cycle
+        make_dependency(project, for_package=a, resolved_to_package=b)
+        self.assertEqual([a, d, z], list(packages_qs.root_packages()))
+
     @skipIf(sys.platform != "linux", "Ordering differs on macOS.")
     def test_scanpipe_codebase_resource_model_walk_method(self):
         fixtures = self.data / "asgiref" / "asgiref-3.3.0_walk_test_fixtures.json"
@@ -2321,8 +2578,16 @@ class ScanPipeModelsTest(TestCase):
         self.assertFalse(webhook.include_results)
         self.assertTrue(webhook.is_active)
 
-    @mock.patch("requests.post")
-    def test_scanpipe_webhook_subscription_model_deliver_method(self, mock_post):
+    @staticmethod
+    def make_addrinfo(ip_address):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip_address, 0))]
+
+    @mock.patch("socket.getaddrinfo")
+    @mock.patch("requests.sessions.Session.request")
+    def test_scanpipe_webhook_subscription_model_deliver_method(
+        self, mock_post, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("93.184.216.34")
         webhook = self.project1.add_webhook_subscription(target_url="https://url")
         run1 = self.create_run()
 
@@ -2331,7 +2596,8 @@ class ScanPipeModelsTest(TestCase):
         self.assertEqual(run1, webhook_delivery.run)
         self.assertEqual("", webhook_delivery.response_text)
         self.assertIsNone(webhook_delivery.response_status_code)
-        self.assertEqual("Error from exception", webhook_delivery.delivery_error)
+        expected = "Delivery to https://url failed: RequestException"
+        self.assertEqual(expected, webhook_delivery.delivery_error)
         self.assertFalse(webhook_delivery.delivered)
         self.assertFalse(webhook_delivery.success)
 
@@ -2355,6 +2621,143 @@ class ScanPipeModelsTest(TestCase):
         self.assertTrue(webhook_delivery.success)
 
         self.assertEqual(3, webhook.deliveries.count())
+        self.assertFalse(mock_post.call_args.kwargs["allow_redirects"])
+
+    @mock.patch("socket.getaddrinfo")
+    @mock.patch("requests.sessions.Session.request")
+    def test_scanpipe_webhook_subscription_model_deliver_rejects_private_target(
+        self, mock_request, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("169.254.169.254")
+        target_url = "http://169.254.169.254/latest/meta-data/"
+        webhook = self.project1.add_webhook_subscription(target_url=target_url)
+        run1 = self.create_run()
+
+        webhook_delivery = webhook.deliver(pipeline_run=run1)
+        expected = "Delivery to http://169.254.169.254 failed: RequestException"
+        self.assertEqual(expected, webhook_delivery.delivery_error)
+        self.assertFalse(webhook_delivery.delivered)
+        mock_request.assert_not_called()
+
+    @mock.patch("urllib3.util.connection.create_connection")
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_webhook_subscription_model_deliver_rejects_changed_dns_answer(
+        self, mock_getaddrinfo, mock_create_connection
+    ):
+        # A public address when the URL is checked, then a private one when the
+        # connection resolves the host again.
+        mock_getaddrinfo.side_effect = [
+            self.make_addrinfo("93.184.216.34"),
+            self.make_addrinfo("127.0.0.1"),
+        ]
+        mock_create_connection.side_effect = OSError("blocked in tests")
+        target_url = "http://rebinding.example/hook"
+        webhook = self.project1.add_webhook_subscription(target_url=target_url)
+        run1 = self.create_run()
+
+        webhook_delivery = webhook.deliver(pipeline_run=run1)
+        expected = "Delivery to http://rebinding.example failed: ConnectionError"
+        self.assertEqual(expected, webhook_delivery.delivery_error)
+        self.assertFalse(webhook_delivery.delivered)
+        mock_create_connection.assert_not_called()
+
+    @mock.patch("urllib3.util.connection.create_connection")
+    @mock.patch("socket.getaddrinfo")
+    def test_scanpipe_webhook_subscription_model_deliver_redacts_secret_url(
+        self, mock_getaddrinfo, mock_create_connection
+    ):
+        target_url = (
+            "https://user:PASSWORD@hooks.slack.com/services/T0/B0/PATHSECRET"
+            "?token=QUERYSECRET"
+        )
+        webhook = self.project1.add_webhook_subscription(target_url=target_url)
+        run1 = self.create_run()
+        secrets = ["PASSWORD", "PATHSECRET", "QUERYSECRET"]
+
+        # A DNS failure makes the URL unsafe, and the connection error message
+        # includes the request path and query.
+        mock_getaddrinfo.side_effect = [
+            socket.gaierror("Temporary failure in name resolution"),
+            self.make_addrinfo("93.184.216.34"),
+            self.make_addrinfo("93.184.216.34"),
+        ]
+        mock_create_connection.side_effect = ConnectionRefusedError("refused")
+        expected_errors = [
+            "Delivery to https://hooks.slack.com failed: RequestException",
+            "Delivery to https://hooks.slack.com failed: ConnectionError",
+        ]
+        for expected_error in expected_errors:
+            with self.assertLogs("scanpipe.models", level="ERROR") as logs:
+                webhook_delivery = webhook.deliver(pipeline_run=run1)
+
+            self.assertEqual(expected_error, webhook_delivery.delivery_error)
+            expected_log = f"ERROR:scanpipe.models:Webhook {webhook.uuid}: "
+            self.assertEqual([expected_log + expected_error], logs.output)
+            for secret in secrets:
+                self.assertNotIn(secret, webhook_delivery.delivery_error)
+                self.assertNotIn(secret, logs.output[0])
+
+        mock_create_connection.assert_called_once()
+
+    def test_scanpipe_webhook_delivery_redact_delivery_errors_migration(self):
+        migration = importlib.import_module(
+            "scanpipe.migrations.0089_redact_webhook_delivery_errors"
+        )
+        target_url = "https://hooks.slack.com/services/T0/B0/PATHSECRET"
+        failed_delivery = WebhookDelivery.objects.create(
+            project=self.project1,
+            target_url=target_url,
+            delivery_error="Max retries exceeded with url: /services/T0/B0/PATHSECRET",
+        )
+        delivered = WebhookDelivery.objects.create(
+            project=self.project1,
+            target_url=target_url,
+            response_status_code=200,
+        )
+
+        migration.redact_delivery_errors(apps, schema_editor=None)
+        failed_delivery.refresh_from_db()
+        delivered.refresh_from_db()
+        expected = "Delivery failed: the error details were removed."
+        self.assertEqual(expected, failed_delivery.delivery_error)
+        self.assertEqual("", delivered.delivery_error)
+
+    @mock.patch("socket.getaddrinfo")
+    @mock.patch("requests.sessions.Session.request")
+    def test_scanpipe_webhook_subscription_model_deliver_bounds_response_text(
+        self, mock_request, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("93.184.216.34")
+        mock_request.return_value = mock.Mock(status_code=200, text="a" * 2000)
+        webhook = self.project1.add_webhook_subscription(target_url="https://url")
+        run1 = self.create_run()
+
+        webhook_delivery = webhook.deliver(pipeline_run=run1)
+        expected = "a" * WEBHOOK_RESPONSE_TEXT_MAX_LENGTH
+        self.assertEqual(expected, webhook_delivery.response_text)
+
+    @mock.patch("socket.getaddrinfo")
+    @mock.patch("requests.sessions.Session.request", autospec=True)
+    def test_scanpipe_webhook_subscription_model_deliver_allowed_private_host(
+        self, mock_request, mock_getaddrinfo
+    ):
+        mock_getaddrinfo.return_value = self.make_addrinfo("10.0.0.5")
+        mock_request.return_value = mock.Mock(status_code=200, text="Ok")
+        target_url = "http://dejacode.internal:8000/hook"
+        webhook = self.project1.add_webhook_subscription(target_url=target_url)
+        run1 = self.create_run()
+
+        scanpipe_settings_override = {
+            "ALLOWED_PRIVATE_HOSTS": ["dejacode.internal:8000"],
+            "FETCH_BASIC_AUTH": {"dejacode.internal:8000": ("user", "password")},
+        }
+        with override_settings(SCANPIPE=scanpipe_settings_override):
+            webhook_delivery = webhook.deliver(pipeline_run=run1)
+
+        self.assertTrue(webhook_delivery.success)
+        # The fetch credentials are not sent to the webhooks.
+        request_session = mock_request.call_args.args[0]
+        self.assertIsInstance(request_session.auth, NoCredentialsAuth)
 
     def test_scanpipe_webhook_subscription_model_get_payload(self):
         webhook = self.project1.add_webhook_subscription(target_url="https://localhost")
@@ -2837,10 +3240,24 @@ class ScanPipeModelsTest(TestCase):
         # fingerprint
         make_resource_directory(self.project1, path="directory3")
 
-        self.assertEqual(3, self.project1.codebaseresources.count())
+        # This should not be returned because its directory fingerprint is empty
+        make_resource_directory(
+            self.project1, path="directory4", extra_data={"directory_content": ""}
+        )
+
+        self.assertEqual(4, self.project1.codebaseresources.count())
         expected = self.project1.codebaseresources.filter(path="directory1")
         results = self.project1.codebaseresources.has_directory_content_fingerprint()
         self.assertQuerySetEqual(expected, results, ordered=False)
+
+    def test_scanpipe_codebase_resource_queryset_without_file_fingerprints(self):
+        make_resource_file(
+            self.project1, path="fingerprinted.js", extra_data={"halo1": "0"}
+        )
+        new_file = make_resource_file(self.project1, path="new.js")
+
+        results = self.project1.codebaseresources.without_file_fingerprints()
+        self.assertQuerySetEqual(results, [new_file])
 
     def test_scanpipe_codebase_resource_queryset_elfs(self):
         project = make_project("Test")
@@ -2887,6 +3304,24 @@ class ScanPipeModelsTest(TestCase):
         paths = [str(resource.path) for resource in project.codebaseresources.elfs()]
         self.assertTrue("e" in paths)
         self.assertTrue("a" in paths)
+
+    def test_scanpipe_codebase_resource_queryset_executable_binaries(self):
+        project = make_project("Test")
+        make_resource_directory(project, "to")
+        make_resource_file(project, "to/a.txt", file_type="ASCII text")
+        make_resource_file(project, "to/elf", file_type="ELF 64-bit LSB executable")
+        make_resource_file(project, "to/a.exe", file_type="PE32+ executable")
+        make_resource_file(project, "to/macho", file_type="Mach-O 64-bit executable")
+        make_resource_file(project, "from/elf", file_type="ELF 64-bit LSB executable")
+
+        to_binaries = project.codebaseresources.filter(
+            path__startswith="to/"
+        ).executable_binaries()
+
+        self.assertEqual(
+            ["to/a.exe", "to/elf", "to/macho"],
+            sorted(to_binaries.values_list("path", flat=True)),
+        )
 
     def test_scanpipe_scorecard_models(self):
         with open(self.data / "scorecode/scorecard_response.json") as file:
@@ -3064,6 +3499,85 @@ class ScanPipeModelsTest(TestCase):
 
         missing = make_resource_file(self.project1, compliance_alert=severities.MISSING)
         self.assertTrue(missing.has_compliance_issue)
+
+    def test_scanpipe_origin_match_queryset_methods(self):
+        resource = make_resource_file(self.project1, path="six.py")
+        directory = make_resource_directory(self.project1, path="vendor")
+        exact_match = OriginMatch.objects.create(
+            project=self.project1,
+            resource=resource,
+            purl="pkg:pypi/six@1.17.0",
+            match_type=OriginMatch.MatchType.FILE,
+            tool="matchcode",
+            similarity=100,
+        )
+        snippet_match = OriginMatch.objects.create(
+            project=self.project1,
+            resource=resource,
+            purl="pkg:pypi/six@1.16.0",
+            match_type=OriginMatch.MatchType.SNIPPET,
+            tool="scanoss",
+            similarity=100,
+        )
+        directory_match = OriginMatch.objects.create(
+            project=self.project1,
+            resource=directory,
+            purl="pkg:npm/ms@2.1.3",
+            match_type=OriginMatch.MatchType.DIRECTORY,
+            tool="matchcode",
+        )
+
+        origin_matches = self.project1.originmatchs.order_by("purl")
+        self.assertQuerySetEqual(origin_matches.exact_matches(), [exact_match])
+        self.assertQuerySetEqual(
+            origin_matches.partial_matches(), [directory_match, snippet_match]
+        )
+
+    def test_scanpipe_origin_determination_queryset_methods(self):
+        six_resource = make_resource_file(self.project1, path="six.py")
+        ini_resource = make_resource_file(self.project1, path="ini.c")
+        urllib3_resource = make_resource_file(self.project1, path="urllib3.py")
+        six_determination = OriginDetermination.objects.create(
+            project=self.project1,
+            resource=six_resource,
+            purl="pkg:pypi/six@1.17.0",
+            status=OriginDetermination.Status.AUTO_CONFIRMED,
+            rule="confirmed-by-two-tools",
+        )
+        ini_determination = OriginDetermination.objects.create(
+            project=self.project1,
+            resource=ini_resource,
+            purl="pkg:github/benhoyt/inih@r62",
+            status=OriginDetermination.Status.CONFIRMED,
+        )
+        urllib3_determination = OriginDetermination.objects.create(
+            project=self.project1,
+            resource=urllib3_resource,
+            status=OriginDetermination.Status.NEEDS_REVIEW,
+            rule="conflicting-candidates",
+        )
+
+        determinations = self.project1.origindeterminations.order_by("resource__path")
+        self.assertQuerySetEqual(
+            determinations.automatic(), [six_determination, urllib3_determination]
+        )
+        self.assertQuerySetEqual(
+            determinations.confirmed(), [ini_determination, six_determination]
+        )
+
+    def test_scanpipe_origin_determination_model_str(self):
+        resource = make_resource_file(self.project1, path="six.py")
+        determination = OriginDetermination(
+            project=self.project1,
+            resource=resource,
+            purl="pkg:pypi/six@1.17.0",
+            status=OriginDetermination.Status.CONFIRMED,
+        )
+        self.assertEqual("pkg:pypi/six@1.17.0 (confirmed)", str(determination))
+
+        determination.purl = ""
+        determination.status = OriginDetermination.Status.NO_ORIGIN
+        self.assertEqual("no-origin", str(determination))
 
 
 class ScanPipeModelsTransactionTest(TransactionTestCase):
@@ -3356,6 +3870,17 @@ class ScanPipeModelsTransactionTest(TransactionTestCase):
         self.assertFalse(dependency2.is_package_dependency)
         self.assertTrue(dependency2.is_resolved_to_package)
 
+    def test_scanpipe_discovered_dependency_model_create_from_data_qualifiers(self):
+        project1 = make_project("Analysis")
+        purl = "pkg:pypi/zipp@4.1.2?file_name=zipp-4.1.2.tar.gz"
+
+        dependency = DiscoveredDependency.create_from_data(
+            project1, dependency_data={"purl": purl}
+        )
+        dependency.refresh_from_db()
+        self.assertEqual("file_name=zipp-4.1.2.tar.gz", dependency.qualifiers)
+        self.assertEqual(purl, dependency.purl)
+
     def test_scanpipe_discovered_package_model_unique_package_uid_in_project(self):
         project1 = make_project("Analysis")
 
@@ -3413,3 +3938,59 @@ class ScanPipeModelsTransactionTest(TransactionTestCase):
         self.assertEqual(bad_data["version"], message.details["version"])
         self.assertEqual(resource.path, message.details["resource_path"])
         self.assertIn("in save", message.traceback)
+
+    def test_scanpipe_origin_match_model_unique_origin_match(self):
+        project1 = make_project("Analysis")
+        resource = make_resource_file(project1, path="six.py")
+        origin_match_data = {
+            "project": project1,
+            "resource": resource,
+            "purl": "pkg:pypi/six@1.17.0",
+            "match_type": OriginMatch.MatchType.FILE,
+            "tool": "matchcode",
+            "origin_path": "six-1.17.0/six.py",
+        }
+        OriginMatch.objects.create(**origin_match_data)
+
+        with self.assertRaises(IntegrityError):
+            OriginMatch.objects.create(**origin_match_data)
+
+        other_tool_data = {**origin_match_data, "tool": "scanoss"}
+        OriginMatch.objects.create(**other_tool_data)
+        self.assertEqual(2, resource.origin_matches.count())
+
+    def test_scanpipe_origin_match_model_similarity_max_100(self):
+        project1 = make_project("Analysis")
+        resource = make_resource_file(project1, path="six.py")
+
+        with self.assertRaises(IntegrityError):
+            OriginMatch.objects.create(
+                project=project1,
+                resource=resource,
+                purl="pkg:pypi/six@1.17.0",
+                match_type=OriginMatch.MatchType.SNIPPET,
+                tool="scanoss",
+                similarity=101,
+            )
+
+    def test_scanpipe_origin_determination_model_purl_consistent_with_status(self):
+        project1 = make_project("Analysis")
+        resource = make_resource_file(project1, path="six.py")
+        determination_data = {"project": project1, "resource": resource}
+
+        with self.assertRaises(IntegrityError):
+            OriginDetermination.objects.create(
+                **determination_data, status=OriginDetermination.Status.CONFIRMED
+            )
+
+        with self.assertRaises(IntegrityError):
+            OriginDetermination.objects.create(
+                **determination_data,
+                purl="pkg:pypi/six@1.17.0",
+                status=OriginDetermination.Status.NO_ORIGIN,
+            )
+
+        OriginDetermination.objects.create(
+            **determination_data, status=OriginDetermination.Status.NEEDS_REVIEW
+        )
+        self.assertEqual("needs-review", resource.origin_determination.status)

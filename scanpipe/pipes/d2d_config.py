@@ -23,6 +23,7 @@
 
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import replace
 
 
 @dataclass
@@ -209,6 +210,18 @@ ECOSYSTEM_CONFIGS = {
         ecosystem_option="Python",
         source_symbol_extensions=[".pyx", ".pxd", ".py", ".pyi"],
         matchable_resource_extensions=[".py", ".pyi"],
+        # `*.pth` is left out: those files run code at interpreter startup
+        deployed_resource_path_exclusions=[
+            "*.cmake",
+            "*.mo",
+            "*.toml",
+            "*.txt",
+            "*.db",
+            "*.conf",
+            "*.dist-info/*",
+            "*.pc",
+            "*.la",
+        ],
     ),
     "Haskell": EcosystemConfig(
         ecosystem_option="Haskell",
@@ -230,7 +243,8 @@ def load_ecosystem_config(pipeline, options):
     - which unmapped paths to ignore in deployed binaries
     """
     # Add default configurations which are common across ecosystems
-    pipeline.ecosystem_config = ECOSYSTEM_CONFIGS.get("Default")
+    # A copy, as the selected ecosystem configs are added to it in place.
+    pipeline.ecosystem_config = replace(ECOSYSTEM_CONFIGS.get("Default"))
 
     # Add configurations for each selected ecosystem
     for selected_option in options:

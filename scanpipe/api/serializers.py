@@ -38,6 +38,7 @@ from scanpipe.models import Run
 from scanpipe.models import WebhookSubscription
 from scanpipe.pipes import count_group_by
 from scanpipe.pipes.fetch import set_project_purl_from_input_url
+from scanpipe.pipes.fetch import validate_safe_url
 
 scanpipe_app = apps.get_app_config("scanpipe")
 
@@ -66,7 +67,9 @@ class PipelineChoicesMixin:
         import, which ensures all pipelines are first properly loaded.
         """
         super().__init__(*args, **kwargs)
-        self.fields["pipeline"].choices = scanpipe_app.get_pipeline_choices()
+        self.fields["pipeline"].choices = scanpipe_app.get_pipeline_choices(
+            include_unavailable=False
+        )
 
 
 class OrderedMultiplePipelineChoiceField(serializers.MultipleChoiceField):
@@ -90,6 +93,11 @@ class OrderedMultiplePipelineChoiceField(serializers.MultipleChoiceField):
             pipeline_name = scanpipe_app.get_new_pipeline_name(pipeline_name)
             if pipeline_name not in scanpipe_app.pipelines:
                 self.fail("invalid_choice", input=pipeline_name)
+            unavailable_message = scanpipe_app.get_pipeline_unavailable_message(
+                pipeline_name
+            )
+            if unavailable_message:
+                raise serializers.ValidationError(unavailable_message)
 
         return data
 
@@ -130,7 +138,9 @@ class RunSerializer(SerializerExcludeFieldsMixin, serializers.ModelSerializer):
             "task_exitcode",
             "task_output",
             "log",
+            "current_step",
             "execution_time",
+            "can_start",
         ]
 
 
@@ -157,6 +167,10 @@ class WebhookSubscriptionSerializer(serializers.ModelSerializer):
             "include_results",
             "is_active",
         ]
+
+    def validate_target_url(self, value):
+        validate_safe_url(value)
+        return value
 
 
 class ProjectSerializer(
@@ -185,7 +199,7 @@ class ProjectSerializer(
     webhook_url = serializers.CharField(write_only=True, required=False)
     webhooks = WebhookSubscriptionSerializer(many=True, write_only=True, required=False)
     next_run = serializers.CharField(source="get_next_run", read_only=True)
-    runs = RunSerializer(many=True, read_only=True)
+    runs = RunSerializer(many=True, read_only=True, exclude_fields=["can_start"])
     input_sources = InputSourceSerializer(
         source="inputsources",
         many=True,
@@ -277,6 +291,10 @@ class ProjectSerializer(
     def get_codebase_relations_summary(self, project):
         queryset = project.codebaserelations.all()
         return count_group_by(queryset, "map_type")
+
+    def validate_webhook_url(self, value):
+        validate_safe_url(value)
+        return value
 
     def validate_input_urls(self, value):
         """Add support for providing multiple URLs in a single string."""

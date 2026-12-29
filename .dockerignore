@@ -10,3 +10,6 @@
 !pyproject.toml
 !scan.NOTICE
 !uv.lock
+
+# macOS metadata from local builds
+**/.DS_Store

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# http://nexb.com and https://github.com/nexB/scancode.io
+# http://nexb.com and https://github.com/aboutcode-org/scancode.io
 # The ScanCode.io software is licensed under the Apache License version 2.0.
 # Data generated with ScanCode.io is provided as-is without warranties.
 # ScanCode is a trademark of nexB Inc.
@@ -18,10 +18,13 @@
 # for any legal advice.
 #
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
-# Visit https://github.com/nexB/scancode.io for support and download.
+# Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import tempfile
 from pathlib import Path
 from unittest import TestCase
+
+import jsonschema
 
 from scanpipe.pipes import spdx
 
@@ -47,7 +50,7 @@ class ScanPipeSPDXPipesTest(TestCase):
                 "Organization: Starship ()",
                 "Tool: SPDXCode-1.0",
             ],
-            "licenseListVersion": "3.27",
+            "licenseListVersion": "3.28",
             "comment": "Generated with SPDXCode",
         }
         self.checksum_sha1_data = {
@@ -204,7 +207,7 @@ class ScanPipeSPDXPipesTest(TestCase):
                     "Organization: Starship ()",
                     "Tool: SPDXCode-1.0",
                 ],
-                "licenseListVersion": "3.27",
+                "licenseListVersion": "3.28",
                 "comment": "Generated with SPDXCode",
             },
             "packages": [
@@ -385,6 +388,40 @@ class ScanPipeSPDXPipesTest(TestCase):
         relationship.relationship = "DEPENDENCY_OF"
         assert relationship.is_dependency_relationship
 
+    def test_scanpipe_spdx_relationship_is_depends_on_relationship_property(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        self.assertTrue(relationship.is_depends_on_relationship)
+        relationship.relationship = "DEPENDS_ON"
+        self.assertTrue(relationship.is_depends_on_relationship)
+        relationship.relationship = "DEPENDENCY_OF"
+        self.assertFalse(relationship.is_depends_on_relationship)
+
+    def test_scanpipe_spdx_relationship_not_a_dependency(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        relationship.relationship = "COPY_OF"
+        self.assertFalse(relationship.is_dependency_relationship)
+        self.assertFalse(relationship.is_depends_on_relationship)
+
+    def test_scanpipe_spdx_relationship_is_runtime_dependency_property(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        non_runtime_types = [
+            "BUILD_DEPENDENCY_OF",
+            "DEV_DEPENDENCY_OF",
+            "TEST_DEPENDENCY_OF",
+        ]
+        for relationship_type in non_runtime_types:
+            relationship.relationship = relationship_type
+            self.assertFalse(relationship.is_runtime_dependency)
+        relationship.relationship = "DEPENDS_ON"
+        self.assertTrue(relationship.is_runtime_dependency)
+
+    def test_scanpipe_spdx_relationship_is_optional_dependency_property(self):
+        relationship = spdx.Relationship.from_data(self.relationship_spdx_data)
+        relationship.relationship = "OPTIONAL_DEPENDENCY_OF"
+        self.assertTrue(relationship.is_optional_dependency)
+        relationship.relationship = "DEPENDENCY_OF"
+        self.assertFalse(relationship.is_optional_dependency)
+
     def test_spdx_document_from_data(self):
         assert spdx.Document.from_data({})
         document = spdx.Document.from_data(self.document_spdx_data)
@@ -410,5 +447,105 @@ class ScanPipeSPDXPipesTest(TestCase):
         document_location = self.data / "spdx" / "example-2.3.1.json"
         spdx.validate_document(document_location.read_text(), self.schema_2_3)
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(jsonschema.ValidationError):
             spdx.validate_document({}, self.schema_2_3)
+
+    def test_spdx_is_spdx_tag_value_document(self):
+        tag_value = self.data / "spdx" / "tag-value.spdx"
+        self.assertTrue(spdx.is_spdx_tag_value_document(tag_value))
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            content_by_filename = {
+                "upper.SPDX": "SPDXVersion: SPDX-2.3\n",
+                "empty.spdx": "",
+                "yaml.spdx": "SPDXID: SPDXRef-DOCUMENT\n",
+                "json.spdx": '{"SPDXID": "SPDXRef-DOCUMENT"}',
+                "tag-value.txt": "SPDXVersion: SPDX-2.3\n",
+            }
+            for filename, content in content_by_filename.items():
+                (tmp_path / filename).write_text(content)
+
+            self.assertTrue(spdx.is_spdx_tag_value_document(tmp_path / "upper.SPDX"))
+            for name in ("empty.spdx", "yaml.spdx", "json.spdx", "tag-value.txt"):
+                self.assertFalse(spdx.is_spdx_tag_value_document(tmp_path / name))
+
+            with_bom = tmp_path / "with_bom.spdx"
+            with_bom.write_text("SPDXVersion: SPDX-2.3\n", encoding="utf-8-sig")
+            self.assertTrue(spdx.is_spdx_tag_value_document(with_bom))
+
+    def test_spdx_is_spdx_document(self):
+        document_location = self.data / "spdx" / "example-2.3.1.json"
+        self.assertTrue(spdx.is_spdx_document(document_location))
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+
+            # Valid SPDX YAML document
+            yaml_spdx = tmp_path / "valid.spdx.yaml"
+            yaml_spdx.write_text("SPDXID: SPDXRef-DOCUMENT\nname: test\n")
+            self.assertTrue(spdx.is_spdx_document(yaml_spdx))
+
+            # Case-insensitive extensions
+            upper_json = tmp_path / "test.JSON"
+            upper_json.write_text('{"SPDXID": "SPDXRef-DOCUMENT"}')
+            self.assertTrue(spdx.is_spdx_document(upper_json))
+
+            upper_yml = tmp_path / "test.YML"
+            upper_yml.write_text("SPDXID: SPDXRef-DOCUMENT")
+            self.assertTrue(spdx.is_spdx_document(upper_yml))
+
+            # Top-level list in JSON
+            json_list = tmp_path / "list.json"
+            json_list.write_text('[{"name": "foo"}]')
+            self.assertFalse(spdx.is_spdx_document(json_list))
+
+            # Top-level list in YAML
+            yaml_list = tmp_path / "list.yaml"
+            yaml_list.write_text("- item1\n- item2\n")
+            self.assertFalse(spdx.is_spdx_document(yaml_list))
+
+            # SPDX JSON document saved with the ".spdx" extension
+            spdx_json = tmp_path / "document.spdx"
+            spdx_json.write_text('{"SPDXID": "SPDXRef-DOCUMENT"}')
+            self.assertTrue(spdx.is_spdx_document(spdx_json))
+
+            # SPDX tag-value document
+            tag_value = tmp_path / "tag-value.spdx"
+            tag_value.write_text("SPDXVersion: SPDX-2.3\nSPDXID: SPDXRef-DOCUMENT\n")
+            self.assertFalse(spdx.is_spdx_document(tag_value))
+
+            # JSON and YAML without SPDXID
+            no_spdx_json = tmp_path / "no_spdx.json"
+            no_spdx_json.write_text('{"name": "test"}')
+            self.assertFalse(spdx.is_spdx_document(no_spdx_json))
+
+            no_spdx_yaml = tmp_path / "no_spdx.yaml"
+            no_spdx_yaml.write_text("name: test")
+            self.assertFalse(spdx.is_spdx_document(no_spdx_yaml))
+
+            # Primitive types in JSON and YAML
+            str_json = tmp_path / "string.json"
+            str_json.write_text('"just a string"')
+            self.assertFalse(spdx.is_spdx_document(str_json))
+
+            str_yaml = tmp_path / "string.yaml"
+            str_yaml.write_text("just a string")
+            self.assertFalse(spdx.is_spdx_document(str_yaml))
+
+            int_json = tmp_path / "number.json"
+            int_json.write_text("42")
+            self.assertFalse(spdx.is_spdx_document(int_json))
+
+            # Empty file
+            empty_file = tmp_path / "empty.json"
+            empty_file.write_text("")
+            self.assertFalse(spdx.is_spdx_document(empty_file))
+
+            # Non-json/yaml file
+            txt_file = tmp_path / "file.txt"
+            txt_file.write_text('{"SPDXID": "SPDXRef-DOCUMENT"}')
+            self.assertFalse(spdx.is_spdx_document(txt_file))
+
+            # Non-existent file
+            self.assertFalse(spdx.is_spdx_document(tmp_path / "non_existent.json"))
