@@ -151,7 +151,7 @@ class Command(ProjectCommand):
     def check_pipeline_executed(self):
         """Raise an error when the last vulnerabilities lookup is not successful."""
         last_run = self.project.runs.filter(pipeline_name="find_vulnerabilities").last()
-        if not last_run or last_run.task_exitcode != 0:
+        if not last_run or not last_run.task_succeeded:
             raise CommandError(
                 "The check cannot pass: the find_vulnerabilities pipeline was not "
                 "successfully executed on this project."

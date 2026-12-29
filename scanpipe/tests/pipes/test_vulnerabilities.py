@@ -396,6 +396,9 @@ class ScanPipeVulnerabilitiesPipesTest(TestCase):
         }
         self.assertEqual(expected, merge_advisories(advisories))
 
+        vulnerability = merge_advisories([{"advisory_id": "linux/CVE-1"}])
+        self.assertEqual(["CVE-1", "linux/CVE-1"], vulnerability["identifiers"])
+
         advisories[1]["fixed_by_packages"] = ["pkg:pypi/a@1.1"]
         vulnerability = merge_advisories(advisories)
         self.assertEqual(["pkg:pypi/a@1.1"], vulnerability["fixed_by_packages"])

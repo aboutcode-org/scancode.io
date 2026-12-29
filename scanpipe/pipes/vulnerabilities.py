@@ -49,7 +49,7 @@ LOCATION_PARTS = 4
 
 
 def get_identifiers(advisory):
-    """Return the main identifier of the ``advisory``, followed by its aliases."""
+    """Return the identifiers of the ``advisory``, starting with the main one."""
     # The inventories exported before v38 only have a vulnerability_id.
     main_identifier = (
         advisory.get("advisory_id")
@@ -58,7 +58,9 @@ def get_identifiers(advisory):
         or "unknown"
     )
     # Some are prefixed for the packages with many vulnerabilities: "linux/CVE-1".
-    return [main_identifier.split("/")[-1], *(advisory.get("aliases") or [])]
+    # The full value is kept, as expected by the ignored_vulnerabilities setting.
+    short_identifier = main_identifier.split("/")[-1]
+    return [short_identifier, main_identifier, *(advisory.get("aliases") or [])]
 
 
 def get_cve_identifiers(identifiers):
