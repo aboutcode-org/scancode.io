@@ -30,7 +30,6 @@ from scanpipe.models import ComplianceAlertMixin
 from scanpipe.pipes import flag
 from scanpipe.pipes import scancode
 from scanpipe.pipes.vulnerablecode import get_plain_purl
-from scanpipe.templatetags.scanpipe_tags import is_http_url
 
 """
 A common compliance pattern for images is to store known licenses in a /licenses
@@ -205,7 +204,6 @@ def merge_advisories(advisories):
     }
     fixes = [advisory.get("fixed_by_packages") for advisory in advisories]
     fixed_by_packages = list(dict.fromkeys(chain.from_iterable(filter(None, fixes))))
-    urls = [advisory.get("resource_url") for advisory in advisories]
 
     return {
         "identifiers": list(dict.fromkeys(identifiers)),
@@ -214,7 +212,6 @@ def merge_advisories(advisories):
         "reachable": get_highest(reachable_values, REACHABLE_VALUES),
         "fixed_by_packages": fixed_by_packages,
         "has_unknown_fixes": not fixed_by_packages and None in fixes,
-        "resource_url": next(filter(is_http_url, urls), ""),
     }
 
 
@@ -252,9 +249,7 @@ def is_failing_vulnerability(
     return True
 
 
-def check_project_vulnerabilities(
-    project, package_types=None, excluded_package_types=None, **criteria
-):
+def check_project_vulnerabilities(project, excluded_package_types=(), **criteria):
     """Return the vulnerable packages, with their checked vulnerabilities."""
     packages = project.discoveredpackages.vulnerable_ordered(extra=["datafile_paths"])
     dependencies = project.discovereddependencies.vulnerable_ordered(
@@ -280,8 +275,7 @@ def check_project_vulnerabilities(
         if location:
             vulnerable_package["locations"].add(location)
 
-        is_excluded = affected_object.type in (excluded_package_types or [])
-        if is_excluded or (package_types and affected_object.type not in package_types):
+        if affected_object.type in excluded_package_types:
             continue
 
         # Checked for each object on its own: the score of an imported one must not

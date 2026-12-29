@@ -636,8 +636,8 @@ Project.
 Exit with a non-zero status if at least one vulnerability matches **all** the provided
 criteria. Without criteria, any vulnerability matches.
 Requires the ``find_vulnerabilities`` pipeline to be executed beforehand: the check does
-not pass without a successful execution, after the pipelines that discover the packages.
-Those pipelines also need to be successful.
+not pass when its last execution is missing or failed. Execute it again after any
+pipeline that adds packages to the project.
 
 The report starts with the vulnerabilities that fail the check, grouped by package, with
 their risk score, the versions fixing them, and the location of the package.
@@ -676,19 +676,11 @@ Optional arguments:
   by all their advisories.
   Requires the ``analyze_symbols_reachability`` pipeline to be executed beforehand.
 
-- ``--package-type TYPE`` Fail only on the packages and dependencies of this PURL type,
-  such as ``pypi``. This option can be provided multiple times. At least one of the
-  types must be in the project.
-
 - ``--exclude-package-type TYPE`` Do not fail on the packages and dependencies of this
-  PURL type, such as ``deb``. This option can be provided multiple times, but not together
-  with ``--package-type``.
+  PURL type, such as ``deb``. This option can be provided multiple times.
 
 - ``--ignore-unscored`` Do not fail on the vulnerabilities without a value for one of
   the provided ``--min-*`` options.
-
-- ``--markdown`` Also write the report in Markdown on the standard output, such as for a
-  GitHub job summary. The text report is written on the standard error.
 
 .. note::
     Some vulnerabilities do not have any severity, which is common for the system
@@ -710,10 +702,6 @@ Example usage:
 3. Fail when an exploit is published or known::
 
     $ scanpipe check-vulnerabilities --project PROJECT --min-exploitability 1
-
-4. Add the report to the summary of a GitHub job::
-
-    $ scanpipe check-vulnerabilities --project PROJECT --markdown >> "$GITHUB_STEP_SUMMARY"
 
 
 `$ scanpipe archive-project --project PROJECT`

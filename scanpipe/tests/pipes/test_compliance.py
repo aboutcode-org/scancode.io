@@ -276,7 +276,6 @@ class ScanPipeCompliancePipesTest(TestCase):
         self.assertEqual([curl, "dependency2", django], get_failing_labels())
         failing_labels = get_failing_labels(min_scores={"risk_score": 5.0})
         self.assertEqual([curl], failing_labels)
-        self.assertEqual([curl], get_failing_labels(package_types=["deb"]))
         failing_labels = get_failing_labels(excluded_package_types=["pypi"])
         self.assertEqual([curl, "dependency2"], failing_labels)
 
@@ -430,7 +429,6 @@ class ScanPipeCompliancePipesTest(TestCase):
                 "is_reachable": "no",
                 "fixed_by_packages": [],
                 "related_ssvc_trees": [{"decision": "Track"}, {"decision": "Other"}],
-                "resource_url": "javascript:alert(1)",
             },
             {
                 "advisory_id": "PYSEC-1",
@@ -438,7 +436,6 @@ class ScanPipeCompliancePipesTest(TestCase):
                 "risk_score": 3.6,
                 "exploitability": 0.5,
                 "ssvc_trees": [{"decision": "Attend"}],
-                "resource_url": "https://host/PYSEC-1",
             },
         ]
         expected = {
@@ -450,7 +447,6 @@ class ScanPipeCompliancePipesTest(TestCase):
             "reachable": "unknown",
             "fixed_by_packages": [],
             "has_unknown_fixes": True,
-            "resource_url": "https://host/PYSEC-1",
         }
         self.assertEqual(expected, merge_advisories(advisories))
 

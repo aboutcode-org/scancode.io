@@ -30,17 +30,7 @@ from scanpipe.pipes.compliance import SCORE_FIELDS
 from scanpipe.pipes.compliance import SSVC_DECISIONS
 from scanpipe.pipes.compliance import check_project_vulnerabilities
 from scanpipe.pipes.vulnerability_report import DETAIL_LABELS
-from scanpipe.pipes.vulnerability_report import get_markdown_report
-from scanpipe.pipes.vulnerability_report import get_text_report
-
-# The other addon pipelines do not add packages to the project.
-ADDONS_ADDING_PACKAGES = ["find_origins", "match_to_matchcode"]
-
-
-def can_add_packages(run):
-    """Return True if the pipeline of the ``run`` can add packages to the project."""
-    is_addon = run.pipeline_class.is_addon
-    return not is_addon or run.pipeline_name in ADDONS_ADDING_PACKAGES
+from scanpipe.pipes.vulnerability_report import get_report
 
 
 def bounded_score(maximum):
@@ -117,20 +107,10 @@ class Command(ProjectCommand):
                 "beforehand."
             ),
         )
-        package_type_group = parser.add_mutually_exclusive_group()
-        package_type_group.add_argument(
-            "--package-type",
-            action="append",
-            dest="package_types",
-            metavar="TYPE",
-            help=(
-                "Fail only on the packages and dependencies of this PURL type, such as "
-                "`pypi`. This option can be provided multiple times."
-            ),
-        )
-        package_type_group.add_argument(
+        parser.add_argument(
             "--exclude-package-type",
             action="append",
+            default=[],
             dest="excluded_package_types",
             metavar="TYPE",
             help=(
@@ -144,14 +124,6 @@ class Command(ProjectCommand):
             help=(
                 "Do not fail on the vulnerabilities without a value for one of the "
                 "provided `--min-*` options. They fail the check by default."
-            ),
-        )
-        parser.add_argument(
-            "--markdown",
-            action="store_true",
-            help=(
-                "Also write the report in Markdown on the standard output, such as for "
-                "a GitHub job summary. The text report is on the standard error."
             ),
         )
 
@@ -168,12 +140,8 @@ class Command(ProjectCommand):
         if options["ignore_unscored"] and not has_min_option:
             raise CommandError("--ignore-unscored requires one of the --min-* options.")
 
-        if options["package_types"]:
-            self.check_package_types(options["package_types"])
-
         packages = check_project_vulnerabilities(
             project=self.project,
-            package_types=options["package_types"],
             excluded_package_types=options["excluded_package_types"],
             min_scores=min_scores,
             min_ssvc_decision=options["min_ssvc_decision"],
@@ -190,63 +158,32 @@ class Command(ProjectCommand):
         if not has_failing_vulnerability:
             self.check_pipeline_executed()
 
-        self.write_reports(packages, min_scores, options)
+        if self.verbosity > 0:
+            self.write_report(packages, min_scores, options)
+
         sys.exit(1 if has_failing_vulnerability else 0)
 
-    def check_package_types(self, package_types):
-        """Raise an error when none of the ``package_types`` is in the project."""
-        packages = self.project.discoveredpackages.filter(type__in=package_types)
-        dependencies = self.project.discovereddependencies.filter(
-            type__in=package_types
-        )
-        if not packages.exists() and not dependencies.exists():
-            raise CommandError(
-                f"No package or dependency of type: {', '.join(package_types)}"
-            )
-
     def check_pipeline_executed(self):
-        """Raise an error when some packages can be missing from the last lookup."""
-        runs = self.project.runs.order_by("created_date")
-        last_runs = {run.pipeline_name: run for run in runs}
-        lookup_run = last_runs.pop("find_vulnerabilities", None)
-        packages_runs = [run for run in last_runs.values() if can_add_packages(run)]
-
-        if not lookup_run:
+        """Raise an error when the last vulnerabilities lookup is not successful."""
+        last_run = self.project.runs.filter(pipeline_name="find_vulnerabilities").last()
+        if not last_run or last_run.task_exitcode != 0:
             raise CommandError(
                 "The check cannot pass: the find_vulnerabilities pipeline was not "
-                "executed on this project."
+                "successfully executed on this project."
             )
 
-        for run in [lookup_run, *packages_runs]:
-            if run.created_date > lookup_run.created_date:
-                raise CommandError(
-                    "The check cannot pass: the find_vulnerabilities pipeline needs to "
-                    "be executed again, as another pipeline was added after it."
-                )
-            if run.task_exitcode != 0:
-                raise CommandError(
-                    f"The check cannot pass: the {run.pipeline_name} pipeline was not "
-                    f"successfully executed on this project."
-                )
+    def write_report(self, packages, min_scores, options):
+        if not packages:
+            self.stderr.write("No vulnerabilities found")
+            return
 
-    def write_reports(self, packages, min_scores, options):
-        """Write the text report, and the Markdown one when requested."""
-        no_vulnerabilities = "No vulnerabilities found"
-        report_options = {
-            "packages": packages,
-            "criteria": self.get_criteria_label(min_scores, options),
-            "detail_fields": self.get_detail_fields(min_scores, options),
-            "show_all": self.verbosity > 1,
-        }
-
-        if self.verbosity > 0:
-            text_report = get_text_report(**report_options)
-            self.stderr.write(text_report if packages else no_vulnerabilities)
-        if options["markdown"]:
-            markdown_report = get_markdown_report(**report_options)
-            self.stdout.write(
-                markdown_report if packages else f"## {no_vulnerabilities}"
-            )
+        report = get_report(
+            packages=packages,
+            criteria=self.get_criteria_label(min_scores, options),
+            detail_fields=self.get_detail_fields(min_scores, options),
+            show_all=self.verbosity > 1,
+        )
+        self.stderr.write(report)
 
     def get_detail_fields(self, min_scores, options):
         """Return the fields used by the criteria, or all of them when verbose."""
@@ -276,8 +213,6 @@ class Command(ProjectCommand):
             criteria.append("unfixed ignored")
         if options["exclude_unreachable"]:
             criteria.append("unreachable ignored")
-        if package_types := options["package_types"]:
-            criteria.append(f"only {' '.join(package_types)} packages")
         if excluded_package_types := options["excluded_package_types"]:
             criteria.append(f"{' '.join(excluded_package_types)} packages excluded")
 
