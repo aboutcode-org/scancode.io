@@ -978,6 +978,7 @@ class ScanPipeViewsTest(TestCase):
             "id_uuid",
             "id_work_directory",
             "id_ignored_patterns",
+            "id_fetch_git_submodules",
             "id_attribution_template",
             'id="modal-archive"',
             'id="modal-reset"',

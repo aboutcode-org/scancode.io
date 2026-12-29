@@ -1748,16 +1748,14 @@ class ScanPipeModelsTest(TestCase):
         self, mock_fetch_url, mock_move_input_from, mock_check_url
     ):
         download_url = "https://github.com/aboutcode-org/scancode.io.git"
-        destination = Path(tempfile.mkdtemp()) / "scancode.io"
-        mock_move_input_from.return_value = destination
+        mock_move_input_from.return_value = Path("scancode.io")
 
         input_source = self.project1.add_input_source(download_url=download_url)
         input_source.fetch()
         # The setting is not defined: the default, no submodules fetching.
         mock_fetch_url.assert_called_once_with(url=download_url, fetch_submodules=False)
 
-        self.project1.settings = {"fetch_git_submodules": True}
-        self.project1.save(update_fields=["settings"])
+        self.project1.update(settings={"fetch_git_submodules": True})
         input_source2 = self.project1.add_input_source(download_url=download_url)
         input_source2.fetch()
         mock_fetch_url.assert_called_with(url=download_url, fetch_submodules=True)

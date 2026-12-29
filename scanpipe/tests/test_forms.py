@@ -258,7 +258,7 @@ class ScanPipeFormsTest(TestCase):
             "ignored_dependency_scopes": [
                 {"package_type": "npm", "scope": "devDependencies"},
                 {"package_type": "pypi", "scope": "tests"},
-            ],
+            ]
         }
         self.assertEqual(expected, project.get_env())
 

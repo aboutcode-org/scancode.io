@@ -478,7 +478,7 @@ Specify certain vulnerabilities to be ignored using VCID, CVE, or any aliases.
 
 
 fetch_git_submodules_help = """
-Fetch the Git submodules, declared in the .gitmodules file of a Git repository
+Fetch the Git submodules declared in the `.gitmodules` file of a Git repository.
 """
 
 
@@ -532,14 +532,12 @@ class ProjectSettingsForm(forms.ModelForm):
             },
         ),
     )
-
     fetch_git_submodules = forms.BooleanField(
         label="Fetch Git submodules",
         required=False,
         help_text=convert_markdown_to_html(fetch_git_submodules_help.strip()),
         widget=forms.CheckboxInput(attrs={"class": "checkbox mr-1"}),
     )
-
     policies = forms.CharField(
         label="License policies",
         required=False,

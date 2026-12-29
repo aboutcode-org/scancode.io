@@ -2082,7 +2082,7 @@ class InputSource(UUIDPKModel, ProjectRelatedModel):
                 url_without_secrets = fetch.remove_url_secrets(self.download_url)
                 raise ValidationError(f"Could not fetch: {url_without_secrets}")
 
-        fetch_submodules = bool(self.project.get_env(field_name="fetch_git_submodules"))
+        fetch_submodules = self.project.get_env("fetch_git_submodules") is True
         downloaded = fetch.fetch_url(
             url=self.download_url, fetch_submodules=fetch_submodules
         )

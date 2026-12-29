@@ -71,7 +71,6 @@ Content of a ``scancode-config.yml`` file:
      - GHSA-vm8q-m57g-pff3
     fetch_git_submodules: false
 
-
 See the following :ref:`project_configuration_settings` section for the details about
 each setting.
 
@@ -196,11 +195,16 @@ Fetch the Git submodules, as declared in the ``.gitmodules`` file.
 
 Default is ``False``, in which case only the main repository is fetched.
 
+Enable it before the first pipeline execution, from the project settings or an
+uploaded ``scancode-config.yml`` file. A configuration file fetched from a URL, or
+found in an archive, is loaded too late for this setting.
+
 When enabled, each resolved submodule URL is validated with the same safety
 checks as the main repository URL: HTTP(S) URLs only, resolving to public
-addresses only, and without following redirects. The number of submodules and
-the nesting levels are limited, and each submodule is fetched as a shallow
-clone.
+addresses or to a host of the
+:ref:`SCANCODEIO_ALLOWED_PRIVATE_HOSTS <scancodeio_settings_allowed_private_hosts>`
+setting, and without following redirects. Up to 200 submodules, on up to 5 nesting
+levels, are fetched, each as a shallow clone.
 
 The fetch fails when any of those checks is not met.
 
