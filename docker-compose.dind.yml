@@ -1,0 +1,35 @@
+x-description: "Optional Docker-in-Docker override for pipelines requiring a Docker daemon (e.g. scan_rust_package)"
+
+services:
+  dind:
+    image: docker.io/library/docker:dind
+    privileged: true
+    environment:
+      - DOCKER_TLS_CERTDIR=
+    volumes:
+      - dind_data:/var/lib/docker
+      - workspace:/var/scancodeio/workspace/
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "docker info"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  web:
+    environment:
+      - DOCKER_HOST=tcp://dind:2375
+    depends_on:
+      dind:
+        condition: service_healthy
+
+  worker:
+    environment:
+      - DOCKER_HOST=tcp://dind:2375
+    depends_on:
+      dind:
+        condition: service_healthy
+
+volumes:
+  dind_data:

@@ -31,22 +31,6 @@ services:
       timeout: 5s
       retries: 5
 
-  dind:
-    image: docker.io/library/docker:dind
-    privileged: true
-    environment:
-      - DOCKER_TLS_CERTDIR=
-    volumes:
-      - dind_data:/var/lib/docker
-      - workspace:/var/scancodeio/workspace/
-    restart: always
-    healthcheck:
-      test: ["CMD-SHELL", "docker info"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-
   web:
     image: ghcr.io/aboutcode-org/scancode.io:v38.6.2-full
     platform: linux/amd64
@@ -55,9 +39,6 @@ services:
         ./manage.py collectstatic --no-input --verbosity 0 --clear &&
         gunicorn scancodeio.wsgi:application --bind :8000 --timeout 600 \
           --workers ${GUNICORN_WORKERS:-8} --worker-tmp-dir /dev/shm"
-    environment:
-      - DOCKER_HOST=tcp://dind:2375  # Point to the DinD container
-      - SCANCODE_NIXPKGS_CACHE_DIR=/var/scancodeio/workspace/.scancode-nix
     env_file:
       - docker.env
     expose:
@@ -78,8 +59,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      dind:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
@@ -91,9 +70,6 @@ services:
         ./manage.py rqworker --worker-class scancodeio.worker.ScanCodeIOWorker
                              --queue-class scancodeio.worker.ScanCodeIOQueue
                              --verbosity 1"
-    environment:
-      - DOCKER_HOST=tcp://dind:2375  # Point to the DinD container
-      - SCANCODE_NIXPKGS_CACHE_DIR=/var/scancodeio/workspace/.scancode-nix
     env_file:
       - docker.env
     volumes:
@@ -104,8 +80,6 @@ services:
     restart: always
     depends_on:
       db:
-        condition: service_healthy
-      dind:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -144,7 +118,6 @@ services:
 
 volumes:
   db_data:
-  dind_data:
   redis_data:
   clamav_data:
   static:
