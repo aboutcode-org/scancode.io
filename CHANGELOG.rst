@@ -5,6 +5,34 @@ Changelog
 
 * Migrate VulnerableCode integration to API v3
 
+v38.7.0 (2026-12-29)
+--------------------
+
+* feat: add support for fetching Git submodules by @ziadhany in https://github.com/aboutcode-org/scancode.io/pull/2469
+* feat(cli): add a check-vulnerabilities command with failure criteria by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2488
+* feat: show the pipeline progress in the console instead of the per-file details by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2487
+* fix(security): prevent archive extraction from writing outside of the codebase by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2493
+* fix(security): prevent project cloning from copying files outside of the inputs by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2493
+* fix(security): reject the private addresses embedded in NAT64 addresses by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2493
+* fix(security): reject the "$" character in Git repository names by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2491
+* fix(vulnerabilities): look up the Debian packages by their source package by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2492
+* fix: validate the license policies and fail check-compliance when they are invalid by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2490
+* fix(cli): apply the check-compliance fail level to the clarity and scorecard alerts by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2479
+* fix: exclude ignored-pattern resources from package assembly by @Abhinav3499 in https://github.com/aboutcode-org/scancode.io/pull/2434
+* fix: match resources on the exact directory instead of a path prefix by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2480
+* fix(d2d): match the extracted content of an archive on its exact directory by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2481
+* fix(d2d): check processed archives and PurlDB matches on the exact extract directory by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2482
+* fix(d2d): prevent a crash when there are no from/ resources to map against by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2483
+* fix(windows): ignore files on exact names only in the Windows Docker images by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2484
+* fix(sbom): include isolated dependency cycles in the dependency tree and SBOM root by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2473
+* fix: limit the depth of the dependency tree by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2474
+* fix(pipes): skip unreadable resources in the scan summary and reachability index by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2467
+* perf(docker): speed up the analysis of Docker images by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2489
+* perf(sbom): remove the quadratic dependency lookups from the CycloneDX export by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2475
+* chore(deps): upgrade uv to 0.14.0, click to 8.5.1 and other dependencies by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2486
+* build(docs): upgrade docutils to fix known vulnerabilities by @tdruez in https://github.com/aboutcode-org/scancode.io/pull/2470
+* ci: check the dependencies for known vulnerabilities by @Samk1710 in https://github.com/aboutcode-org/scancode.io/pull/2411
+
 v38.6.2 (2026-12-22)
 --------------------
 
