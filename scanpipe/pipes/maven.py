@@ -55,33 +55,13 @@ MAVEN_PROPERTY_PLACEHOLDER_RE = re.compile(r"\$\{([^}]+)\}")
 MAX_PARENT_CHAIN_DEPTH = 10
 
 
-def check_input_and_return_purl(project):
-    """Validate the input and return a maven PURL."""
-    input_sources = project.inputsources.all()
-    if len(input_sources) != 1:
-        error_msg = "Only 1 maven purl is accepted."
-        raise ValueError(error_msg)
-    # Strip the qualifiers as this is not needed.
-    project_input = str(input_sources[0]).split("?")[0]
-    input_purl = PackageURL.from_string(project_input)
-
-    if input_purl.type != "maven":
-        error_msg = "Only maven purl is supported."
-        raise ValueError(error_msg)
-    if not input_purl.version:
-        error_msg = "Version is required."
-        raise ValueError(error_msg)
-
-    return input_purl
-
-
 def fetch_inputs(purl, download_directory):
     """Fetch the binary and source for the given input purl"""
     purl_str = PackageURL.to_string(purl)
 
-    purl_bin_path = fetch_path(purl_str, "binary", download_directory)
-    purl_src_path = fetch_path(
-        f"{purl_str}?classifier=sources", "source", download_directory
+    purl_bin_path = fetch.fetch_path(purl_str, to=download_directory)
+    purl_src_path = fetch.fetch_path(
+        f"{purl_str}?classifier=sources", to=download_directory
     )
 
     if not purl_bin_path and not purl_src_path:
@@ -89,15 +69,6 @@ def fetch_inputs(purl, download_directory):
         raise ValueError(err_msg)
 
     return purl_src_path, purl_bin_path
-
-
-def fetch_path(purl, package_type, download_directory):
-    """Fetch the purl and return the location of the fetched tarball"""
-    try:
-        return fetch.fetch_url(url=purl, to=download_directory).path
-    except (ValueError, requests.RequestException) as e:
-        logger.warning("Failed to fetch %s package: %s", package_type, e)
-        return None
 
 
 def fetch_and_scan_remote_pom(input_purl, scan_output_location, download_directory):

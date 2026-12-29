@@ -241,42 +241,7 @@ class ScanPipeMavenPipesTest(TestCase):
         for package in project1.discoveredpackages.all():
             self.assertEqual(package.get_declared_license_expression(), "custom")
 
-    def test_scanpipe_maven_check_input_and_return_purl(self):
-        project = mock.Mock()
-
-        project.inputsources.all.return_value = ["pkg:maven/a/test@1.0"]
-        expected = PackageURL(type="maven", namespace="a", name="test", version="1.0")
-        result = maven.check_input_and_return_purl(project)
-        self.assertEqual(result, expected)
-
-    def test_scanpipe_maven_check_input_and_return_purl_no_input(self):
-        project = mock.Mock()
-        project.inputsources.all.return_value = []
-        with self.assertRaisesMessage(ValueError, "Only 1 maven purl is accepted."):
-            maven.check_input_and_return_purl(project)
-
-    def test_scanpipe_maven_check_input_and_return_purl_multi_input(self):
-        project = mock.Mock()
-        project.inputsources.all.return_value = [
-            "pkg:maven/a/b@1",
-            "pkg:maven/a/b@2",
-        ]
-        with self.assertRaisesMessage(ValueError, "Only 1 maven purl is accepted."):
-            maven.check_input_and_return_purl(project)
-
-    def test_scanpipe_maven_check_input_and_return_purl_non_supported_type(self):
-        project = mock.Mock()
-        project.inputsources.all.return_value = ["pkg:npm/test@1.0"]
-        with self.assertRaisesMessage(ValueError, "Only maven purl is supported."):
-            maven.check_input_and_return_purl(project)
-
-    def test_scanpipe_maven_check_input_and_return_purl_missing_version(self):
-        project = mock.Mock()
-        project.inputsources.all.return_value = ["pkg:maven/a/test"]
-        with self.assertRaisesMessage(ValueError, "Version is required."):
-            maven.check_input_and_return_purl(project)
-
-    @mock.patch("scanpipe.pipes.maven.fetch_path")
+    @mock.patch("scanpipe.pipes.maven.fetch.fetch_path")
     def test_scanpipe_maven_fetch_inputs(self, mock_fetch_path):
         purl = PackageURL.from_string("pkg:maven/a/test@1.0")
         mock_fetch_path.side_effect = ["/path/to/binary.jar", "/path/to/source.jar"]
@@ -285,24 +250,11 @@ class ScanPipeMavenPipesTest(TestCase):
         self.assertEqual(bin_path, "/path/to/binary.jar")
         self.assertEqual(src_path, "/path/to/source.jar")
         expected_calls = [
-            mock.call("pkg:maven/a/test@1.0", "binary", "/downloads"),
-            mock.call(
-                "pkg:maven/a/test@1.0?classifier=sources", "source", "/downloads"
-            ),
+            mock.call("pkg:maven/a/test@1.0", to="/downloads"),
+            mock.call("pkg:maven/a/test@1.0?classifier=sources", to="/downloads"),
         ]
         self.assertEqual(expected_calls, mock_fetch_path.call_args_list)
 
-    @mock.patch("scanpipe.pipes.maven.fetch.fetch_url")
-    def test_scanpipe_maven_fetch_path(self, mock_fetch_url):
-        url = "https://example.com/package.jar"
-
-        mock_response = mock.Mock()
-        mock_response.path = "/downloaded/package.jar"
-        mock_fetch_url.return_value = mock_response
-
-        result = maven.fetch_path(url, "binary", "/downloads")
-        self.assertEqual(result, "/downloaded/package.jar")
-        mock_fetch_url.assert_called_once_with(url=url, to="/downloads")
     @mock.patch("builtins.open", new_callable=mock.mock_open)
     @mock.patch("json.load")
     def test_scanpipe_maven_fetch_and_scan_remote_pom_local_pom_exist(

@@ -36,6 +36,7 @@ from django.test import override_settings
 
 import requests
 import urllib3
+from packageurl import PackageURL
 from requests import auth as request_auth
 
 from scanpipe.models import Project
@@ -1419,17 +1420,66 @@ class ScanPipeFetchPipesTest(TestCase):
         project.refresh_from_db()
         self.assertEqual("", project.purl)
 
-    @mock.patch("scanpipe.pipes.fetch.is_safe_url", return_value=True)
-    @mock.patch("requests.sessions.Session.get")
-    def test_scanpipe_pipes_fetch_path_success(self, mock_get, mock_is_safe_url):
+    @mock.patch("scanpipe.pipes.fetch.fetch_url")
+    def test_scanpipe_pipes_fetch_path_success(self, mock_fetch_url):
         url = "https://example.com/filename.zip"
-        mock_get.return_value = make_mock_response(url=url)
+        mock_fetch_url.return_value = mock.Mock(path=Path("/downloads/filename.zip"))
 
-        path = fetch.fetch_path(url)
-        self.assertIsNotNone(path)
-        self.assertTrue(str(path).endswith("filename.zip"))
+        path = fetch.fetch_path(url, to="/downloads")
+        self.assertEqual(path, Path("/downloads/filename.zip"))
+        mock_fetch_url.assert_called_once_with(url=url, to="/downloads")
 
     @mock.patch("scanpipe.pipes.fetch.fetch_url")
     def test_scanpipe_pipes_fetch_path_returns_none_on_failure(self, mock_fetch_url):
         mock_fetch_url.side_effect = ValueError("Invalid URL")
         self.assertIsNone(fetch.fetch_path("bad-url"))
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_maven(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = ["pkg:maven/a/test@1.0"]
+        expected = PackageURL(type="maven", namespace="a", name="test", version="1.0")
+        result = fetch.check_input_and_return_purl(project, purl_type="maven")
+        self.assertEqual(result, expected)
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_no_input(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = []
+        with self.assertRaisesMessage(ValueError, "Only 1 maven purl is accepted."):
+            fetch.check_input_and_return_purl(project, purl_type="maven")
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_multi_input(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = [
+            "pkg:maven/a/b@1",
+            "pkg:maven/a/b@2",
+        ]
+        with self.assertRaisesMessage(ValueError, "Only 1 maven purl is accepted."):
+            fetch.check_input_and_return_purl(project, purl_type="maven")
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_non_supported_type(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = ["pkg:npm/test@1.0"]
+        with self.assertRaisesMessage(ValueError, "Only maven purl is supported."):
+            fetch.check_input_and_return_purl(project, purl_type="maven")
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_missing_version(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = ["pkg:maven/a/test"]
+        with self.assertRaisesMessage(ValueError, "Version is required."):
+            fetch.check_input_and_return_purl(project, purl_type="maven")
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_cargo(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = ["pkg:cargo/rand@0.7.2"]
+        expected = PackageURL(type="cargo", name="rand", version="0.7.2")
+        result = fetch.check_input_and_return_purl(project, purl_type="cargo")
+        self.assertEqual(result, expected)
+
+    def test_scanpipe_pipes_fetch_check_input_and_return_purl_strips_qualifiers(self):
+        project = mock.Mock()
+        project.inputsources.all.return_value = [
+            "pkg:cargo/rand@0.7.2?repository_url=https://crates.io&foo=bar"
+        ]
+        result = fetch.check_input_and_return_purl(project, purl_type="cargo")
+        self.assertEqual(result, PackageURL(type="cargo", name="rand", version="0.7.2"))
+        self.assertEqual(result.qualifiers, {})

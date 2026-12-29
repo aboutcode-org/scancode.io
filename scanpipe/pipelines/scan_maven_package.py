@@ -23,7 +23,7 @@
 from scanpipe.pipelines.deploy_to_develop import DeployToDevelop
 from scanpipe.pipelines.scan_single_package import ScanSinglePackage
 from scanpipe.pipes import d2d_config
-from scanpipe.pipes.maven import check_input_and_return_purl
+from scanpipe.pipes import fetch
 from scanpipe.pipes.maven import fetch_and_scan_remote_pom
 from scanpipe.pipes.maven import fetch_inputs
 from scanpipe.pipes.maven import map_shaded_classes_to_maven_packages
@@ -65,7 +65,7 @@ class ScanMavenPackage(ScanSinglePackage, DeployToDevelop):
 
     def check_input_and_return_purl(self):
         """Validate the input is a PURL string and return the PURL object."""
-        self.purl = check_input_and_return_purl(self.project)
+        self.purl = fetch.check_input_and_return_purl(self.project, purl_type="maven")
 
     def fetch_inputs(self):
         """Fetch the binary and source of the given PURL."""

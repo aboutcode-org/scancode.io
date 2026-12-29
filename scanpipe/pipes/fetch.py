@@ -1015,10 +1015,29 @@ def set_project_purl_from_input_url(project, input_urls):
             project.update(purl=str(purl))
 
 
-def fetch_path(purl):
+def fetch_path(purl, to=None):
     """Fetch the purl and return the location of the fetched tarball."""
     try:
-        return fetch_url(url=purl).path
+        return fetch_url(url=purl, to=to).path
     except (ValueError, requests.RequestException) as e:
         logger.warning("Failed to fetch package: %s - %s", purl, e)
-        return None
+
+
+def check_input_and_return_purl(project, purl_type):
+    """Validate the input and return a PURL of the expected ``purl_type``."""
+    input_sources = project.inputsources.all()
+    if len(input_sources) != 1:
+        error_msg = f"Only 1 {purl_type} purl is accepted."
+        raise ValueError(error_msg)
+    # Strip the qualifiers if present as this is not needed.
+    project_input = str(input_sources[0]).split("?")[0]
+    input_purl = PackageURL.from_string(project_input)
+
+    if input_purl.type != purl_type:
+        error_msg = f"Only {purl_type} purl is supported."
+        raise ValueError(error_msg)
+    if not input_purl.version:
+        error_msg = "Version is required."
+        raise ValueError(error_msg)
+
+    return input_purl
