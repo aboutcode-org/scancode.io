@@ -29,6 +29,7 @@ class FindVulnerabilities(Pipeline):
     Find vulnerabilities for packages and dependencies in the VulnerableCode database.
 
     Vulnerability data is stored on each package and dependency instance.
+    The Debian packages are looked up by their source package.
     """
 
     download_inputs = False
