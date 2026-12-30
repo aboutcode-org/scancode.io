@@ -20,7 +20,9 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import json
 import logging
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -35,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 # Pinned Rust toolchain image to make builds reproducible across releases.
 RUST_DOCKER_IMAGE = "rust:1.99"
+RUST_DOCKER_MEMORY_LIMIT = "4g"
+RUST_DOCKER_CPU_LIMIT = "2"
+CONTAINER_CODEBASE_DIR = "/codebase"
+CONTAINER_CARGO_HOME = "/tmp/cargo"  # noqa: S108
 
 
 def build_crates(codebase_dir, cargo_toml_path):
@@ -53,31 +59,37 @@ def build_crates(codebase_dir, cargo_toml_path):
     relative_cargo_toml = cargo_toml_path.relative_to(codebase_dir).as_posix()
     relative_build_dir = build_dir.relative_to(codebase_dir).as_posix()
 
-    container_cargo_toml = f"/codebase/{relative_cargo_toml}"
-    container_build_dir = f"/codebase/{relative_build_dir}"
+    container_cargo_toml = f"{CONTAINER_CODEBASE_DIR}/{relative_cargo_toml}"
+    container_build_dir = f"{CONTAINER_CODEBASE_DIR}/{relative_build_dir}"
 
     # Since we will use the .d file for deployment and development file
     # mapping, we will not require building with DWARF debug symbols. If we
     # later decide to include DWARF, we can add the following to the
     # command:
-    # "--env", "RUSTFLAGS=-C debuginfo=2",
+    # "--env=RUSTFLAGS=-C debuginfo=2",
     cmd = [
-        "docker",
+        shutil.which("docker"),
         "run",
         "--rm",
-        "--volume",
-        f"{codebase_dir}:/codebase",
-        "--workdir",
-        "/codebase",
-        RUST_DOCKER_IMAGE,
-        "cargo",
-        "build",
-        "--release",
-        "--manifest-path",
-        container_cargo_toml,
-        "--target-dir",
-        container_build_dir,
+        f"--memory={RUST_DOCKER_MEMORY_LIMIT}",
+        f"--cpus={RUST_DOCKER_CPU_LIMIT}",
     ]
+    if hasattr(os, "getuid"):
+        cmd.append(f"--user={os.getuid()}:{os.getgid()}")
+
+    cmd.extend(
+        [
+            f"--env=CARGO_HOME={CONTAINER_CARGO_HOME}",
+            f"--volume={codebase_dir}:{CONTAINER_CODEBASE_DIR}",
+            f"--workdir={CONTAINER_CODEBASE_DIR}",
+            RUST_DOCKER_IMAGE,
+            "cargo",
+            "build",
+            "--release",
+            f"--manifest-path={container_cargo_toml}",
+            f"--target-dir={container_build_dir}",
+        ]
+    )
 
     # Conditionally add --locked if Cargo.lock exists alongside Cargo.toml
     # Many published crates don't ship a Cargo.lock. Having `--locked`
@@ -90,6 +102,7 @@ def build_crates(codebase_dir, cargo_toml_path):
         run_command_safely(cmd)
     except subprocess.SubprocessError as error:
         logger.warning(f"Failed to build the Rust crate in Docker: {error}")
+        shutil.rmtree(to_dir, ignore_errors=True)
         return False, cargo_toml_path, codebase_dir
 
     # Move the development code under the /codebase/from/
@@ -103,42 +116,44 @@ def build_crates(codebase_dir, cargo_toml_path):
     return True, new_cargo_toml_path, from_dir
 
 
-def check_input_and_return_purl(project):
-    """Validate the input and return a cargo PURL."""
-    input_sources = project.inputsources.all()
-    if len(input_sources) != 1:
-        error_msg = "Only 1 cargo purl is accepted."
-        raise ValueError(error_msg)
-    # Strip the qualifiers if present as this is not needed
-    project_input = str(input_sources[0]).split("?")[0]
-    input_purl = PackageURL.from_string(project_input)
-
-    if input_purl.type != "cargo":
-        error_msg = "Only cargo purl is supported."
-        raise ValueError(error_msg)
-    if not input_purl.version:
-        error_msg = "Version is required."
-        raise ValueError(error_msg)
-
-    return input_purl
-
-
 def get_repository_value_from_cargo_toml(cargo_toml_path):
     """Get the repository value from Cargo.toml."""
-    path = Path(cargo_toml_path)
-    if not path.exists():
-        raise FileNotFoundError(f"{cargo_toml_path} not found")
+    with Path(cargo_toml_path).open("rb") as cargo_toml_file:
+        cargo_toml = tomllib.load(cargo_toml_file)
 
-    with path.open("rb") as f:
-        data = tomllib.load(f)
-
-    return data.get("package", {}).get("repository", "")
+    return cargo_toml.get("package", {}).get("repository", "")
 
 
-def fetch_inputs(purl):
+def get_vcs_info(cargo_toml_path):
+    """
+    Read the ``.cargo_vcs_info.json`` file next to ``cargo_toml_path`` and
+    return ``(commit_sha1, path_in_vcs)``.
+
+    Cargo generates ``.cargo_vcs_info.json`` when publishing a crate from a
+    Git repository to record the exact commit hash (``git.sha1``) and the
+    crate's folder inside the repository (``path_in_vcs``).
+
+    Return ``(None, None)`` if the file is missing or cannot be parsed.
+    """
+    vcs_info_path = Path(cargo_toml_path).with_name(".cargo_vcs_info.json")
+    if not vcs_info_path.is_file():
+        return None, None
+
+    try:
+        vcs_info = json.loads(vcs_info_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("Failed to parse %s", vcs_info_path)
+        return None, None
+
+    commit_sha1 = vcs_info.get("git", {}).get("sha1") or None
+    path_in_vcs = vcs_info.get("path_in_vcs")
+    return commit_sha1, path_in_vcs
+
+
+def fetch_inputs(purl, download_directory=None):
     """Fetch the source for the given input purl."""
     purl_str = PackageURL.to_string(purl)
-    purl_src_path = fetch.fetch_path(purl_str)
+    purl_src_path = fetch.fetch_path(purl_str, to=download_directory)
     if not purl_src_path:
         err_msg = f"No source could be resolved for {purl}."
         raise ValueError(err_msg)
@@ -150,7 +165,19 @@ def get_cargo_toml_path(codebase_dir, purl):
     path = Path(codebase_dir) / f"{purl.name}-{purl.version}" / "Cargo.toml"
     if path.exists():
         return path
-    return None
+
+
+def get_relative_rlib_path(rlib_path, codebase_path):
+    """
+    Return ``rlib_path`` relative to ``codebase_path`` or the Docker container
+    mount point, or None if it cannot be resolved.
+    """
+    path = Path(rlib_path)
+    for base in (CONTAINER_CODEBASE_DIR, codebase_path):
+        try:
+            return str(path.relative_to(base))
+        except ValueError:
+            continue
 
 
 def get_rust_file_paths(location):
@@ -176,15 +203,7 @@ def parse_d_file(path):
         return "", []
 
     rust_lib, dep_paths = cleaned_context.split(":", 1)
-    rust_lib_path = rust_lib.strip()
-
-    file_paths = []
-    for file_path in dep_paths.split():
-        file_path = file_path.strip()
-        if file_path:
-            file_paths.append(file_path)
-
-    return rust_lib_path, file_paths
+    return rust_lib.strip(), dep_paths.split()
 
 
 def find_crate_subdirectory(source_repo_path, purl):
@@ -216,5 +235,3 @@ def find_crate_subdirectory(source_repo_path, purl):
         candidate_crate_dir = cargo_toml.parent
         if candidate_crate_dir.name in expected_crate_dir_names:
             return candidate_crate_dir
-
-    return None

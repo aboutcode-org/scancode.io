@@ -20,7 +20,8 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/nexB/scancode.io for support and download.
 
-
+import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -34,7 +35,7 @@ from scanpipe.pipes import rust
 
 
 class ScanPipeRustPipesTest(TestCase):
-    def test_get_cargo_toml_path_found(self):
+    def test_scanpipe_pipes_rust_get_cargo_toml_path_found(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             base = Path(tmp_dir)
             crate_dir = base / "test-1.0.0"
@@ -46,18 +47,17 @@ class ScanPipeRustPipesTest(TestCase):
             found_path = rust.get_cargo_toml_path(base, purl)
             self.assertEqual(found_path, cargo_toml)
 
-    def test_get_cargo_toml_path_not_found(self):
+    def test_scanpipe_pipes_rust_get_cargo_toml_path_not_found(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             base = Path(tmp_dir)
             purl = PackageURL.from_string("pkg:cargo/test@1.0.0")
             found_path = rust.get_cargo_toml_path(base, purl)
             self.assertIsNone(found_path)
 
-    @mock.patch("pathlib.Path.exists", return_value=True)
     @mock.patch("pathlib.Path.open", new_callable=mock.mock_open)
     @mock.patch("scanpipe.pipes.rust.tomllib.load")
-    def test_get_repository_value_from_cargo_toml_success(
-        self, mock_tomllib_load, mock_file_open, mock_exists
+    def test_scanpipe_pipes_rust_get_repository_value_from_cargo_toml_success(
+        self, mock_tomllib_load, mock_file_open
     ):
         mock_tomllib_load.return_value = {
             "package": {"repository": "https://github.com/owner/repo"}
@@ -65,36 +65,40 @@ class ScanPipeRustPipesTest(TestCase):
         repo_url = rust.get_repository_value_from_cargo_toml("Cargo.toml")
         self.assertEqual(repo_url, "https://github.com/owner/repo")
 
-    @mock.patch("pathlib.Path.exists", return_value=False)
-    def test_get_repository_value_from_cargo_toml_missing(self, mock_exists):
+    def test_scanpipe_pipes_rust_get_repository_value_from_cargo_toml_missing(self):
         with self.assertRaises(FileNotFoundError):
             rust.get_repository_value_from_cargo_toml("/nonexistent/Cargo.toml")
 
-    def test_check_input_and_return_purl_success(self):
-        mock_project = mock.Mock()
-        mock_project.inputsources.all.return_value = ["pkg:cargo/test@1.0.0"]
+    def test_scanpipe_pipes_rust_get_vcs_info_present(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            crate_dir = Path(tmp_dir)
+            cargo_toml = crate_dir / "Cargo.toml"
+            cargo_toml.touch()
+            (crate_dir / ".cargo_vcs_info.json").write_text(
+                json.dumps(
+                    {
+                        "git": {"sha1": "aac209a68b2d56f36b17f6d247f1610751225750"},
+                        "path_in_vcs": "crates/uselesskey-hmac",
+                    }
+                )
+            )
+            sha1, path_in_vcs = rust.get_vcs_info(cargo_toml)
+            self.assertEqual(sha1, "aac209a68b2d56f36b17f6d247f1610751225750")
+            self.assertEqual(path_in_vcs, "crates/uselesskey-hmac")
 
-        purl = rust.check_input_and_return_purl(mock_project)
-        self.assertEqual(purl.type, "cargo")
-        self.assertEqual(purl.name, "test")
-        self.assertEqual(purl.version, "1.0.0")
+    def test_scanpipe_pipes_rust_get_vcs_info_missing_and_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            crate_dir = Path(tmp_dir)
+            cargo_toml = crate_dir / "Cargo.toml"
+            cargo_toml.touch()
+            self.assertEqual(rust.get_vcs_info(cargo_toml), (None, None))
 
-    def test_check_input_and_return_purl_invalid_type(self):
-        mock_project = mock.Mock()
-        mock_project.inputsources.all.return_value = ["pkg:pypi/test@1.0.0"]
+            (crate_dir / ".cargo_vcs_info.json").write_text("{not valid json")
+            self.assertEqual(rust.get_vcs_info(cargo_toml), (None, None))
 
-        with self.assertRaises(ValueError):
-            rust.check_input_and_return_purl(mock_project)
-
-    def test_check_input_and_return_purl_missing_version(self):
-        mock_project = mock.Mock()
-        mock_project.inputsources.all.return_value = ["pkg:cargo/test"]
-
-        with self.assertRaises(ValueError):
-            rust.check_input_and_return_purl(mock_project)
-
+    @mock.patch("scanpipe.pipes.rust.shutil.which", return_value="/usr/bin/docker")
     @mock.patch("scanpipe.pipes.rust.run_command_safely")
-    def test_build_crates_success(self, mock_run_cmd):
+    def test_scanpipe_pipes_rust_build_crates_success(self, mock_run_cmd, mock_which):
         with tempfile.TemporaryDirectory() as temp_dir:
             base_path = Path(temp_dir)
             cargo_path = base_path / "Cargo.toml"
@@ -116,8 +120,38 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(new_devel_dir, base_path / "from")
             self.assertEqual(new_cargo_toml_path, base_path / "from" / "Cargo.toml")
 
+            cmd = mock_run_cmd.call_args.args[0]
+            self.assertEqual(cmd[0], "/usr/bin/docker")
+            self.assertIn(f"--memory={rust.RUST_DOCKER_MEMORY_LIMIT}", cmd)
+            self.assertIn(f"--cpus={rust.RUST_DOCKER_CPU_LIMIT}", cmd)
+            self.assertIn(f"--env=CARGO_HOME={rust.CONTAINER_CARGO_HOME}", cmd)
+            self.assertIn(f"--volume={base_path}:/codebase", cmd)
+            self.assertIn("--workdir=/codebase", cmd)
+            self.assertIn("--manifest-path=/codebase/Cargo.toml", cmd)
+            self.assertIn("--target-dir=/codebase/to", cmd)
+            if hasattr(os, "getuid"):
+                self.assertIn(f"--user={os.getuid()}:{os.getgid()}", cmd)
+            self.assertNotIn("--locked", cmd)
+
+    @mock.patch("scanpipe.pipes.rust.shutil.which", return_value="/usr/bin/docker")
     @mock.patch("scanpipe.pipes.rust.run_command_safely")
-    def test_build_crates_failure(self, mock_run_cmd):
+    def test_scanpipe_pipes_rust_build_crates_with_cargo_lock(
+        self, mock_run_cmd, mock_which
+    ):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base_path = Path(temp_dir)
+            cargo_path = base_path / "Cargo.toml"
+            cargo_path.touch()
+            (base_path / "Cargo.lock").touch()
+
+            success, _, _ = rust.build_crates(base_path, cargo_path)
+            self.assertTrue(success)
+            cmd = mock_run_cmd.call_args.args[0]
+            self.assertIn("--locked", cmd)
+
+    @mock.patch("scanpipe.pipes.rust.shutil.which", return_value="/usr/bin/docker")
+    @mock.patch("scanpipe.pipes.rust.run_command_safely")
+    def test_scanpipe_pipes_rust_build_crates_failure(self, mock_run_cmd, mock_which):
         mock_run_cmd.side_effect = subprocess.SubprocessError("build failed")
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -133,7 +167,23 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(returned_cargo_toml, cargo_path)
             self.assertEqual(returned_devel_dir, base_path)
 
-    def test_parse_d_file_valid(self):
+    def test_scanpipe_pipes_rust_get_relative_rlib_path(self):
+        codebase = Path("/workspace/project/codebase")
+        self.assertEqual(
+            rust.get_relative_rlib_path("/codebase/to/release/librand.rlib", codebase),
+            "to/release/librand.rlib",
+        )
+        self.assertEqual(
+            rust.get_relative_rlib_path(
+                "/workspace/project/codebase/to/release/librand.rlib", codebase
+            ),
+            "to/release/librand.rlib",
+        )
+        self.assertIsNone(
+            rust.get_relative_rlib_path("/other/path/librand.rlib", codebase)
+        )
+
+    def test_scanpipe_pipes_rust_parse_d_file_valid(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             d_file = Path(tmp_dir) / "test.d"
             d_file.write_text("/codebase/to/release/libtest.rlib: /src/a.rs /src/b.rs")
@@ -141,7 +191,7 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(rust_lib_path, "/codebase/to/release/libtest.rlib")
             self.assertEqual(file_paths, ["/src/a.rs", "/src/b.rs"])
 
-    def test_parse_d_file_invalid_no_colon(self):
+    def test_scanpipe_pipes_rust_parse_d_file_invalid_no_colon(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             d_file = Path(tmp_dir) / "test.d"
             d_file.write_text("not a valid .d file")
@@ -149,12 +199,12 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(rust_lib_path, "")
             self.assertEqual(file_paths, [])
 
-    def test_parse_d_file_missing_file(self):
+    def test_scanpipe_pipes_rust_parse_d_file_missing_file(self):
         rust_lib_path, file_paths = rust.parse_d_file("/nonexistent/file.d")
         self.assertEqual(rust_lib_path, "")
         self.assertEqual(file_paths, [])
 
-    def test_get_rust_file_paths(self):
+    def test_scanpipe_pipes_rust_get_rust_file_paths(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             d_file = Path(tmp_dir) / "test.d"
             d_file.write_text("/codebase/lib.rlib: /src/a.rs /src/b.rs")
@@ -162,7 +212,7 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(rust_lib_path, "/codebase/lib.rlib")
             self.assertEqual(paths, {"rust_file_paths": ["/src/a.rs", "/src/b.rs"]})
 
-    def test_get_rust_file_paths_empty(self):
+    def test_scanpipe_pipes_rust_get_rust_file_paths_empty(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             d_file = Path(tmp_dir) / "test.d"
             d_file.write_text("")
@@ -170,7 +220,7 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(rust_lib_path, "")
             self.assertEqual(paths, {})
 
-    def test_find_crate_subdirectory_at_root(self):
+    def test_scanpipe_pipes_rust_find_crate_subdirectory_at_root(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = Path(tmp_dir) / "repo-0.2.0"
             crate_dir = repo / "uselesskey-hmac"
@@ -181,7 +231,7 @@ class ScanPipeRustPipesTest(TestCase):
             result = rust.find_crate_subdirectory(repo, purl)
             self.assertEqual(result, crate_dir)
 
-    def test_find_crate_subdirectory_monorepo(self):
+    def test_scanpipe_pipes_rust_find_crate_subdirectory_monorepo(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = Path(tmp_dir) / "repo-0.2.0"
             crate_dir = repo / "crates" / "uselesskey-hmac"
@@ -194,7 +244,7 @@ class ScanPipeRustPipesTest(TestCase):
             result = rust.find_crate_subdirectory(repo, purl)
             self.assertEqual(result, crate_dir)
 
-    def test_find_crate_subdirectory_not_found(self):
+    def test_scanpipe_pipes_rust_find_crate_subdirectory_not_found(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = Path(tmp_dir) / "repo-0.2.0"
             repo.mkdir()
@@ -204,7 +254,7 @@ class ScanPipeRustPipesTest(TestCase):
             result = rust.find_crate_subdirectory(repo, purl)
             self.assertIsNone(result)
 
-    def test_find_crate_subdirectory_crate_name_with_version(self):
+    def test_scanpipe_pipes_rust_find_crate_subdirectory_crate_name_with_version(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = Path(tmp_dir) / "repo"
             crate_dir = repo / "uselesskey-hmac-0.2.0"
@@ -216,17 +266,17 @@ class ScanPipeRustPipesTest(TestCase):
             self.assertEqual(result, crate_dir)
 
     @mock.patch("scanpipe.pipes.rust.fetch.fetch_path")
-    def test_fetch_inputs_success(self, mock_fetch_path):
+    def test_scanpipe_pipes_rust_fetch_inputs_success(self, mock_fetch_path):
         purl = PackageURL.from_string("pkg:cargo/rand@0.7.2")
         mock_fetch_path.return_value = "/safe/rand-0.7.2.crate"
 
-        result = rust.fetch_inputs(purl)
+        result = rust.fetch_inputs(purl, "/downloads")
 
         self.assertEqual(Path("/safe/rand-0.7.2.crate"), result)
-        mock_fetch_path.assert_called_once_with("pkg:cargo/rand@0.7.2")
+        mock_fetch_path.assert_called_once_with("pkg:cargo/rand@0.7.2", to="/downloads")
 
     @mock.patch("scanpipe.pipes.rust.fetch.fetch_path")
-    def test_fetch_inputs_fail(self, mock_fetch_path):
+    def test_scanpipe_pipes_rust_fetch_inputs_fail(self, mock_fetch_path):
         purl = PackageURL.from_string("pkg:cargo/does-not-exist@1.0")
         mock_fetch_path.return_value = None
 

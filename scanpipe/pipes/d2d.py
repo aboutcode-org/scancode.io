@@ -2288,31 +2288,7 @@ def map_rust_paths(project, logger=None):
     for resource in data_resources:
         try:
             rlib_path_str, paths = rust.get_rust_file_paths(resource.location_path)
-            rlib_path = Path(rlib_path_str)
-            rlib_resource = None
-            try:
-                if rlib_path_str.startswith("/codebase/"):
-                    clean_rlib_path = str(rlib_path.relative_to("/codebase"))
-                else:
-                    clean_rlib_path = str(rlib_path.relative_to(project.codebase_path))
-
-                rlib_resource = (
-                    project.codebaseresources.files()
-                    .to_codebase()
-                    .filter(path=clean_rlib_path)
-                    .first()
-                )
-            except ValueError:
-                pass
-
-            if rlib_resource:
-                rlib_resource.update_extra_data(paths)
-                target_rlib_ids.append(rlib_resource.id)
-            elif logger:
-                logger(
-                    f"Warning: Could not find rlib file {rlib_path_str} in database."
-                )
-        except Exception as exception:
+        except (OSError, UnicodeDecodeError) as exception:
             project.add_warning(
                 exception=exception,
                 object_instance=resource,
@@ -2320,6 +2296,29 @@ def map_rust_paths(project, logger=None):
                 model="map_rust_paths",
                 details={"path": resource.path},
             )
+            continue
+
+        clean_rlib_path = rust.get_relative_rlib_path(
+            rlib_path_str, project.codebase_path
+        )
+        if not clean_rlib_path:
+            if logger:
+                logger(
+                    f"Warning: Could not find rlib file {rlib_path_str} in database."
+                )
+            continue
+
+        rlib_resource = (
+            project.codebaseresources.files()
+            .to_codebase()
+            .filter(path=clean_rlib_path)
+            .first()
+        )
+        if rlib_resource:
+            rlib_resource.update_extra_data(paths)
+            target_rlib_ids.append(rlib_resource.id)
+        elif logger:
+            logger(f"Warning: Could not find rlib file {rlib_path_str} in database.")
 
     to_resources = project.codebaseresources.filter(id__in=target_rlib_ids)
 
