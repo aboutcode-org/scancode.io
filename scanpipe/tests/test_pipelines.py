@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 from contextlib import redirect_stderr
@@ -1380,6 +1381,7 @@ class PipelinesIntegrationTest(TestCase):
             "Shaded classes must not be attributed from the main htrace-core package",
         )
 
+    @mock.patch("scanpipe.pipes.source_repo.download_src_repo")
     @mock.patch("scanpipe.pipes.source_repo.get_src_repo_download_url")
     @mock.patch("scanpipe.pipes.rust.build_crates")
     @mock.patch("scanpipe.pipes.rust.fetch_inputs")
@@ -1388,6 +1390,7 @@ class PipelinesIntegrationTest(TestCase):
         mock_rust_fetch_inputs,
         mock_build_crates,
         mock_get_src_repo_download_url,
+        mock_download_src_repo,
     ):
         pipeline_name = "scan_rust_package"
         project1 = make_project()
@@ -1401,36 +1404,92 @@ class PipelinesIntegrationTest(TestCase):
         mock_rust_fetch_inputs.return_value = crate_source
 
         def mock_make_built_crate(codebase_dir, cargo_toml_path):
-            from_dir = Path(codebase_dir) / "from"
-            to_dir = Path(codebase_dir) / "to"
-            to_dir.mkdir(exist_ok=True)
-            built_crate_dir = from_dir / "rand-0.7.2"
-            built_crate_dir.mkdir(parents=True, exist_ok=True)
-            copy_input(crate_source / "Cargo.toml", built_crate_dir)
-            return True, built_crate_dir / "Cargo.toml", from_dir
+            codebase_dir = Path(codebase_dir)
+            cargo_toml_path = Path(cargo_toml_path)
+            from_dir = codebase_dir / "from"
+            to_release_dir = codebase_dir / "to" / "release"
+            from_dir.mkdir(exist_ok=True)
+            to_release_dir.mkdir(parents=True, exist_ok=True)
+
+            for item in list(codebase_dir.iterdir()):
+                if item.name not in ("from", "to"):
+                    shutil.move(str(item), str(from_dir / item.name))
+
+            (to_release_dir / "librand.rlib").write_bytes(b"fake rlib")
+            (to_release_dir / "librand.d").write_text(
+                "/codebase/to/release/librand.rlib: "
+                "/codebase/from/rand-0.7.2/src/lib.rs"
+            )
+            new_cargo_toml = from_dir / cargo_toml_path.relative_to(codebase_dir)
+            return True, new_cargo_toml, from_dir
 
         mock_build_crates.side_effect = mock_make_built_crate
-
         mock_get_src_repo_download_url.return_value = (
+            "https://github.com/rust-random/rand/archive/0.7.2.tar.gz",
             None,
-            "No source repository URL found in Cargo.toml.",
         )
 
-        exitcode, out = pipeline.execute()
-        self.assertEqual(0, exitcode, msg=out)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo_archive = Path(tmp_dir) / "rand-repo.tar.gz"
+            repo_root = Path(tmp_dir) / "rand-0.7.2"
+            (repo_root / "src").mkdir(parents=True)
+            (repo_root / "benches").mkdir(parents=True)
+            shutil.copy(crate_source / "Cargo.toml", repo_root / "Cargo.toml")
+            shutil.copy(crate_source / "src" / "lib.rs", repo_root / "src" / "lib.rs")
+            (repo_root / "benches" / "bench.rs").write_text("fn bench() {}\n")
+            with tarfile.open(repo_archive, "w:gz") as tar:
+                tar.add(repo_root, arcname=repo_root.name)
+
+            mock_download_src_repo.return_value = repo_archive
+
+            exitcode, out = pipeline.execute()
+            self.assertEqual(0, exitcode, msg=out)
+
+        mock_build_crates.assert_called_once()
+        mock_download_src_repo.assert_called_once_with(
+            "https://github.com/rust-random/rand/archive/0.7.2.tar.gz",
+            project1.tmp_path,
+        )
 
         self.assertEqual(1, project1.discoveredpackages.count())
         package = project1.discoveredpackages.get()
         self.assertEqual("pkg:cargo/rand@0.7.2", package.purl)
 
-    @mock.patch("scanpipe.pipes.utils.check_docker_command")
+        # License validation detects MIT OR Apache-2.0 vs GPL-3.0-only mismatch.
+        self.assertTrue(package.has_license_issue)
+        self.assertEqual(
+            package.extra_data["issues"][0]["issue_type"], "License Mismatch"
+        )
+        cargo_resource = project1.codebaseresources.get(
+            path="from/rand-0.7.2/Cargo.toml"
+        )
+        self.assertEqual(cargo_resource.status, flag.LICENSE_MISMATCH)
+
+        # D2D mapping creates rust_file_paths relation from .d file.
+        rust_relations = project1.codebaserelations.filter(map_type="rust_file_paths")
+        self.assertEqual(1, rust_relations.count())
+        relation = rust_relations.get()
+        self.assertEqual(relation.from_resource.path, "from/rand-0.7.2/src/lib.rs")
+        self.assertEqual(relation.to_resource.path, "to/release/librand.rlib")
+
+        # Source repository comparison summary is populated correctly.
+        summary = package.extra_data["comparison_summary"]
+        self.assertEqual(summary["total_matching_files"], 2)
+        self.assertEqual(summary["total_files_in_source_crate"], 2)
+        self.assertEqual(summary["mismatches"]["mismatches"], [])
+        self.assertEqual(summary["mismatches"]["input_source_only"], [])
+        self.assertEqual(
+            summary["mismatches"]["source_repo_only"], ["[Directory] benches"]
+        )
+
+    @mock.patch("scanpipe.pipes.docker.check_docker_command")
     def test_scanpipe_scan_rust_package_availability_no_docker(self, mock_check_docker):
         mock_check_docker.return_value = False
 
         reason = scan_rust_package.ScanRustPackage.get_availability()
         self.assertEqual("Docker is required and its daemon must be running.", reason)
 
-    @mock.patch("scanpipe.pipes.utils.check_docker_command")
+    @mock.patch("scanpipe.pipes.docker.check_docker_command")
     def test_scanpipe_scan_rust_package_availability_with_docker(
         self, mock_check_docker
     ):

@@ -20,7 +20,6 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
-import tempfile
 from pathlib import Path
 
 from scanpipe.pipelines.deploy_to_develop import DeployToDevelop
@@ -28,11 +27,12 @@ from scanpipe.pipelines.scan_codebase import ScanCodebase
 from scanpipe.pipelines.scan_single_package import ScanSinglePackage
 from scanpipe.pipes import d2d
 from scanpipe.pipes import d2d_config
+from scanpipe.pipes import docker
+from scanpipe.pipes import fetch
 from scanpipe.pipes import flag
 from scanpipe.pipes import license_validation
 from scanpipe.pipes import rust
 from scanpipe.pipes import source_repo
-from scanpipe.pipes import utils
 
 
 class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
@@ -56,17 +56,23 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
         - The Docker daemon (``DOCKER_HOST``) can see the same ``workspace``
           volume as the worker.
 
-        The default Compose stack provides both through the ``dind`` service,
-        see ``docker-compose.yml``.
+        To enable this in Docker Compose, layer the optional DinD override file
+        on top of the default stack::
+
+            docker compose -f docker-compose.yml -f docker-compose.dind.yml up -d
+
+        Note: ``cargo build`` runs untrusted crate code (``build.rs`` and
+        procedural macros) with network access. The build container is
+        constrained with memory (``4g``) and CPU (``2``) limits and runs as
+        the worker UID/GID.
     """
 
     download_inputs = False
 
     @classmethod
     def get_availability(cls):
-        if not utils.check_docker_command():
+        if not docker.check_docker_command():
             return "Docker is required and its daemon must be running."
-        return None
 
     @classmethod
     def steps(cls):
@@ -94,11 +100,11 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
 
     def check_input_and_return_purl(self):
         """Validate the input is a PURL string and return the PURL object."""
-        self.purl = rust.check_input_and_return_purl(self.project)
+        self.purl = fetch.check_input_and_return_purl(self.project, purl_type="cargo")
 
     def fetch_inputs(self):
         """Fetch the source of the given PURL."""
-        self.from_files = rust.fetch_inputs(self.purl)
+        self.from_files = rust.fetch_inputs(self.purl, self.project.tmp_path)
 
     def collect_input_info(self):
         """Collect information about the input."""
@@ -143,7 +149,9 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
         Validate the correctness of the package license compare with the
         detected license from the codebase.
         """
-        license_validation.validate_package_license_integrity(self.project)
+        license_validation.validate_package_license_integrity(
+            self.project, self.scan_output_location
+        )
 
     def identify_built_sources(self):
         """Identify the built sources from the '.d' file in the "to" directory."""
@@ -171,13 +179,17 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
         download url.
         """
         self.src_download_url = None
+        self.commit_sha1 = None
+        self.path_in_vcs = None
         if not self.cargo_toml_path:
             return
 
+        self.commit_sha1, self.path_in_vcs = rust.get_vcs_info(self.cargo_toml_path)
         repository_url = rust.get_repository_value_from_cargo_toml(self.cargo_toml_path)
         self.src_download_url, warning = source_repo.get_src_repo_download_url(
             repository_url=repository_url,
             version=self.purl.version,
+            commit_sha1=self.commit_sha1,
         )
         if warning:
             self.project.add_warning(description=warning)
@@ -188,7 +200,9 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
         if not self.src_download_url:
             return
 
-        self.src_repo_path = source_repo.download_src_repo(self.src_download_url)
+        self.src_repo_path = source_repo.download_src_repo(
+            self.src_download_url, self.project.tmp_path
+        )
         if not self.src_repo_path:
             self.project.add_warning(
                 description=(
@@ -206,28 +220,15 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
         if not self.src_repo_path:
             return
 
-        from_resources = (
-            self.project.codebaseresources.files().from_codebase().has_value("sha1")
-        )
-        input_files = utils.get_all_files_from_resources(
-            from_resources, base_path_prefix="from/"
-        )
-
-        with tempfile.TemporaryDirectory() as source_repo_path:
-            self.extract_archive(self.src_repo_path, source_repo_path)
-
-            # If the crate lives in a subdirectory of the repository
-            # (monorepo layout), narrow the comparison to that subdirectory.
-            crate_subdir = rust.find_crate_subdirectory(
-                source_repo_path=source_repo_path,
+        self.matched_count, self.mismatches = (
+            source_repo.compare_src_repo_with_codebase(
+                project=self.project,
                 purl=self.purl,
+                src_repo_path=self.src_repo_path,
+                path_in_vcs=self.path_in_vcs,
+                find_crate_subdir=rust.find_crate_subdirectory,
             )
-            if crate_subdir:
-                source_repo_path = crate_subdir
-
-            self.matched_count, self.mismatches = utils.compare_directories(
-                input_files, source_repo_path
-            )
+        )
 
     def update_comparison_summary(self):
         """Update the comparison summary in the discovered package."""
@@ -237,10 +238,7 @@ class ScanRustPackage(ScanSinglePackage, DeployToDevelop, ScanCodebase):
         source_repo.update_comparison_summary(
             project=self.project,
             purl=self.purl,
-            devel_codebase_dir=self.devel_codebase_dir,
             src_repo_url=self.src_download_url,
-            package_name=self.purl.name,
-            package_version=self.purl.version,
             matched_count=self.matched_count,
             mismatches=self.mismatches,
         )

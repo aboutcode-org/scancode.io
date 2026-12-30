@@ -22,6 +22,7 @@
 
 import io
 import json
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
@@ -497,3 +498,23 @@ class ScanPipeDockerPipesTest(TestCase):
         }
         p1.update_extra_data(from_old_rootfs)
         self.assertEqual([], docker.get_layers_data(p1))
+
+    @mock.patch("scanpipe.pipes.docker.shutil.which", return_value=None)
+    def test_scanpipe_pipes_docker_check_docker_command_no_executable(self, mock_which):
+        self.assertFalse(docker.check_docker_command())
+
+    @mock.patch("scanpipe.pipes.docker.subprocess.run")
+    @mock.patch("scanpipe.pipes.docker.shutil.which", return_value="/usr/bin/docker")
+    def test_scanpipe_pipes_docker_check_docker_command_daemon_running(
+        self, mock_which, mock_run
+    ):
+        mock_run.return_value = mock.Mock(returncode=0)
+        self.assertTrue(docker.check_docker_command())
+
+    @mock.patch("scanpipe.pipes.docker.subprocess.run")
+    @mock.patch("scanpipe.pipes.docker.shutil.which", return_value="/usr/bin/docker")
+    def test_scanpipe_pipes_docker_check_docker_command_daemon_not_running(
+        self, mock_which, mock_run
+    ):
+        mock_run.side_effect = subprocess.SubprocessError("daemon not running")
+        self.assertFalse(docker.check_docker_command())

@@ -22,6 +22,8 @@
 
 import logging
 import re
+import shutil
+import subprocess
 import tarfile
 import threading
 from collections import defaultdict
@@ -474,3 +476,19 @@ def get_layers_data(project):
             )
 
     return layers_data
+
+
+def check_docker_command():
+    """Check if the Docker command is available and the daemon is running."""
+    docker_path = shutil.which("docker")
+    if not docker_path:
+        return False
+
+    try:
+        subprocess.run(  # noqa: S603
+            [docker_path, "info"], capture_output=True, check=True, timeout=5
+        )
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return False
+
+    return True
