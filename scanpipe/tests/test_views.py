@@ -1605,7 +1605,7 @@ class ScanPipeViewsTest(TestCase):
 
         self.assertContains(response, package_with_issue.package_url)
         self.assertContains(response, package_without_issue.package_url)
-        self.assertContains(response, 'title="Package Issue"', count=1)
+        self.assertContains(response, 'title="License Mismatch"', count=1)
 
     def test_scanpipe_views_discovered_dependency_views(self):
         DiscoveredPackage.create_from_data(self.project1, package_data1)

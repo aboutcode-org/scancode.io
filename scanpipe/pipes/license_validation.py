@@ -20,12 +20,13 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import json
 import logging
 from fnmatch import fnmatch
 
+from license_expression import ExpressionError
 from license_expression import Licensing
 from license_expression import combine_expressions
-from licensedcode.cache import get_index
 
 from scanpipe.pipes import flag
 
@@ -46,39 +47,34 @@ IGNORED_LICENSES = [
 ]
 
 
-def validate_package_license_integrity(project):
+def validate_package_license_integrity(project, scan_output_location=None):
     """Validate the correctness of the package license."""
     licensing = Licensing()
+
+    from_resources = project.codebaseresources.from_codebase()
+    base_resources = (
+        from_resources if from_resources.exists() else project.codebaseresources.all()
+    )
+    resources = base_resources.has_license_expression()
+
+    scan_output = scan_output_location or project.get_latest_output(filename="scancode")
+    license_text_rule_ids = get_license_text_rule_identifiers(scan_output)
+
+    detected_expr = collect_detected_licenses(
+        resources,
+        LICENSE_VALIDATION_IGNORE_PATTERNS,
+        licensing=licensing,
+        license_text_rule_ids=license_text_rule_ids,
+    )
+    if detected_expr is None:
+        return
+
+    detected_lic_exp = str(licensing.dedup(detected_expr))
 
     for package in project.discoveredpackages.all():
         package_lic = package.get_declared_license_expression()
         if not package_lic:
             continue
-
-        if package.type == "cargo":
-            # A single cargo package only has one Cargo.toml file
-            # meaning only one package is defined. Therefore, we don't
-            # need to check for the package_uid
-            # In addition, the package_uid is not populated to source files:
-            # https://github.com/aboutcode-org/scancode.io/issues/2169
-            # so we set package_uid to None to consider all resources
-            # in the codebase for license validation.
-            package_uid = None
-        else:
-            package_uid = package.package_uid
-
-        resources = project.codebaseresources.from_codebase().has_license_expression()
-        detected_expr = collect_detected_licenses(
-            resources,
-            LICENSE_VALIDATION_IGNORE_PATTERNS,
-            package_uid,
-            licensing=licensing,
-        )
-
-        if detected_expr is None:
-            continue
-
-        detected_lic_exp = str(licensing.dedup(detected_expr))
 
         if licensing.is_equivalent(detected_expr, package_lic):
             # Clear any previous mismatch state so re-runs are idempotent.
@@ -104,11 +100,13 @@ def validate_package_license_integrity(project):
         )
 
         for datafile_path in package.datafile_paths:
-            if datafile_path.startswith("https://"):
+            datafile_resource = project.codebaseresources.filter(
+                path=datafile_path
+            ).first()
+            if not datafile_resource:
                 continue
-            data_path = project.codebaseresources.get(path=datafile_path)
-            data_path.update(status=flag.LICENSE_ISSUE)
-            data_path.update_extra_data({"issues": [issue]})
+            datafile_resource.update(status=flag.LICENSE_MISMATCH)
+            datafile_resource.update_extra_data({"issues": [issue]})
 
 
 def contains_ignore_pattern(resource_path, ignore_patterns):
@@ -122,14 +120,14 @@ def contains_ignore_pattern(resource_path, ignore_patterns):
 def filter_ignored_licenses(license_expression, licensing):
     """Filter out ignored licenses from a license expression."""
     if license_expression is None:
-        return None
+        return
 
     if isinstance(license_expression, licensing.Symbol):
         if (
             hasattr(license_expression, "key")
             and license_expression.key in IGNORED_LICENSES
         ):
-            return None
+            return
         return license_expression
 
     if isinstance(license_expression, licensing.AND):
@@ -152,32 +150,52 @@ def handle_operator_expression(expression, licensing, operator):
         if filtered_arg is not None:
             args.append(filtered_arg)
     if not args:
-        return None
+        return
     if len(args) == 1:
         return args[0]
 
     return operator(*args)
 
 
-def match_is_license_text(match):
+def get_license_text_rule_identifiers(scan_output_location):
+    """
+    Return the set of rule identifiers flagged as ``is_license_text`` in
+    a ScanCode-toolkit JSON scan's ``license_rule_references``.
+    """
+    license_text_rule_ids = set()
+    if not scan_output_location:
+        return license_text_rule_ids
+
+    try:
+        with open(scan_output_location) as scan_file:
+            scan_data = json.load(scan_file)
+    except (OSError, ValueError):
+        return license_text_rule_ids
+
+    rule_references = scan_data.get("license_rule_references") or []
+    for rule in rule_references:
+        identifier = rule.get("identifier")
+        if rule.get("is_license_text") and identifier:
+            license_text_rule_ids.add(identifier)
+
+    return license_text_rule_ids
+
+
+def match_is_license_text(match, license_text_rule_ids=None):
     """
     Return True if the matched rule is a full license text rather than a
     notice, tag, or reference.
-
-    Read the `is_license_text` flag from the licensedcode rule index using
-    the match's `rule_identifier`.
 
     Return False if the identifier is missing or unknown, or if the rule
     is not a license text.
     """
     identifier = match.get("rule_identifier")
-    if not identifier:
+    if not identifier or not license_text_rule_ids:
         return False
-    rule = get_index().rules_by_id.get(identifier)
-    return bool(rule and rule.is_license_text)
+    return identifier in license_text_rule_ids
 
 
-def collect_match_expressions(resource, licensing):
+def collect_match_expressions(resource, licensing, license_text_rule_ids=None):
     """
     Yield (is_text, expression) pairs for each match on the resource,
     where expression is a parsed and filtered LicenseExpression for that
@@ -190,7 +208,7 @@ def collect_match_expressions(resource, licensing):
                 continue
             try:
                 parsed = licensing.parse(expression)
-            except Exception:
+            except ExpressionError:
                 logger.warning(
                     "Failed to parse the license expression: %s at %s",
                     expression,
@@ -200,7 +218,7 @@ def collect_match_expressions(resource, licensing):
             filtered = filter_ignored_licenses(parsed, licensing)
             if filtered is None:
                 continue
-            yield match_is_license_text(match), filtered
+            yield match_is_license_text(match, license_text_rule_ids), filtered
 
 
 def combine_license_groups(text_licenses, other_licenses, licensing):
@@ -225,13 +243,17 @@ def combine_license_groups(text_licenses, other_licenses, licensing):
         )
 
     if not parts:
-        return None
+        return
 
     return combine_expressions(parts, relation="AND", licensing=licensing)
 
 
 def collect_detected_licenses(
-    resources, ignore_patterns, package_uid=None, licensing=None
+    resources,
+    ignore_patterns,
+    package_uid=None,
+    licensing=None,
+    license_text_rule_ids=None,
 ):
     """
     Collect detected licenses from resources, ignoring the defined patterns.
@@ -251,7 +273,9 @@ def collect_detected_licenses(
         if package_uid and package_uid not in resource.for_packages:
             continue
 
-        for is_text, filtered in collect_match_expressions(resource, licensing):
+        for is_text, filtered in collect_match_expressions(
+            resource, licensing, license_text_rule_ids=license_text_rule_ids
+        ):
             if is_text:
                 if filtered not in text_licenses:
                     text_licenses.append(filtered)

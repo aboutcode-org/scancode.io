@@ -20,6 +20,9 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/nexB/scancode.io for support and download.
 
+import json
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 from django.test import TestCase
@@ -28,69 +31,182 @@ from license_expression import Licensing
 
 from scanpipe.pipes import flag
 from scanpipe.pipes import license_validation
+from scanpipe.tests import make_package
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeLicenseValidationTest(TestCase):
     def setUp(self):
         self.licensing = Licensing()
+        self.project = make_project()
 
-    @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_validate_package_license_integrity_mismatch(
-        self, mock_match_is_license_text
-    ):
-        mock_match_is_license_text.return_value = False
-
-        mock_project = mock.Mock()
-        mock_package = mock.Mock()
-        mock_resource = mock.Mock()
-        mock_data_path = mock.Mock()
-
-        mock_package.type = "pypi"
-        mock_package.package_uid = "pkg:pypi/test@1.0"
-        mock_package.get_declared_license_expression.return_value = "mit"
-        mock_package.datafile_paths = ["src/main.py"]
-        mock_package.extra_data = {}
-
-        mock_project.discoveredpackages.all.return_value = [mock_package]
-
-        mock_resource.path = "src/main.py"
-        mock_resource.for_packages = ["pkg:pypi/test@1.0"]
-        mock_resource.license_detections = [
-            {
-                "license_expression": "gpl-3.0",
-                "matches": [
-                    {
-                        "license_expression": "gpl-3.0",
-                        "rule_identifier": "test",
-                    }
-                ],
-            }
-        ]
-
-        from_codebase_qs = mock_project.codebaseresources.from_codebase.return_value
-        from_codebase_qs.has_license_expression.return_value = [mock_resource]
-
-        mock_data_path.extra_data = {}
-        mock_project.codebaseresources.get.return_value = mock_data_path
-
-        license_validation.validate_package_license_integrity(mock_project)
-
-        package_update_kwargs = mock_package.update.call_args.kwargs
-        self.assertEqual(
-            package_update_kwargs["extra_data"]["issues"][0]["issue_type"],
-            "License Mismatch",
+    def test_scanpipe_pipes_license_validation_validate_mismatch_with_from_tag(self):
+        package = make_package(
+            self.project,
+            package_url="pkg:cargo/rand@0.7.2",
+            declared_license_expression="mit",
+            datafile_paths=["from/rand-0.7.2/Cargo.toml"],
         )
-        self.assertEqual(
-            package_update_kwargs["extra_data"]["issues"][0][
-                "detected_codebase_license"
+        cargo_toml = make_resource_file(
+            self.project,
+            path="from/rand-0.7.2/Cargo.toml",
+        )
+        make_resource_file(
+            self.project,
+            path="from/rand-0.7.2/src/lib.rs",
+            detected_license_expression="gpl-3.0",
+            license_detections=[
+                {
+                    "license_expression": "gpl-3.0",
+                    "matches": [
+                        {
+                            "license_expression": "gpl-3.0",
+                            "rule_identifier": "gpl-3.0_1.RULE",
+                        }
+                    ],
+                }
             ],
-            "gpl-3.0",
         )
-        self.assertTrue(package_update_kwargs["has_license_issue"])
+        # Built artifact under to/ should be ignored when from/ resources exist.
+        make_resource_file(
+            self.project,
+            path="to/release/librand.rlib",
+            detected_license_expression="bsd-new",
+            license_detections=[
+                {
+                    "license_expression": "bsd-new",
+                    "matches": [
+                        {
+                            "license_expression": "bsd-new",
+                            "rule_identifier": "bsd-new_1.RULE",
+                        }
+                    ],
+                }
+            ],
+        )
 
-        mock_data_path.update.assert_called_once_with(status=flag.LICENSE_ISSUE)
+        license_validation.validate_package_license_integrity(self.project)
 
-    def test_contains_ignore_pattern(self):
+        package.refresh_from_db()
+        cargo_toml.refresh_from_db()
+        self.assertTrue(package.has_license_issue)
+        self.assertEqual(
+            package.extra_data["issues"],
+            [
+                {
+                    "issue_type": "License Mismatch",
+                    "declared_license": "mit",
+                    "detected_codebase_license": "gpl-3.0",
+                }
+            ],
+        )
+        self.assertEqual(cargo_toml.status, flag.LICENSE_MISMATCH)
+        self.assertEqual(cargo_toml.extra_data["issues"], package.extra_data["issues"])
+
+    def test_scanpipe_pipes_license_validation_validate_without_from_tag(self):
+        package = make_package(
+            self.project,
+            package_url="pkg:cargo/rand@0.7.2",
+            declared_license_expression="mit",
+            datafile_paths=["rand-0.7.2/Cargo.toml"],
+        )
+        cargo_toml = make_resource_file(
+            self.project,
+            path="rand-0.7.2/Cargo.toml",
+        )
+        make_resource_file(
+            self.project,
+            path="rand-0.7.2/src/lib.rs",
+            detected_license_expression="gpl-3.0",
+            license_detections=[
+                {
+                    "license_expression": "gpl-3.0",
+                    "matches": [
+                        {
+                            "license_expression": "gpl-3.0",
+                            "rule_identifier": "gpl-3.0_1.RULE",
+                        }
+                    ],
+                }
+            ],
+        )
+
+        license_validation.validate_package_license_integrity(self.project)
+
+        package.refresh_from_db()
+        cargo_toml.refresh_from_db()
+        self.assertTrue(package.has_license_issue)
+        self.assertEqual(cargo_toml.status, flag.LICENSE_MISMATCH)
+
+    def test_scanpipe_pipes_license_validation_validate_match_clears_previous_issue(
+        self,
+    ):
+        package = make_package(
+            self.project,
+            package_url="pkg:cargo/rand@0.7.2",
+            declared_license_expression="mit",
+            datafile_paths=["from/rand-0.7.2/Cargo.toml"],
+            has_license_issue=True,
+            extra_data={
+                "issues": [{"issue_type": "License Mismatch"}],
+                "other_key": "keep-me",
+            },
+        )
+        make_resource_file(
+            self.project,
+            path="from/rand-0.7.2/src/lib.rs",
+            detected_license_expression="mit",
+            license_detections=[
+                {
+                    "license_expression": "mit",
+                    "matches": [
+                        {
+                            "license_expression": "mit",
+                            "rule_identifier": "mit_1.RULE",
+                        }
+                    ],
+                }
+            ],
+        )
+
+        license_validation.validate_package_license_integrity(self.project)
+
+        package.refresh_from_db()
+        self.assertFalse(package.has_license_issue)
+        self.assertNotIn("issues", package.extra_data)
+        self.assertEqual(package.extra_data["other_key"], "keep-me")
+
+    def test_scanpipe_pipes_license_validation_skips_remote_datafile_paths(self):
+        package = make_package(
+            self.project,
+            package_url="pkg:cargo/rand@0.7.2",
+            declared_license_expression="mit",
+            datafile_paths=["https://example.com/Cargo.toml"],
+        )
+        make_resource_file(
+            self.project,
+            path="rand-0.7.2/src/lib.rs",
+            detected_license_expression="gpl-3.0",
+            license_detections=[
+                {
+                    "license_expression": "gpl-3.0",
+                    "matches": [
+                        {
+                            "license_expression": "gpl-3.0",
+                            "rule_identifier": "gpl-3.0_1.RULE",
+                        }
+                    ],
+                }
+            ],
+        )
+
+        license_validation.validate_package_license_integrity(self.project)
+
+        package.refresh_from_db()
+        self.assertTrue(package.has_license_issue)
+
+    def test_scanpipe_pipes_license_validation_contains_ignore_pattern(self):
         ignore_patterns = license_validation.LICENSE_VALIDATION_IGNORE_PATTERNS
         self.assertTrue(
             license_validation.contains_ignore_pattern(
@@ -108,7 +224,7 @@ class ScanPipeLicenseValidationTest(TestCase):
             )
         )
 
-    def test_filter_ignored_licenses(self):
+    def test_scanpipe_pipes_license_validation_filter_ignored_licenses(self):
         exp1 = self.licensing.parse("mit")
         self.assertEqual(
             str(license_validation.filter_ignored_licenses(exp1, self.licensing)),
@@ -128,28 +244,28 @@ class ScanPipeLicenseValidationTest(TestCase):
             license_validation.filter_ignored_licenses(exp4, self.licensing)
         )
 
-    def test_handle_operator_expression_and(self):
+    def test_scanpipe_pipes_license_validation_handle_operator_expression_and(self):
         expr = self.licensing.parse("mit AND apache-2.0")
         result = license_validation.handle_operator_expression(
             expr, self.licensing, self.licensing.AND
         )
         self.assertEqual(str(result), "mit AND apache-2.0")
 
-    def test_handle_operator_expression_or(self):
+    def test_scanpipe_pipes_license_validation_handle_operator_expression_or(self):
         expr = self.licensing.parse("mit OR bsd-3-clause")
         result = license_validation.handle_operator_expression(
             expr, self.licensing, self.licensing.OR
         )
         self.assertEqual(str(result), "mit OR bsd-3-clause")
 
-    def test_handle_operator_expression_filters_to_single_arg(self):
+    def test_scanpipe_pipes_license_validation_handle_operator_filters_single_arg(self):
         expr = self.licensing.parse("mit AND unknown")
         result = license_validation.handle_operator_expression(
             expr, self.licensing, self.licensing.AND
         )
         self.assertEqual(str(result), "mit")
 
-    def test_handle_operator_expression_all_filtered_out(self):
+    def test_scanpipe_pipes_license_validation_handle_operator_all_filtered_out(self):
         expr = self.licensing.parse("unknown AND free-unknown")
         result = license_validation.handle_operator_expression(
             expr, self.licensing, self.licensing.AND
@@ -157,7 +273,9 @@ class ScanPipeLicenseValidationTest(TestCase):
         self.assertIsNone(result)
 
     @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_collect_detected_licenses(self, mock_match_is_license_text):
+    def test_scanpipe_pipes_license_validation_collect_detected_licenses(
+        self, mock_match_is_license_text
+    ):
         mock_match_is_license_text.return_value = False
 
         mock_resource1 = mock.Mock()
@@ -201,7 +319,9 @@ class ScanPipeLicenseValidationTest(TestCase):
         self.assertEqual(str(result), "mit")
 
     @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_collect_detected_licenses_text_or_group(self, mock_match_is_license_text):
+    def test_scanpipe_pipes_license_validation_collect_detected_text_or_group(
+        self, mock_match_is_license_text
+    ):
         mock_match_is_license_text.return_value = True
 
         resource1 = mock.Mock()
@@ -232,7 +352,7 @@ class ScanPipeLicenseValidationTest(TestCase):
         self.assertTrue(self.licensing.is_equivalent(result, "apache-2.0 OR lgpl-2.1"))
 
     @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_collect_detected_licenses_text_and_other_groups(
+    def test_scanpipe_pipes_license_validation_collect_detected_text_and_other(
         self, mock_match_is_license_text
     ):
         text_by_rule = {
@@ -241,7 +361,7 @@ class ScanPipeLicenseValidationTest(TestCase):
             "mit_or_apache-2.0_18.RULE": False,
         }
 
-        def is_license_text(match):
+        def is_license_text(match, license_text_rule_ids=None):
             return text_by_rule[match["rule_identifier"]]
 
         mock_match_is_license_text.side_effect = is_license_text
@@ -296,7 +416,7 @@ class ScanPipeLicenseValidationTest(TestCase):
         )
 
     @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_collect_detected_licenses_ignored_expression(
+    def test_scanpipe_pipes_license_validation_collect_detected_ignored_expression(
         self, mock_match_is_license_text
     ):
         mock_match_is_license_text.return_value = False
@@ -320,40 +440,70 @@ class ScanPipeLicenseValidationTest(TestCase):
 
         self.assertIsNone(result)
 
-    @mock.patch("scanpipe.pipes.license_validation.get_index")
-    def test_match_is_license_text(self, mock_get_index):
-        mock_rule_text = mock.Mock()
-        mock_rule_text.is_license_text = True
+    def test_scanpipe_pipes_license_validation_get_license_text_rule_identifiers(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            scan_file = Path(tmp_dir) / "scancode.json"
+            scan_file.write_text(
+                json.dumps(
+                    {
+                        "license_rule_references": [
+                            {
+                                "identifier": "apache-2.0.LICENSE",
+                                "is_license_text": True,
+                            },
+                            {
+                                "identifier": "some-notice.RULE",
+                                "is_license_text": False,
+                            },
+                        ]
+                    }
+                )
+            )
+            result = license_validation.get_license_text_rule_identifiers(scan_file)
+            self.assertEqual(result, {"apache-2.0.LICENSE"})
 
-        mock_rule_notice = mock.Mock()
-        mock_rule_notice.is_license_text = False
+        self.assertEqual(
+            license_validation.get_license_text_rule_identifiers(None), set()
+        )
+        self.assertEqual(
+            license_validation.get_license_text_rule_identifiers("/nonexistent.json"),
+            set(),
+        )
 
-        mock_index = mock.Mock()
-        mock_index.rules_by_id = {
-            "apache-2.0.LICENSE": mock_rule_text,
-            "some-notice.RULE": mock_rule_notice,
+    def test_scanpipe_pipes_license_validation_match_is_license_text(self):
+        license_text_rule_ids = {
+            "apache-2.0.LICENSE",
+            "mit-old-style-no-advert_1.RULE",
         }
-        mock_get_index.return_value = mock_index
-
         self.assertTrue(
+            license_validation.match_is_license_text(
+                {"rule_identifier": "apache-2.0.LICENSE"}, license_text_rule_ids
+            )
+        )
+        self.assertTrue(
+            license_validation.match_is_license_text(
+                {"rule_identifier": "mit-old-style-no-advert_1.RULE"},
+                license_text_rule_ids,
+            )
+        )
+        self.assertFalse(
+            license_validation.match_is_license_text(
+                {"rule_identifier": "some-notice.RULE"}, license_text_rule_ids
+            )
+        )
+        self.assertFalse(
             license_validation.match_is_license_text(
                 {"rule_identifier": "apache-2.0.LICENSE"}
             )
         )
         self.assertFalse(
-            license_validation.match_is_license_text(
-                {"rule_identifier": "some-notice.RULE"}
-            )
+            license_validation.match_is_license_text({}, license_text_rule_ids)
         )
-        self.assertFalse(
-            license_validation.match_is_license_text(
-                {"rule_identifier": "unknown.RULE"}
-            )
-        )
-        self.assertFalse(license_validation.match_is_license_text({}))
 
     @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_collect_match_expressions(self, mock_match_is_license_text):
+    def test_scanpipe_pipes_license_validation_collect_match_expressions(
+        self, mock_match_is_license_text
+    ):
         mock_match_is_license_text.return_value = False
 
         resource = mock.Mock()
@@ -369,6 +519,10 @@ class ScanPipeLicenseValidationTest(TestCase):
                         "license_expression": "unknown",
                         "rule_identifier": "b",
                     },
+                    {
+                        "license_expression": "mit AND (broken",
+                        "rule_identifier": "c",
+                    },
                 ],
             },
         ]
@@ -383,7 +537,7 @@ class ScanPipeLicenseValidationTest(TestCase):
         self.assertEqual(str(expression), "mit")
 
     @mock.patch("scanpipe.pipes.license_validation.match_is_license_text")
-    def test_collect_match_expressions_mixed_detection(
+    def test_scanpipe_pipes_license_validation_collect_match_expressions_mixed(
         self, mock_match_is_license_text
     ):
         text_by_rule = {
@@ -391,7 +545,7 @@ class ScanPipeLicenseValidationTest(TestCase):
             "some-notice.RULE": False,
         }
 
-        def is_license_text(match):
+        def is_license_text(match, license_text_rule_ids=None):
             return text_by_rule[match["rule_identifier"]]
 
         mock_match_is_license_text.side_effect = is_license_text
@@ -422,7 +576,9 @@ class ScanPipeLicenseValidationTest(TestCase):
         self.assertEqual(results[0], (True, self.licensing.parse("mit")))
         self.assertEqual(results[1], (False, self.licensing.parse("apache-2.0")))
 
-    def test_combine_license_groups_text_and_other(self):
+    def test_scanpipe_pipes_license_validation_combine_license_groups_text_and_other(
+        self,
+    ):
         text_licenses = [
             self.licensing.parse("mit"),
             self.licensing.parse("apache-2.0"),
@@ -437,7 +593,7 @@ class ScanPipeLicenseValidationTest(TestCase):
             self.licensing.is_equivalent(result, "(mit OR apache-2.0) AND bsd-new")
         )
 
-    def test_combine_license_groups_only_text(self):
+    def test_scanpipe_pipes_license_validation_combine_license_groups_only_text(self):
         text_licenses = [
             self.licensing.parse("mit"),
             self.licensing.parse("apache-2.0"),
@@ -449,7 +605,7 @@ class ScanPipeLicenseValidationTest(TestCase):
 
         self.assertTrue(self.licensing.is_equivalent(result, "mit OR apache-2.0"))
 
-    def test_combine_license_groups_only_other(self):
+    def test_scanpipe_pipes_license_validation_combine_license_groups_only_other(self):
         other_licenses = [
             self.licensing.parse("bsd-new"),
             self.licensing.parse("mit"),
@@ -461,6 +617,6 @@ class ScanPipeLicenseValidationTest(TestCase):
 
         self.assertEqual(str(result), "bsd-new AND mit")
 
-    def test_combine_license_groups_empty(self):
+    def test_scanpipe_pipes_license_validation_combine_license_groups_empty(self):
         result = license_validation.combine_license_groups([], [], self.licensing)
         self.assertIsNone(result)

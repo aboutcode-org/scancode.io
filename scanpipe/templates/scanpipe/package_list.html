@@ -36,7 +36,7 @@
               {% endif %}
               {% if package.has_license_issue %}
                 <a href="{% url 'package_detail' project.slug package.uuid %}#extra_data">
-                  <i class="fa-solid fa-exclamation-triangle fa-sm has-text-danger" title="Package Issue"></i>
+                  <i class="fa-solid fa-exclamation-triangle fa-sm has-text-danger" title="License Mismatch"></i>
                 </a>
               {% endif %}
             </td>
