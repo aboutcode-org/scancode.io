@@ -156,6 +156,7 @@ analyze_root_filesystem_or_vm_image = "scanpipe.pipelines.analyze_root_filesyste
 analyze_symbols_reachability = "scanpipe.pipelines.analyze_symbols_reachability:SymbolReachability"
 analyze_windows_docker_image = "scanpipe.pipelines.analyze_docker_windows:DockerWindows"
 benchmark_purls = "scanpipe.pipelines.benchmark_purls:BenchmarkPurls"
+check_rust_crate = "scanpipe.pipelines.check_rust_crate:CheckRustCrate"
 collect_strings_gettext = "scanpipe.pipelines.collect_strings_gettext:CollectStringsGettext"
 collect_symbols_ctags = "scanpipe.pipelines.collect_symbols_ctags:CollectSymbolsCtags"
 collect_symbols_pygments = "scanpipe.pipelines.collect_symbols_pygments:CollectSymbolsPygments"

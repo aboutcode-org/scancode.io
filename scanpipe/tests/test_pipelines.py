@@ -3113,6 +3113,40 @@ class PipelinesIntegrationTest(TestCase):
         expected_file = self.data / "benchmark" / "alpine-3.22.1-expected-benchmark.txt"
         self.assertEqual(expected_file.read_text(), result_file.read_text())
 
+    @mock.patch("scanpipe.pipes.rust.fetch.fetch_git_repo")
+    def test_scanpipe_check_rust_crate_pipeline_integration(self, mock_fetch_git_repo):
+        project1 = make_project()
+        shutil.copytree(self.data / "rust", project1.codebase_path, dirs_exist_ok=True)
+        pipes.collect_and_create_codebase_resources(project1)
+        package1 = make_package(
+            project1,
+            package_url="pkg:cargo/demo@1.0.0",
+            extracted_license_statement="MIT",
+            declared_license_expression="mit",
+            vcs_url="https://github.com/org/demo",
+            datafile_paths=["demo-1.0.0/Cargo.toml"],
+        )
+        unicode_license = project1.codebaseresources.get(name="LICENSE-UNICODE")
+        unicode_license.update(detected_license_expression="unicode-dfs-2016")
+
+        with tempfile.TemporaryDirectory() as repository_path:
+            crate_path = self.data / "rust" / "demo-1.0.0"
+            shutil.copy(crate_path / "Cargo.toml.orig", f"{repository_path}/Cargo.toml")
+            shutil.copy(crate_path / "LICENSE-UNICODE", repository_path)
+            mock_fetch_git_repo.return_value = mock.Mock(path=repository_path)
+
+            run = project1.add_pipeline("check_rust_crate")
+            exitcode, out = run.make_pipeline_instance().execute()
+
+        self.assertEqual(0, exitcode, msg=out)
+        package1.refresh_from_db()
+        expected = {
+            "uncovered_licenses": ["unicode-dfs-2016"],
+            "files_not_in_repository": ["demo-1.0.0/src/lib.rs"],
+        }
+        self.assertEqual(expected, package1.extra_data)
+        self.assertEqual(0, project1.projectmessages.count())
+
     def run_scan_nix_package_pipeline(self, fetch_source_effect):
         """
         Run the ``scan_nix_package`` pipeline on the hello test data, with the Nix

@@ -195,7 +195,8 @@ fetch_git_submodules
 
 Fetch the Git submodules, as declared in the ``.gitmodules`` file.
 
-Default is ``False``, in which case only the main repository is fetched.
+Default is ``False``, in which case only the main repository is fetched. The
+``check_rust_crate`` pipeline always fetches the submodules.
 
 Enable it before the first pipeline execution, from the project settings or an
 uploaded ``scancode-config.yml`` file. A configuration file fetched from a URL, or
