@@ -838,53 +838,6 @@ class ScanPipeNixPipesTest(TestCase):
         nix.add_resources_to_package(package, resource_qs)
         self.assertEqual(2, package.codebase_resources.count())
 
-    def test_scanpipe_nix_get_uncovered_license_keys(self):
-        resources = [
-            ("from/src/hello.c", "gpl-3.0-plus"),
-            ("from/lib/helper.c", "mit AND gpl-3.0-plus"),
-            ("from/lib/other.c", "mit"),
-            ("from/README", "unknown-license-reference"),
-            ("to/share/doc/LICENSE", "apache-2.0"),
-        ]
-        for path, license_expression in resources:
-            make_resource_file(
-                self.project, path, detected_license_expression=license_expression
-            )
-
-        self.assertEqual(
-            ["mit"], nix.get_uncovered_license_keys(self.project, "gpl-3.0-plus")
-        )
-        self.assertEqual(
-            [], nix.get_uncovered_license_keys(self.project, "gpl-3.0-plus AND mit")
-        )
-
-        # The GPL text of a COPYING file is detected without "or later".
-        make_resource_file(
-            self.project, "from/COPYING", detected_license_expression="gpl-3.0"
-        )
-        self.assertEqual(
-            ["mit"], nix.get_uncovered_license_keys(self.project, "gpl-3.0-plus")
-        )
-        self.assertEqual(
-            ["mit"], nix.get_uncovered_license_keys(self.project, "gpl-3.0")
-        )
-        self.assertEqual(
-            ["gpl-3.0", "gpl-3.0-plus"],
-            nix.get_uncovered_license_keys(self.project, "gpl-2.0-plus AND mit"),
-        )
-
-    def test_scanpipe_nix_get_base_license_key(self):
-        cases = [
-            ("gpl-3.0-plus", "gpl-3.0"),
-            ("lgpl-2.1-plus", "lgpl-2.1"),
-            ("gpl-3.0", "gpl-3.0"),
-            ("m-plus", "m-plus"),
-            ("mit", "mit"),
-        ]
-        for license_key, expected in cases:
-            with self.subTest(license_key=license_key):
-                self.assertEqual(expected, nix.get_base_license_key(license_key))
-
     def test_scanpipe_nix_check_package_license(self):
         package = make_package(self.project, "pkg:nix/nixpkgs/hello@2.12.3")
         nix.check_package_license(self.project, package)

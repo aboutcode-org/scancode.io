@@ -24,7 +24,9 @@ from django.test import TestCase
 
 from scanpipe.models import CodebaseResource
 from scanpipe.pipes.compliance import flag_compliance_files
+from scanpipe.pipes.compliance import get_base_license_key
 from scanpipe.pipes.compliance import get_project_compliance_alerts
+from scanpipe.pipes.compliance import get_uncovered_license_keys
 from scanpipe.tests import make_package
 from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_directory
@@ -106,3 +108,50 @@ class ScanPipeCompliancePipesTest(TestCase):
             "resources": {"error": ["path2/"], "warning": ["path/"]},
         }
         self.assertEqual(expected, compliance_alerts)
+
+    def test_scanpipe_compliance_get_uncovered_license_keys(self):
+        project = make_project()
+        resources = [
+            ("from/src/hello.c", "gpl-3.0-plus"),
+            ("from/lib/helper.c", "mit AND gpl-3.0-plus"),
+            ("from/lib/other.c", "mit"),
+            ("from/README", "unknown-license-reference"),
+            ("to/share/doc/LICENSE", "apache-2.0"),
+        ]
+        for path, license_expression in resources:
+            make_resource_file(
+                project, path, detected_license_expression=license_expression
+            )
+
+        from_resources = project.codebaseresources.from_codebase()
+        self.assertEqual(
+            ["mit"], get_uncovered_license_keys(from_resources, "gpl-3.0-plus")
+        )
+        self.assertEqual(
+            [], get_uncovered_license_keys(from_resources, "gpl-3.0-plus AND mit")
+        )
+
+        # The GPL text of a COPYING file is detected without "or later".
+        make_resource_file(
+            project, "from/COPYING", detected_license_expression="gpl-3.0"
+        )
+        self.assertEqual(
+            ["mit"], get_uncovered_license_keys(from_resources, "gpl-3.0-plus")
+        )
+        self.assertEqual(["mit"], get_uncovered_license_keys(from_resources, "gpl-3.0"))
+        self.assertEqual(
+            ["gpl-3.0", "gpl-3.0-plus"],
+            get_uncovered_license_keys(from_resources, "gpl-2.0-plus AND mit"),
+        )
+
+    def test_scanpipe_compliance_get_base_license_key(self):
+        cases = [
+            ("gpl-3.0-plus", "gpl-3.0"),
+            ("lgpl-2.1-plus", "lgpl-2.1"),
+            ("gpl-3.0", "gpl-3.0"),
+            ("m-plus", "m-plus"),
+            ("mit", "mit"),
+        ]
+        for license_key, expected in cases:
+            with self.subTest(license_key=license_key):
+                self.assertEqual(expected, get_base_license_key(license_key))

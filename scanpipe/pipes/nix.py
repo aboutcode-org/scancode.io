@@ -33,10 +33,10 @@ from urllib.parse import urlencode
 from urllib.parse import urlsplit
 
 import requests
-from license_expression import Licensing
 from packageurl import PackageURL
 
 from scanpipe import pipes
+from scanpipe.pipes import compliance
 from scanpipe.pipes import d2d
 from scanpipe.pipes import fetch
 from scanpipe.pipes import scancode
@@ -72,10 +72,6 @@ SUPPORTED_QUALIFIERS = {"commit", "output", "system"}
 NIXOS_LICENSE_REF_REGEX = re.compile(r"LicenseRef-nixos-[\w.+-]+")
 UNKNOWN_LICENSE_REF = "LicenseRef-scancode-unknown-license-reference"
 
-# A ScanCode "or later" license key: a versioned license key followed by "-plus",
-# such as "gpl-3.0-plus" for "gpl-3.0". The "m-plus" font license is not one.
-OR_LATER_LICENSE_KEY_REGEX = re.compile(r"(?P<base_key>.+-\d+(\.\d+)*)-plus")
-
 # The package outputs holding headers and documentation, not the deployed code.
 NON_DEPLOYED_OUTPUTS = {"dev", "devdoc", "devman", "doc", "info", "man"}
 
@@ -83,15 +79,6 @@ DECOMPRESS_COMMANDS = {
     "none": ["cat"],
     "xz": ["xz", "--decompress", "--stdout"],
     "zstd": ["zstd", "--decompress", "--stdout"],
-}
-
-# Licenses detected in the source that are not useful to compare with the
-# declared license.
-IGNORED_LICENSE_KEYS = {
-    "free-unknown",
-    "unknown",
-    "unknown-license-reference",
-    "unknown-spdx",
 }
 
 # The user input is passed as `--argstr` values, never interpolated in the
@@ -843,48 +830,14 @@ def add_resources_to_package(package, resource_qs, batch_size=2000):
         )
 
 
-def get_base_license_key(license_key):
-    """Return the ``license_key`` without its "or later" suffix."""
-    if or_later_match := OR_LATER_LICENSE_KEY_REGEX.fullmatch(license_key):
-        return or_later_match.group("base_key")
-    return license_key
-
-
-def get_uncovered_license_keys(project, declared_license_expression):
-    """
-    Return the sorted license keys detected in the ``from/`` source that are not
-    part of the ``declared_license_expression``. A license and its "or later"
-    variant cover each other, as the GPL text of a COPYING file is detected
-    without the "or later" notice of the source headers.
-    """
-    licensing = Licensing()
-    declared_keys = set(licensing.license_keys(declared_license_expression))
-
-    from_resources = project.codebaseresources.from_codebase().has_license_expression()
-    detected_expressions = from_resources.values_list(
-        "detected_license_expression", flat=True
-    ).distinct()
-
-    detected_keys = set()
-    for detected_expression in detected_expressions.iterator():
-        detected_keys.update(licensing.license_keys(detected_expression))
-
-    declared_base_keys = {get_base_license_key(key) for key in declared_keys}
-    return sorted(
-        key
-        for key in detected_keys - IGNORED_LICENSE_KEYS
-        if get_base_license_key(key) not in declared_base_keys
-    )
-
-
 def check_package_license(project, package):
     """
     Store in the ``package`` extra data the licenses detected in the ``project``
     source but not declared in nixpkgs. The check is skipped without source, and
     with a warning when nixpkgs declares no license.
     """
-    has_source = project.codebaseresources.from_codebase().files().exists()
-    if not has_source:
+    from_resources = project.codebaseresources.from_codebase()
+    if not from_resources.files().exists():
         return
 
     declared_license = package.declared_license_expression
@@ -895,5 +848,7 @@ def check_package_license(project, package):
         )
         return
 
-    uncovered_licenses = get_uncovered_license_keys(project, declared_license)
+    uncovered_licenses = compliance.get_uncovered_license_keys(
+        from_resources, declared_license
+    )
     package.update_extra_data({"uncovered_licenses": uncovered_licenses})

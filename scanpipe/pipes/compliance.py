@@ -20,9 +20,12 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import re
 from collections import defaultdict
 
 from django.db.models import Q
+
+from license_expression import Licensing
 
 from scanpipe.models import PACKAGE_URL_FIELDS
 from scanpipe.models import ComplianceAlertMixin
@@ -41,6 +44,19 @@ def analyze_licenses_and_sources(self):
     util.flag_compliance_files(self.project)
     util.analyze_compliance_licenses(self.project)
 """
+
+# A ScanCode "or later" license key: a versioned license key followed by "-plus",
+# such as "gpl-3.0-plus" for "gpl-3.0". The "m-plus" font license is not one.
+OR_LATER_LICENSE_KEY_REGEX = re.compile(r"(?P<base_key>.+-\d+(\.\d+)*)-plus")
+
+# Licenses detected in the source that are not useful to compare with the
+# declared license.
+IGNORED_LICENSE_KEYS = {
+    "free-unknown",
+    "unknown",
+    "unknown-license-reference",
+    "unknown-spdx",
+}
 
 
 def flag_compliance_files(project):
@@ -132,3 +148,38 @@ def get_project_compliance_alerts(project, fail_level="error"):
     }
 
     return project_compliance_alerts
+
+
+def get_base_license_key(license_key):
+    """Return the ``license_key`` without its "or later" suffix."""
+    if or_later_match := OR_LATER_LICENSE_KEY_REGEX.fullmatch(license_key):
+        return or_later_match.group("base_key")
+    return license_key
+
+
+def get_uncovered_license_keys(resources, declared_license_expression):
+    """
+    Return the sorted license keys detected in the ``resources`` that are not
+    part of the ``declared_license_expression``. A license and its "or later"
+    variant cover each other, as the GPL text of a COPYING file is detected
+    without the "or later" notice of the source headers.
+    """
+    licensing = Licensing()
+    declared_keys = set(licensing.license_keys(declared_license_expression))
+
+    detected_expressions = (
+        resources.has_license_expression()
+        .values_list("detected_license_expression", flat=True)
+        .distinct()
+    )
+
+    detected_keys = set()
+    for detected_expression in detected_expressions.iterator():
+        detected_keys.update(licensing.license_keys(detected_expression))
+
+    declared_base_keys = {get_base_license_key(key) for key in declared_keys}
+    return sorted(
+        key
+        for key in detected_keys - IGNORED_LICENSE_KEYS
+        if get_base_license_key(key) not in declared_base_keys
+    )
