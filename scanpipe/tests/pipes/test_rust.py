@@ -141,6 +141,7 @@ class ScanPipeRustPipesTest(TestCase):
         self.make_crate_file("LICENSE", "license")
         self.make_crate_file("src/empty.rs", "")
         self.make_crate_file("src/lib.rs", "code")
+        self.make_crate_file("src/windows.rs", "first\r\nsecond\r\n")
         self.make_crate_file("src/modified.rs", "code with a payload")
         self.make_crate_file("build.rs", "added")
         self.make_crate_file("linked.txt", "outside")
@@ -160,6 +161,7 @@ class ScanPipeRustPipesTest(TestCase):
             "demo/src/lib.rs": "code",
             "demo/src/empty.rs": "",
             "demo/src/modified.rs": "code",
+            "demo/src/windows.rs": "first\nsecond\n",
             # The same content with another name.
             "demo/tests/data.txt": "added",
             # Moved by cargo to the root of the crate.
@@ -198,6 +200,18 @@ class ScanPipeRustPipesTest(TestCase):
             "demo-1.0.0/vendor-extract/payload.rs",
         ]
         self.assertEqual({"files_not_in_repository": expected}, self.package.extra_data)
+
+    # The first chunk ends between the "\r" and the "\n".
+    @mock.patch("scanpipe.pipes.rust.CHUNK_SIZE", 6)
+    def test_scanpipe_rust_get_content_sha256(self):
+        path = self.project.tmp_path / "file.rs"
+        path.write_bytes(b"first\nsecond\n")
+        expected = rust.get_content_sha256(path)
+
+        path.write_bytes(b"first\r\nsecond\r\n")
+        self.assertEqual(expected, rust.get_content_sha256(path))
+        path.write_bytes(b"first\rsecond\r")
+        self.assertNotEqual(expected, rust.get_content_sha256(path))
 
     @mock.patch("scanpipe.pipes.rust.ORIGIN_CHECK_MAX_COUNT", 1)
     @mock.patch("scanpipe.pipes.rust.get_files_not_in_repository", return_value=[])

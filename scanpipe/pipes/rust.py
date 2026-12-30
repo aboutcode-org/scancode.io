@@ -20,6 +20,7 @@
 # ScanCode.io is a free software code scanning tool from nexB Inc. and others.
 # Visit https://github.com/aboutcode-org/scancode.io for support and download.
 
+import hashlib
 import json
 import re
 import tempfile
@@ -28,7 +29,6 @@ from pathlib import Path
 from django.db.models import Q
 
 import git
-from commoncode.hash import sha256
 from extractcode import EXTRACT_SUFFIX
 
 from scanpipe.pipes import compliance
@@ -46,6 +46,9 @@ CARGO_GENERATED_FILES = {".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml"}
 
 # Maximum number of characters read in a .cargo_vcs_info.json file.
 VCS_INFO_MAX_LENGTH = 1000
+
+# Number of bytes read at once to compute the checksum of a file.
+CHUNK_SIZE = 1024 * 1024
 
 # Maximum number of crates compared with their repository, as each one is a clone.
 ORIGIN_CHECK_MAX_COUNT = 50
@@ -210,6 +213,21 @@ def get_files(directory):
             yield path
 
 
+def get_content_sha256(path):
+    """
+    Return the SHA256 of a file content, regardless of its line endings: Git can convert
+    them on Windows, and the crate is published with the converted files.
+    """
+    content_hash = hashlib.sha256()
+    with path.open("rb") as file:
+        while chunk := file.read(CHUNK_SIZE):
+            is_split_line_ending = chunk.endswith(b"\r") and file.peek(1)[:1] == b"\n"
+            if is_split_line_ending:
+                chunk = chunk.removesuffix(b"\r")
+            content_hash.update(chunk.replace(b"\r\n", b"\n"))
+    return content_hash.hexdigest()
+
+
 def is_extracted_from_archive(crate_directory, file_path):
     """
     Return True if the file was extracted from an archive of the crate. The name of the
@@ -240,7 +258,7 @@ def get_crate_files(project, crate_path):
         # The Cargo.toml of the repository, renamed by cargo.
         is_original_manifest = str(file_path) == "Cargo.toml.orig"
         name = "Cargo.toml" if is_original_manifest else path.name
-        crate_files[f"{crate_path}{file_path}"] = (name, sha256(path.resolve()))
+        crate_files[f"{crate_path}{file_path}"] = (name, get_content_sha256(path))
     return crate_files
 
 
@@ -250,9 +268,8 @@ def get_repository_files(repository_path, file_names):
     The location is not compared: cargo moves some files, such as the README and
     license of a workspace, to the root of the crate.
     """
-    # Cargo publishes the content of the symlinks, and no checksum is returned for them.
     return {
-        (path.name, sha256(path.resolve()))
+        (path.name, get_content_sha256(path))
         for path in get_files(Path(repository_path))
         if path.name in file_names
     }
