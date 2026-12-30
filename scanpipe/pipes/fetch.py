@@ -828,8 +828,26 @@ def fetch_git_submodules(repo_path):
         pending_paths.extend((path, depth + 1) for path in submodule_paths)
 
 
-def fetch_git_repo(url, to=None, fetch_submodules=False):
-    """Fetch provided git `url` as a clone and return a `Download` object."""
+def fetch_git_commit(url, to_path, commit, git_env):
+    """
+    Clone a repository at the full SHA-1 ``commit``.
+    Raise a ValueError if the commit is not part of a branch or tag: GitHub also serves
+    the commits of the forks and pull requests from the URL of a repository.
+    """
+    # Only the history is downloaded, the checkout fetches the files of the commit.
+    repo = git.Repo.clone_from(
+        url=url, to_path=to_path, filter="tree:0", no_checkout=True, env=git_env
+    )
+    if not repo.git.for_each_ref("--count=1", f"--contains={commit}", env=git_env):
+        raise ValueError(f"Commit {commit} is not in a branch or tag of the repository")
+    repo.git.checkout("--detach", commit, env=git_env)
+
+
+def fetch_git_repo(url, to=None, fetch_submodules=False, commit=None):
+    """
+    Fetch provided git `url` as a clone, at the full SHA-1 `commit` if any, and return
+    a `Download` object.
+    """
     git_env = get_git_environment(url)
 
     url = url.rstrip("/")
@@ -842,7 +860,11 @@ def fetch_git_repo(url, to=None, fetch_submodules=False):
     to_path = Path(download_directory) / filename
 
     clone_url = get_git_clone_url(url)
-    git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
+    if commit:
+        fetch_git_commit(clone_url, to_path, commit, git_env)
+    else:
+        git.Repo.clone_from(url=clone_url, to_path=to_path, depth=1, env=git_env)
+
     if fetch_submodules:
         try:
             fetch_git_submodules(to_path)

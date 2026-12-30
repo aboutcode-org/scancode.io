@@ -647,6 +647,41 @@ class ScanPipeFetchPipesTest(TestCase):
         git_with_user = repo.git(c=["user.name=Test", "user.email=test@example.com"])
         git_with_user.commit("--allow-empty", "--message=Commit")
 
+    @mock.patch("scanpipe.pipes.fetch.get_git_environment", return_value={})
+    def test_scanpipe_pipes_fetch_git_repo_commit(self, mock_get_git_environment):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            origin_path = Path(temp_dir) / "origin"
+            self.make_git_repo(origin_path)
+            repo = git.Repo(origin_path)
+            first_commit = repo.head.commit.hexsha
+            repo.git.config("user.name", "Test")
+            repo.git.config("user.email", "test@example.com")
+            repo.git.commit("--allow-empty", "--message=Second commit")
+            last_commit = repo.head.commit.hexsha
+
+            url = f"file://{origin_path}"
+            download = fetch.fetch_git_repo(url, to=Path(temp_dir) / "last")
+            self.assertEqual(last_commit, git.Repo(download.path).head.commit.hexsha)
+
+            download = fetch.fetch_git_repo(
+                url, to=Path(temp_dir) / "first", commit=first_commit
+            )
+            self.assertEqual(first_commit, git.Repo(download.path).head.commit.hexsha)
+
+            # The commit of a pull request, in no branch nor tag.
+            repo.git.checkout("--detach")
+            repo.git.commit("--allow-empty", "--message=Pull request")
+            pull_request_commit = repo.head.commit.hexsha
+            repo.git.update_ref("refs/pull/1/head", pull_request_commit)
+            repo.git.checkout("-")
+            repo.git.config("uploadpack.allowFilter", "true")
+            repo.git.config("uploadpack.allowAnySHA1InWant", "true")
+            expected_error = f"Commit {pull_request_commit} is not in a branch or tag"
+            with self.assertRaisesMessage(ValueError, expected_error):
+                fetch.fetch_git_repo(
+                    url, to=Path(temp_dir) / "pull", commit=pull_request_commit
+                )
+
     @staticmethod
     def resolve_host(host, port):
         ip = "10.0.0.5" if host == "internal.host" else "140.82.121.4"
