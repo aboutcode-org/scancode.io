@@ -366,11 +366,12 @@ class ScanPipeInputPipesTest(TestCase):
         input_location = Path(tempfile.mkdtemp()) / "numeric_cells.xlsx"
         with xlsxwriter.Workbook(input_location) as workbook:
             packages = workbook.add_worksheet("PACKAGES")
-            packages.write_row(0, 0, ["type", "name", "version", "keywords", "size"])
-            packages.write_row(1, 0, ["npm", 7, 1.5, 2024, 12])
+            header = ["type", "name", "version", "keywords", "size", "package_uid"]
+            packages.write_row(0, 0, header)
+            packages.write_row(1, 0, ["npm", 7, 1.5, 2024, 12, 1])
             resources = workbook.add_worksheet("RESOURCES")
-            resources.write_row(0, 0, ["path", "copyrights"])
-            resources.write_row(1, 0, [404, 2024])
+            resources.write_row(0, 0, ["path", "copyrights", "for_packages"])
+            resources.write_row(1, 0, [404, 2024, 1])
 
         project = make_project()
         input.load_inventory_from_xlsx(project, input_location)
@@ -382,6 +383,7 @@ class ScanPipeInputPipesTest(TestCase):
         resource = project.codebaseresources.get()
         self.assertEqual("404", resource.path)
         self.assertEqual([{"copyright": "2024"}], resource.copyrights)
+        self.assertEqual(["1"], resource.for_packages)
 
     def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_resource(self):
         xlsx_data = {"field_does_not_exist": "value", "path": None}

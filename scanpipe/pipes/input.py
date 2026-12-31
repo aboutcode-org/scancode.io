@@ -228,7 +228,7 @@ def clean_xlsx_field_value(model_class, field_name, value):
         return
 
     if field_name == "for_packages":
-        return value.splitlines()
+        return str(value).splitlines()
 
     elif field_name in [
         "purl",

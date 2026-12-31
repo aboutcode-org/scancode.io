@@ -4524,7 +4524,7 @@ class DiscoveredDependency(
 
         Note that a dependency:
          - without a `for_package` FK is a "Project's dependency"
-         - without a `resolve_to_package` is "unresolved".
+         - without a `resolved_to_package` is "unresolved".
 
         If `strip_datafile_path_root` is True, then `create_from_data()` will
         strip the root path segment from the `datafile_path` of
