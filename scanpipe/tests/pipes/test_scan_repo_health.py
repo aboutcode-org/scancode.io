@@ -163,6 +163,9 @@ class ScanRepoGrimoirelabTest(TestCase):
             {"value": 1.0, "metadata": {}},
             {"value": -1.0, "metadata": metadata},
             {"value": 5, "metadata": metadata},
+            {"metadata": metadata},
+            {"value": None, "metadata": metadata},
+            {"value": "n/a", "metadata": metadata},
         ]
         for score_data in invalid_cases:
             with self.subTest(score_data=score_data):
