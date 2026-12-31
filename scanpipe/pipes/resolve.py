@@ -478,14 +478,14 @@ def spdx_relationship_to_dependency_data(spdx_relationship):
     # spdx_id is a dependency of related_spdx_id
     if spdx_relationship.is_dependency_relationship:
         for_package_uid = spdx_relationship.related_spdx_id
-        resolve_to_package_uid = spdx_relationship.spdx_id
+        resolved_to_package_uid = spdx_relationship.spdx_id
     else:  # spdx_id depends on related_spdx_id
         for_package_uid = spdx_relationship.spdx_id
-        resolve_to_package_uid = spdx_relationship.related_spdx_id
+        resolved_to_package_uid = spdx_relationship.related_spdx_id
 
     dependency_data = {
         "for_package_uid": for_package_uid,
-        "resolve_to_package_uid": resolve_to_package_uid,
+        "resolved_to_package_uid": resolved_to_package_uid,
         "is_runtime": spdx_relationship.is_runtime_dependency,
         "is_optional": spdx_relationship.is_optional_dependency,
         "is_resolved": True,

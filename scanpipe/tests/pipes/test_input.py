@@ -23,18 +23,25 @@
 import json
 import tempfile
 import types
+from datetime import datetime
 from pathlib import Path
 
 from django.core.management import call_command
 from django.test import TestCase
 
 import openpyxl
+import xlsxwriter
 
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
+from scanpipe.models import DiscoveredPackage
 from scanpipe.models import Project
 from scanpipe.pipes import input
 from scanpipe.pipes import output
+from scanpipe.tests import make_dependency
+from scanpipe.tests import make_package
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeInputPipesTest(TestCase):
@@ -300,6 +307,105 @@ class ScanPipeInputPipesTest(TestCase):
         self.assertEqual(2, project2.discoveredpackages.count())
         self.assertEqual(4, project2.discovereddependencies.count())
         self.assertEqual(0, project2.codebaserelations.count())
+
+    def test_scanpipe_pipes_input_load_inventory_from_project_xlsx_output_zero(self):
+        project1 = make_project()
+        make_resource_file(project1, "empty.txt", size=0)
+        make_resource_file(project1, "unknown.txt", size=None)
+
+        project2 = make_project()
+        input.load_inventory_from_xlsx(project2, output.to_xlsx(project1))
+        self.assertEqual(0, project2.codebaseresources.get(path="empty.txt").size)
+        self.assertIsNone(project2.codebaseresources.get(path="unknown.txt").size)
+
+    def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_zero(self):
+        xlsx_data = {"path": "empty.txt", "size": 0, "tag": None}
+        results = input.clean_xlsx_data_to_model_data(CodebaseResource, xlsx_data)
+        self.assertEqual({"path": "empty.txt", "size": 0}, results)
+
+    def test_scanpipe_pipes_input_load_inventory_from_xlsx_ignored_sheet(self):
+        input_location = Path(tempfile.mkdtemp()) / "license_detections.xlsx"
+        with xlsxwriter.Workbook(input_location) as workbook:
+            detections = workbook.add_worksheet("LICENSE_DETECTIONS")
+            detections.write_row(0, 0, ["identifier", "license_expression"])
+            detections.write_row(1, 0, ["mit-1", "mit"])
+            resources = workbook.add_worksheet("RESOURCES")
+            resources.write_row(0, 0, ["path"])
+            resources.write_row(1, 0, ["setup.py"])
+
+        project = make_project()
+        input.load_inventory_from_xlsx(project, input_location)
+        self.assertEqual("setup.py", project.codebaseresources.get().path)
+        self.assertEqual(0, project.discoveredlicenses.count())
+
+    def test_scanpipe_pipes_input_load_inventory_from_project_xlsx_output_parties(self):
+        project1 = make_project()
+        parties = [{"type": "person", "role": "author", "name": "Jane"}]
+        file_references = [{"path": "setup.py"}]
+        make_package(
+            project1,
+            "pkg:pypi/foo@1.0",
+            parties=parties,
+            file_references=file_references,
+        )
+
+        project2 = make_project()
+        input.load_inventory_from_xlsx(project2, output.to_xlsx(project1))
+        package = project2.discoveredpackages.get()
+        self.assertEqual([], package.parties)
+        self.assertEqual([], package.file_references)
+        self.assertEqual([], package.get_author_names())
+
+    def test_scanpipe_pipes_input_load_inventory_resolved_to_package(self):
+        project1 = make_project()
+        package_uid = "pkg:pypi/foo@1.0?uuid=57a6f83a-1763"
+        package = make_package(project1, "pkg:pypi/foo@1.0", package_uid=package_uid)
+        make_dependency(
+            project1,
+            type="pypi",
+            name="foo",
+            dependency_uid="pkg:pypi/foo?uuid=0aa676d0-240c",
+            resolved_to_package=package,
+        )
+
+        project2 = make_project()
+        input.load_inventory_from_xlsx(project2, output.to_xlsx(project1))
+        dependency = project2.discovereddependencies.get()
+        self.assertEqual(package_uid, dependency.resolved_to_package_uid)
+
+        project3 = make_project()
+        scan_data = json.loads(output.to_json(project1).read_text())
+        input.load_inventory_from_scanpipe(project3, scan_data)
+        dependency = project3.discovereddependencies.get()
+        self.assertEqual(package_uid, dependency.resolved_to_package_uid)
+
+    def test_scanpipe_pipes_input_load_inventory_from_xlsx_numeric_cells(self):
+        input_location = Path(tempfile.mkdtemp()) / "numeric_cells.xlsx"
+        with xlsxwriter.Workbook(input_location) as workbook:
+            packages = workbook.add_worksheet("PACKAGES")
+            header = ["type", "name", "version", "keywords", "size", "package_uid"]
+            packages.write_row(0, 0, header)
+            packages.write_row(1, 0, ["npm", 7, 1.5, 2024, 12, 1])
+            resources = workbook.add_worksheet("RESOURCES")
+            resources.write_row(0, 0, ["path", "copyrights", "for_packages"])
+            resources.write_row(1, 0, [404, 2024, 1])
+
+        project = make_project()
+        input.load_inventory_from_xlsx(project, input_location)
+
+        package = project.discoveredpackages.get()
+        self.assertEqual("pkg:npm/7@1.5", package.package_url)
+        self.assertEqual(["2024"], package.keywords)
+        self.assertEqual(12, package.size)
+        resource = project.codebaseresources.get()
+        self.assertEqual("404", resource.path)
+        self.assertEqual([{"copyright": "2024"}], resource.copyrights)
+        self.assertEqual(["1"], resource.for_packages)
+
+    def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_date(self):
+        xlsx_data = {"name": 7, "version": datetime(2026, 2, 1)}
+        results = input.clean_xlsx_data_to_model_data(DiscoveredPackage, xlsx_data)
+        self.assertEqual({"name": "7", "version": datetime(2026, 2, 1)}, results)
 
     def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_resource(self):
         xlsx_data = {"field_does_not_exist": "value", "path": None}

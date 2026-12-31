@@ -36,9 +36,9 @@ from scanpipe import pipes
 from scanpipe.models import CodebaseRelation
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
-from scanpipe.models import DiscoveredLicense
 from scanpipe.models import DiscoveredPackage
 from scanpipe.pipes import scancode
+from scanpipe.pipes.output import XLSX_EXCLUDE_FIELDS
 from scanpipe.pipes.output import mappings_key_by_fieldname
 
 
@@ -182,18 +182,20 @@ def load_inventory_from_scanpipe(project, scan_data, extra_data_prefix=None):
 model_to_object_maker_func = {
     DiscoveredPackage: pipes.update_or_create_package,
     DiscoveredDependency: pipes.update_or_create_dependency,
-    DiscoveredLicense: pipes.update_or_create_license_detection,
     CodebaseResource: pipes.update_or_create_resource,
     CodebaseRelation: pipes.get_or_create_relation,
 }
 
 worksheet_name_to_model = {
     "PACKAGES": DiscoveredPackage,
-    "LICENSE_DETECTIONS": DiscoveredLicense,
     "RESOURCES": CodebaseResource,
     "DEPENDENCIES": DiscoveredDependency,
     "RELATIONS": CodebaseRelation,
 }
+
+
+# The lists of dicts are exported as text for display, not to be parsed back.
+XLSX_IGNORED_FIELDS = [*XLSX_EXCLUDE_FIELDS, "file_references", "parties"]
 
 
 def get_worksheet_data(worksheet):
@@ -219,19 +221,32 @@ def get_worksheet_data(worksheet):
 
 def clean_xlsx_field_value(model_class, field_name, value):
     """Clean the ``value`` for compatibility with the database ``model_class``."""
-    if value in EMPTY_VALUES:
+    if value in EMPTY_VALUES or field_name in XLSX_IGNORED_FIELDS:
         return
 
     if field_name == "for_packages":
-        return value.splitlines()
+        return str(value).splitlines()
 
-    elif field_name in ["purl", "for_package_uid", "datafile_path"]:
+    elif field_name in [
+        "purl",
+        "for_package_uid",
+        "resolved_to_package_uid",
+        "datafile_path",
+    ]:
         return value
 
     try:
         field = model_class._meta.get_field(field_name)
     except FieldDoesNotExist:
         return
+
+    # A text such as the "1" version can be stored as a number in the cell. A date is
+    # not converted, as the text it replaced in the cell is lost.
+    is_text_field = isinstance(
+        field, models.CharField | models.TextField | models.JSONField
+    )
+    if is_text_field and isinstance(value, int | float):
+        value = str(value)
 
     if dict_key := mappings_key_by_fieldname.get(field_name):
         return [{dict_key: entry} for entry in value.splitlines()]
@@ -250,7 +265,8 @@ def clean_xlsx_data_to_model_data(model_class, xlsx_data):
     cleaned_data = {}
 
     for field_name, value in xlsx_data.items():
-        if cleaned_value := clean_xlsx_field_value(model_class, field_name, value):
+        cleaned_value = clean_xlsx_field_value(model_class, field_name, value)
+        if cleaned_value is not None:
             cleaned_data[field_name] = cleaned_value
 
     return cleaned_data

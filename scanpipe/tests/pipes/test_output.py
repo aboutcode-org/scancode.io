@@ -1179,6 +1179,11 @@ class ScanPipeXLSXOutputPipesTest(TestCase):
         self.assertEqual(result, "12.4")
         self.assertEqual(error, None)
 
+    def test__adapt_value_for_xlsx_keeps_zero(self):
+        self.assertEqual(("0", None), output._adapt_value_for_xlsx("size", 0))
+        self.assertEqual(("", None), output._adapt_value_for_xlsx("size", None))
+        self.assertEqual(("", None), output._adapt_value_for_xlsx("is_text", False))
+
     def test__adapt_value_for_xlsx_does_adapt_crlf_to_lf(self):
         result, error = output._adapt_value_for_xlsx(
             fieldname="foo",
