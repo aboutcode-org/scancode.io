@@ -230,7 +230,12 @@ def clean_xlsx_field_value(model_class, field_name, value):
     if field_name == "for_packages":
         return value.splitlines()
 
-    elif field_name in ["purl", "for_package_uid", "datafile_path"]:
+    elif field_name in [
+        "purl",
+        "for_package_uid",
+        "resolved_to_package_uid",
+        "datafile_path",
+    ]:
         return value
 
     try:

@@ -469,7 +469,7 @@ class ScanPipeResolvePipesTest(TestCase):
         )
         expected = {
             "for_package_uid": "SPDXRef-package1",
-            "resolve_to_package_uid": "SPDXRef-package2",
+            "resolved_to_package_uid": "SPDXRef-package2",
             "is_runtime": True,
             "is_optional": False,
             "is_resolved": True,
@@ -530,17 +530,17 @@ class ScanPipeResolvePipesTest(TestCase):
         expected = [
             {
                 "for_package_uid": "SPDXRef-DOCUMENT",
-                "resolve_to_package_uid": "SPDXRef-Package",
+                "resolved_to_package_uid": "SPDXRef-Package",
                 **dependency_flags,
             },
             {
                 "for_package_uid": "SPDXRef-Package",
-                "resolve_to_package_uid": "SPDXRef-Saxon",
+                "resolved_to_package_uid": "SPDXRef-Saxon",
                 **dependency_flags,
             },
             {
                 "for_package_uid": "SPDXRef-JenaLib",
-                "resolve_to_package_uid": "SPDXRef-Package",
+                "resolved_to_package_uid": "SPDXRef-Package",
                 **dependency_flags,
             },
         ]
@@ -555,7 +555,7 @@ class ScanPipeResolvePipesTest(TestCase):
         expected = [
             {
                 "for_package_uid": package_a,
-                "resolve_to_package_uid": package_b,
+                "resolved_to_package_uid": package_b,
                 "is_runtime": True,
                 "is_optional": False,
                 "is_resolved": True,
