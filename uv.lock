@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <3.15"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -11,14 +11,14 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P3D"
 
 [options.exclude-newer-package]
-aboutcode-api-auth = false
-aboutcode-hashid = false
 aboutcode-pipeline = false
-go-inspector = false
-matchcode-toolkit = false
+aboutcode-api-auth = false
 python-inspector = false
 scorecode = false
+matchcode-toolkit = false
 typecode = false
+go-inspector = false
+aboutcode-hashid = false
 
 [[package]]
 name = "aboutcode-api-auth"
@@ -1125,8 +1125,8 @@ wheels = [
 
 [[package]]
 name = "fetchcode"
-version = "0.8.5"
-source = { registry = "https://pypi.org/simple" }
+version = "1.0.0"
+source = { url = "https://github.com/Samk1710/fetchcode/archive/4bdc1025098392acc0d1de23c68f05dbf45d760e.tar.gz" }
 dependencies = [
     { name = "attrs" },
     { name = "commoncode" },
@@ -1136,10 +1136,33 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/25/16/666293b94d859a125f46d3a18ef937397c8721fe523bbe203f256529c98e/fetchcode-0.8.5.tar.gz", hash = "sha256:17be9307f2834c4881025fa8da520c8e4f25bab4dbfd698f1c7f8ac3a42ca782", size = 2847943, upload-time = "2026-09-23T11:01:30.643Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/2a/52e4819bc722e90a9e6d3c52ae86c8ad9ef5c9f39f8e4607658f68c4a944/fetchcode-0.8.5-py3-none-any.whl", hash = "sha256:99b3da733a1a6596fc534b8f1fa0874e473e8b5a0f1dd2927b6956a562adaac9", size = 1931232, upload-time = "2026-09-23T11:01:28.868Z" },
+sdist = { hash = "sha256:fc7a8a2d3811b5357aea6d4c03d8ff0d2943f3ba785c79052b82dde66318d19e" }
+
+[package.metadata]
+requires-dist = [
+    { name = "aboutcode-toolkit", marker = "extra == 'testing'", specifier = ">=7.0.2" },
+    { name = "attrs" },
+    { name = "black", marker = "extra == 'testing'" },
+    { name = "commoncode" },
+    { name = "doc8", marker = "extra == 'docs'", specifier = ">=0.11.2" },
+    { name = "htmllistparse" },
+    { name = "isort", marker = "extra == 'testing'" },
+    { name = "packageurl-python" },
+    { name = "pycodestyle", marker = "extra == 'testing'", specifier = ">=2.8.0" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.0.0" },
+    { name = "pytest-xdist", marker = "extra == 'testing'", specifier = ">=2" },
+    { name = "python-dateutil" },
+    { name = "python-dotenv" },
+    { name = "requests" },
+    { name = "sphinx", marker = "extra == 'docs'", specifier = ">=5.0.2" },
+    { name = "sphinx-autobuild", marker = "extra == 'docs'" },
+    { name = "sphinx-copybutton", marker = "extra == 'docs'" },
+    { name = "sphinx-reredirects", marker = "extra == 'docs'", specifier = ">=0.1.2" },
+    { name = "sphinx-rtd-dark-mode", marker = "extra == 'docs'", specifier = ">=1.3.0" },
+    { name = "sphinx-rtd-theme", marker = "extra == 'docs'", specifier = ">=1.0.0" },
+    { name = "twine", marker = "extra == 'testing'" },
 ]
+provides-extras = ["testing", "docs"]
 
 [[package]]
 name = "fetchcode-container"
@@ -3040,6 +3063,7 @@ dependencies = [
     { name = "source-inspector", marker = "platform_machine != 'arm64' and sys_platform != 'darwin'" },
     { name = "sqlparse" },
     { name = "symbolic" },
+    { name = "typecode" },
     { name = "univers" },
     { name = "urllib3" },
     { name = "uv" },
@@ -3094,7 +3118,7 @@ requires-dist = [
     { name = "djangorestframework", specifier = "==3.18.3" },
     { name = "elf-inspector", specifier = "==0.0.3" },
     { name = "extractcode", extras = ["full"], specifier = "==31.1.0" },
-    { name = "fetchcode", specifier = "==0.8.5" },
+    { name = "fetchcode", url = "https://github.com/Samk1710/fetchcode/archive/4bdc1025098392acc0d1de23c68f05dbf45d760e.tar.gz" },
     { name = "fetchcode-container", marker = "sys_platform == 'linux'", specifier = "==1.2.3.210512" },
     { name = "gitpython", specifier = "==3.2.1" },
     { name = "go-inspector", specifier = "==0.7.0" },
@@ -3130,6 +3154,7 @@ requires-dist = [
     { name = "sphinxcontrib-django", marker = "python_full_version >= '3.13' and extra == 'docs'", specifier = "==2.5" },
     { name = "sqlparse", specifier = "==0.6.1" },
     { name = "symbolic", specifier = "==13.9.0" },
+    { name = "typecode", url = "https://github.com/Samk1710/typecode/archive/9a4311f3d691d2c546ce66dd332923be40f69c46.tar.gz" },
     { name = "univers", specifier = "==32.0.1" },
     { name = "urllib3", specifier = "==2.8.1" },
     { name = "uv", specifier = "==0.14.0" },
@@ -3722,7 +3747,7 @@ wheels = [
 [[package]]
 name = "typecode"
 version = "31.0.0"
-source = { registry = "https://pypi.org/simple" }
+source = { url = "https://github.com/Samk1710/typecode/archive/9a4311f3d691d2c546ce66dd332923be40f69c46.tar.gz" }
 dependencies = [
     { name = "attrs" },
     { name = "commoncode" },
@@ -3730,15 +3755,39 @@ dependencies = [
     { name = "pluggy" },
     { name = "plugincode" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fd/be/b3cf24bbc9bc6d5791b98471dc26b651ebdb93e50abd6a0735e3d61cd812/typecode-31.0.0.tar.gz", hash = "sha256:88a17a04ee3ae8b6c1f7e754de797e2b801ff080436c2a33342f98a2dcdc2316", size = 950889, upload-time = "2026-12-17T11:56:03.597Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/b9/b2bb6de695e7a871022721f0fa6d86968f2c26415bf196764ac683756283/typecode-31.0.0-py3-none-any.whl", hash = "sha256:cf31beb55c0a8e817ca3e21fb8279103646aae862ed8043c48c7d2a89a444435", size = 1032286, upload-time = "2026-12-17T11:56:02.075Z" },
-]
+sdist = { hash = "sha256:546590faf11185979d3bb4635171244ba8dee6f9b2a7d70e739412b92305a4a9" }
 
 [package.optional-dependencies]
 full = [
     { name = "typecode-libmagic" },
 ]
+
+[package.metadata]
+requires-dist = [
+    { name = "aboutcode-toolkit", marker = "extra == 'dev'", specifier = ">=7.0.2" },
+    { name = "attrs", specifier = ">=18.1,!=20.1.0" },
+    { name = "commoncode", specifier = ">=30.2.0" },
+    { name = "doc8", marker = "extra == 'dev'", specifier = ">=0.11.2" },
+    { name = "pdfminer-six", specifier = ">=20200101" },
+    { name = "pluggy", specifier = "<1.7" },
+    { name = "plugincode", specifier = ">=30.0.0" },
+    { name = "pycodestyle", marker = "extra == 'dev'", specifier = ">=2.8.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.1" },
+    { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=2" },
+    { name = "ruff", marker = "extra == 'dev'" },
+    { name = "saneyaml", marker = "extra == 'dev'" },
+    { name = "sphinx", marker = "extra == 'dev'", specifier = ">=5.0.2" },
+    { name = "sphinx-autobuild", marker = "extra == 'dev'" },
+    { name = "sphinx-copybutton", marker = "extra == 'dev'" },
+    { name = "sphinx-reredirects", marker = "extra == 'dev'", specifier = ">=0.1.2" },
+    { name = "sphinx-rtd-dark-mode", marker = "extra == 'dev'", specifier = ">=1.3.0" },
+    { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=1.0.0" },
+    { name = "twine", marker = "extra == 'dev'" },
+    { name = "typecode-libmagic", marker = "extra == 'full'", specifier = ">=5.39.210223" },
+    { name = "typecode-libmagic-system-provided", marker = "extra == 'system-provided'", specifier = ">=32.0.0" },
+    { name = "vendy", marker = "extra == 'dev'" },
+]
+provides-extras = ["full", "system-provided", "dev"]
 
 [[package]]
 name = "typecode-libmagic"

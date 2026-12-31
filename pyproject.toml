@@ -68,7 +68,9 @@ dependencies = [
   "importlib-metadata==10.1.0",
   "packageurl-python==0.17.6",
   # FetchCode
-  "fetchcode==0.8.5",
+  # Temporary pins to test vendored pip/pygments fixes, to be removed before merging
+  "fetchcode @ https://github.com/Samk1710/fetchcode/archive/4bdc1025098392acc0d1de23c68f05dbf45d760e.tar.gz",
+  "typecode @ https://github.com/Samk1710/typecode/archive/9a4311f3d691d2c546ce66dd332923be40f69c46.tar.gz",
   "fetchcode-container==1.2.3.210512; sys_platform == 'linux'",
   # Inspectors
   "elf-inspector==0.0.3",
