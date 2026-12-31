@@ -20,6 +20,13 @@ python-inspector = false
 scorecode = false
 typecode = false
 
+[manifest]
+overrides = [
+    { name = "extractcode-7z", marker = "platform_machine == 'x86_64'" },
+    { name = "extractcode-libarchive", marker = "platform_machine == 'x86_64'" },
+    { name = "typecode-libmagic", marker = "platform_machine == 'x86_64'" },
+]
+
 [[package]]
 name = "aboutcode-api-auth"
 version = "0.2.0"
@@ -1080,8 +1087,8 @@ wheels = [
 
 [package.optional-dependencies]
 full = [
-    { name = "extractcode-7z" },
-    { name = "extractcode-libarchive" },
+    { name = "extractcode-7z", marker = "platform_machine == 'x86_64'" },
+    { name = "extractcode-libarchive", marker = "platform_machine == 'x86_64'" },
     { name = "typecode", extra = ["full"] },
 ]
 
@@ -3737,7 +3744,7 @@ wheels = [
 
 [package.optional-dependencies]
 full = [
-    { name = "typecode-libmagic" },
+    { name = "typecode-libmagic", marker = "platform_machine == 'x86_64'" },
 ]
 
 [[package]]
