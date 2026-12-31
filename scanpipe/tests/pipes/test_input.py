@@ -29,6 +29,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 import openpyxl
+import xlsxwriter
 
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
@@ -317,6 +318,27 @@ class ScanPipeInputPipesTest(TestCase):
         xlsx_data = {"path": "empty.txt", "size": 0, "tag": None}
         results = input.clean_xlsx_data_to_model_data(CodebaseResource, xlsx_data)
         self.assertEqual({"path": "empty.txt", "size": 0}, results)
+
+    def test_scanpipe_pipes_input_load_inventory_from_xlsx_numeric_cells(self):
+        input_location = Path(tempfile.mkdtemp()) / "numeric_cells.xlsx"
+        with xlsxwriter.Workbook(input_location) as workbook:
+            packages = workbook.add_worksheet("PACKAGES")
+            packages.write_row(0, 0, ["type", "name", "version", "keywords", "size"])
+            packages.write_row(1, 0, ["npm", 7, 1.5, 2024, 12])
+            resources = workbook.add_worksheet("RESOURCES")
+            resources.write_row(0, 0, ["path", "copyrights"])
+            resources.write_row(1, 0, [404, 2024])
+
+        project = make_project()
+        input.load_inventory_from_xlsx(project, input_location)
+
+        package = project.discoveredpackages.get()
+        self.assertEqual("pkg:npm/7@1.5", package.package_url)
+        self.assertEqual(["2024"], package.keywords)
+        self.assertEqual(12, package.size)
+        resource = project.codebaseresources.get()
+        self.assertEqual("404", resource.path)
+        self.assertEqual([{"copyright": "2024"}], resource.copyrights)
 
     def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_resource(self):
         xlsx_data = {"field_does_not_exist": "value", "path": None}

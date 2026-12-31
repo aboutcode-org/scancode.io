@@ -233,6 +233,10 @@ def clean_xlsx_field_value(model_class, field_name, value):
     except FieldDoesNotExist:
         return
 
+    # A text such as the "1" version can be stored as a number in the cell.
+    if isinstance(field, models.CharField | models.TextField | models.JSONField):
+        value = str(value)
+
     if dict_key := mappings_key_by_fieldname.get(field_name):
         return [{dict_key: entry} for entry in value.splitlines()]
 
