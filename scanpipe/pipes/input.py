@@ -194,7 +194,7 @@ worksheet_name_to_model = {
 }
 
 
-# The structure of a list of dicts cannot be restored from the text of a cell.
+# The lists of dicts are exported as text for display, not to be parsed back.
 XLSX_IGNORED_FIELDS = [*XLSX_EXCLUDE_FIELDS, "file_references", "parties"]
 
 
@@ -240,8 +240,12 @@ def clean_xlsx_field_value(model_class, field_name, value):
     except FieldDoesNotExist:
         return
 
-    # A text such as the "1" version can be stored as a number in the cell.
-    if isinstance(field, models.CharField | models.TextField | models.JSONField):
+    # A text such as the "1" version can be stored as a number in the cell. A date is
+    # not converted, as the text it replaced in the cell is lost.
+    is_text_field = isinstance(
+        field, models.CharField | models.TextField | models.JSONField
+    )
+    if is_text_field and isinstance(value, int | float):
         value = str(value)
 
     if dict_key := mappings_key_by_fieldname.get(field_name):

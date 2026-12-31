@@ -23,6 +23,7 @@
 import json
 import tempfile
 import types
+from datetime import datetime
 from pathlib import Path
 
 from django.core.management import call_command
@@ -33,6 +34,7 @@ import xlsxwriter
 
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
+from scanpipe.models import DiscoveredPackage
 from scanpipe.models import Project
 from scanpipe.pipes import input
 from scanpipe.pipes import output
@@ -399,6 +401,11 @@ class ScanPipeInputPipesTest(TestCase):
         self.assertEqual("404", resource.path)
         self.assertEqual([{"copyright": "2024"}], resource.copyrights)
         self.assertEqual(["1"], resource.for_packages)
+
+    def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_date(self):
+        xlsx_data = {"name": 7, "version": datetime(2026, 2, 1)}
+        results = input.clean_xlsx_data_to_model_data(DiscoveredPackage, xlsx_data)
+        self.assertEqual({"name": "7", "version": datetime(2026, 2, 1)}, results)
 
     def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_resource(self):
         xlsx_data = {"field_does_not_exist": "value", "path": None}
