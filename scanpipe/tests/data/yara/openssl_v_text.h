@@ -1,0 +1,1 @@
+#define OPENSSL_VERSION_TEXT "OpenSSL 3.4.0 22 Oct 2024"

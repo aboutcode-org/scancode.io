@@ -1,0 +1,2 @@
+# OpenSSL 0.9.6c 21 dec 2001
+! libcurl/7.31.0
