@@ -1,0 +1,6 @@
+# Skip the license and copyright scan of files, not needed to find vulnerabilities
+scan_max_file_size: 1
+
+ignored_patterns:
+  # The test data includes manifests of packages that are not installed
+  - '*/tests/*'
