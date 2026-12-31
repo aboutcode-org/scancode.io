@@ -36,7 +36,6 @@ from scanpipe import pipes
 from scanpipe.models import CodebaseRelation
 from scanpipe.models import CodebaseResource
 from scanpipe.models import DiscoveredDependency
-from scanpipe.models import DiscoveredLicense
 from scanpipe.models import DiscoveredPackage
 from scanpipe.pipes import scancode
 from scanpipe.pipes.output import XLSX_EXCLUDE_FIELDS
@@ -183,14 +182,12 @@ def load_inventory_from_scanpipe(project, scan_data, extra_data_prefix=None):
 model_to_object_maker_func = {
     DiscoveredPackage: pipes.update_or_create_package,
     DiscoveredDependency: pipes.update_or_create_dependency,
-    DiscoveredLicense: pipes.update_or_create_license_detection,
     CodebaseResource: pipes.update_or_create_resource,
     CodebaseRelation: pipes.get_or_create_relation,
 }
 
 worksheet_name_to_model = {
     "PACKAGES": DiscoveredPackage,
-    "LICENSE_DETECTIONS": DiscoveredLicense,
     "RESOURCES": CodebaseResource,
     "DEPENDENCIES": DiscoveredDependency,
     "RELATIONS": CodebaseRelation,

@@ -321,6 +321,21 @@ class ScanPipeInputPipesTest(TestCase):
         results = input.clean_xlsx_data_to_model_data(CodebaseResource, xlsx_data)
         self.assertEqual({"path": "empty.txt", "size": 0}, results)
 
+    def test_scanpipe_pipes_input_load_inventory_from_xlsx_ignored_sheet(self):
+        input_location = Path(tempfile.mkdtemp()) / "license_detections.xlsx"
+        with xlsxwriter.Workbook(input_location) as workbook:
+            detections = workbook.add_worksheet("LICENSE_DETECTIONS")
+            detections.write_row(0, 0, ["identifier", "license_expression"])
+            detections.write_row(1, 0, ["mit-1", "mit"])
+            resources = workbook.add_worksheet("RESOURCES")
+            resources.write_row(0, 0, ["path"])
+            resources.write_row(1, 0, ["setup.py"])
+
+        project = make_project()
+        input.load_inventory_from_xlsx(project, input_location)
+        self.assertEqual("setup.py", project.codebaseresources.get().path)
+        self.assertEqual(0, project.discoveredlicenses.count())
+
     def test_scanpipe_pipes_input_load_inventory_from_project_xlsx_output_parties(self):
         project1 = make_project()
         parties = [{"type": "person", "role": "author", "name": "Jane"}]
