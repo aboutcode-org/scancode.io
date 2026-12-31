@@ -36,6 +36,7 @@ from scanpipe.models import DiscoveredDependency
 from scanpipe.models import Project
 from scanpipe.pipes import input
 from scanpipe.pipes import output
+from scanpipe.tests import make_package
 from scanpipe.tests import make_project
 from scanpipe.tests import make_resource_file
 
@@ -318,6 +319,24 @@ class ScanPipeInputPipesTest(TestCase):
         xlsx_data = {"path": "empty.txt", "size": 0, "tag": None}
         results = input.clean_xlsx_data_to_model_data(CodebaseResource, xlsx_data)
         self.assertEqual({"path": "empty.txt", "size": 0}, results)
+
+    def test_scanpipe_pipes_input_load_inventory_from_project_xlsx_output_parties(self):
+        project1 = make_project()
+        parties = [{"type": "person", "role": "author", "name": "Jane"}]
+        file_references = [{"path": "setup.py"}]
+        make_package(
+            project1,
+            "pkg:pypi/foo@1.0",
+            parties=parties,
+            file_references=file_references,
+        )
+
+        project2 = make_project()
+        input.load_inventory_from_xlsx(project2, output.to_xlsx(project1))
+        package = project2.discoveredpackages.get()
+        self.assertEqual([], package.parties)
+        self.assertEqual([], package.file_references)
+        self.assertEqual([], package.get_author_names())
 
     def test_scanpipe_pipes_input_load_inventory_from_xlsx_numeric_cells(self):
         input_location = Path(tempfile.mkdtemp()) / "numeric_cells.xlsx"

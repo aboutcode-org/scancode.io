@@ -39,6 +39,7 @@ from scanpipe.models import DiscoveredDependency
 from scanpipe.models import DiscoveredLicense
 from scanpipe.models import DiscoveredPackage
 from scanpipe.pipes import scancode
+from scanpipe.pipes.output import XLSX_EXCLUDE_FIELDS
 from scanpipe.pipes.output import mappings_key_by_fieldname
 
 
@@ -196,6 +197,10 @@ worksheet_name_to_model = {
 }
 
 
+# The structure of a list of dicts cannot be restored from the text of a cell.
+XLSX_IGNORED_FIELDS = [*XLSX_EXCLUDE_FIELDS, "file_references", "parties"]
+
+
 def get_worksheet_data(worksheet):
     """Yield the data of each non-empty row of the provided ``worksheet`` as a dict."""
     # A sparse worksheet generates every empty row up to its last row number, as wide
@@ -219,7 +224,7 @@ def get_worksheet_data(worksheet):
 
 def clean_xlsx_field_value(model_class, field_name, value):
     """Clean the ``value`` for compatibility with the database ``model_class``."""
-    if value in EMPTY_VALUES:
+    if value in EMPTY_VALUES or field_name in XLSX_IGNORED_FIELDS:
         return
 
     if field_name == "for_packages":
