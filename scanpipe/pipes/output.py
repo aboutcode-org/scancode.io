@@ -33,6 +33,7 @@ from pathlib import Path
 from django.apps import apps
 from django.core.files.base import ContentFile
 from django.core.serializers.json import DjangoJSONEncoder
+from django.core.validators import EMPTY_VALUES
 from django.forms.models import model_to_dict
 from django.template import Context
 from django.template import Template
@@ -429,9 +430,6 @@ def add_xlsx_worksheet(workbook, worksheet_name, rows, fields):
             else:
                 value = getattr(record, field)
 
-            if not value:
-                continue
-
             value, error = _adapt_value_for_xlsx(field, value)
 
             if error:
@@ -520,7 +518,8 @@ def _adapt_value_for_xlsx(fieldname, value, maximum_length=32767, _adapt=True):
     if not _adapt:
         return value, error
 
-    if not value:
+    # Zero is a value, not an empty cell.
+    if value in EMPTY_VALUES or value is False:
         return "", error
 
     if fieldname == "description":

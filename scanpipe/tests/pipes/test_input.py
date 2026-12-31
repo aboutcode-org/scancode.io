@@ -35,6 +35,8 @@ from scanpipe.models import DiscoveredDependency
 from scanpipe.models import Project
 from scanpipe.pipes import input
 from scanpipe.pipes import output
+from scanpipe.tests import make_project
+from scanpipe.tests import make_resource_file
 
 
 class ScanPipeInputPipesTest(TestCase):
@@ -300,6 +302,21 @@ class ScanPipeInputPipesTest(TestCase):
         self.assertEqual(2, project2.discoveredpackages.count())
         self.assertEqual(4, project2.discovereddependencies.count())
         self.assertEqual(0, project2.codebaserelations.count())
+
+    def test_scanpipe_pipes_input_load_inventory_from_project_xlsx_output_zero(self):
+        project1 = make_project()
+        make_resource_file(project1, "empty.txt", size=0)
+        make_resource_file(project1, "unknown.txt", size=None)
+
+        project2 = make_project()
+        input.load_inventory_from_xlsx(project2, output.to_xlsx(project1))
+        self.assertEqual(0, project2.codebaseresources.get(path="empty.txt").size)
+        self.assertIsNone(project2.codebaseresources.get(path="unknown.txt").size)
+
+    def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_zero(self):
+        xlsx_data = {"path": "empty.txt", "size": 0, "tag": None}
+        results = input.clean_xlsx_data_to_model_data(CodebaseResource, xlsx_data)
+        self.assertEqual({"path": "empty.txt", "size": 0}, results)
 
     def test_scanpipe_pipes_input_clean_xlsx_data_to_model_data_resource(self):
         xlsx_data = {"field_does_not_exist": "value", "path": None}

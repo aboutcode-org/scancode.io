@@ -250,7 +250,8 @@ def clean_xlsx_data_to_model_data(model_class, xlsx_data):
     cleaned_data = {}
 
     for field_name, value in xlsx_data.items():
-        if cleaned_value := clean_xlsx_field_value(model_class, field_name, value):
+        cleaned_value = clean_xlsx_field_value(model_class, field_name, value)
+        if cleaned_value is not None:
             cleaned_data[field_name] = cleaned_value
 
     return cleaned_data
