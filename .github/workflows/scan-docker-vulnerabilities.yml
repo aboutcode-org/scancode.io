@@ -5,13 +5,8 @@ on:
   schedule:
     # Run weekly
     - cron: '0 0 * * 0'
-  # Temporary trigger to test on PR
+  # Temporary trigger to test on PR to be removed before merging
   pull_request:
-
-# Cancel the run of a previous push to the same pull request
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   scan-docker:
@@ -41,4 +36,5 @@ jobs:
           check-vulnerabilities: true
           vulnerabilities-only-fixed: true
         env:
-          VULNERABLECODE_URL: https://public.vulnerablecode.io/
+          # VULNERABLECODE_URL: https://public.vulnerablecode.io/ 
+          VULNERABLECODE_URL: https://public2.vulnerablecode.io/ # Test on staging, to be removed before merging
